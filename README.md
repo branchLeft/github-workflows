@@ -264,6 +264,22 @@ every other. The API read needs no grant beyond `contents: read` on a public
 repository; a private one cannot use this input, because the token cannot read
 the check runs and the discover job refuses.
 
+#### The order of the jobs
+
+A delivery acquires a runner three times between the push and the approval:
+`discover` first, then `lint`, the Molecule shards and the `plan` side by side,
+then the `apply` (after its environment's approval). The plan needs only
+`discover`, so it no longer waits for the shards, and the apply needs `discover`,
+`lint`, every shard and the plan, each passed or (for lint and the shards, in a
+run that skipped them) skipped. A caller's own preparation runs inside `discover`
+through `prepare-command` and needs no job before the call.
+
+The trade is that the plan's check-mode run can reach the hosts before the
+container tests have passed. Each host restricts the plan's key to the check
+command, and the apply never starts until lint, every shard and the plan have all
+passed, so a role that fails Molecule is never applied. The order is not an input:
+a caller that must keep the previous order pins the previous tag.
+
 #### When one host fails its plan (`skip-failed-hosts`)
 
 By default the plan is all-or-nothing: one host that fails its check fails the plan
@@ -375,6 +391,7 @@ Any failure stops the job before the key is read.
 | `dry-run-stub` | empty | With `dry-run`, the executable, relative to `working-directory`, that stands in for a host. |
 | `push-playbook` | empty | With `ssh_push_hosts`, the playbook a pushed host's receiver is asked to run: a relative path of letters, digits, dot, underscore, dash and slash, with no `..`. See "Pushed hosts". |
 | `push-dry-run-stub` | empty | With `dry-run` and `ssh_push_hosts`, the executable, relative to `working-directory`, that stands in for the receiver of a pushed host. It receives the destination, the mode, the commit and the playbook, and the bundle on standard input. |
+| `prepare-command` | empty | A `.py` file of the caller's repository, relative to `working-directory`, that the discover job runs on a delivery as `python3 <file> --before <commit before the push> --sha <pushed commit>`, so the caller's preparation costs no runner of its own. It prints `shards=true` or `shards=false`, `tested=true` or `tested=false` and, optionally, a `directories<<END` block of `role-directories` globs to test instead of the input. With `skip-rerun-after-merge-group`, lint and Molecule are skipped only when it says `shards=false` and `tested=true`; a failed command or an answer without both lines counts as `shards=true` and `tested=false`, so a failure runs more. The checkout then takes the full history. See "The order of the jobs". |
 | `skip-failed-hosts` | `false` | `false`: one host that fails its plan fails the plan and nothing is applied. `true`: the hosts that failed are left out, the apply (after approval) covers the hosts that passed, and the run ends red while any host was skipped. Leave it `false` when a commit can depend on an order across hosts. See "When one host fails its plan (`skip-failed-hosts`)". |
 | `continue-past-failed-apply` | `false` | `false`: the apply stops at the first host whose apply fails. `true`: it records that host in the step summary, goes on to the remaining planned hosts, names every failed host, and still ends red. A host whose plan failed is never applied either way. See "When one host fails its apply (`continue-past-failed-apply`)". |
 | `host-timeout-minutes` | 65 | One host call is stopped after this long (the host's own limit is one hour by default). |
@@ -502,8 +519,8 @@ that job: the check key in the plan job and the drift check, the apply key in th
 apply job. The remote command is exactly `<mode> <commit> <playbook>`, where
 `<mode>` is `check` for the plan and the drift check and `apply` for the apply,
 `<commit>` is the 40-digit commit id and `<playbook>` is the `push-playbook` input.
-A git bundle of the checked-out commit (`git bundle create FILE HEAD`, with the
-whole history) is the standard input. The host fetches nothing and no fetch or pull
+A git bundle of the checked-out commit (`git bundle create FILE HEAD
+refs/remotes/origin/main`, with the whole history) is the standard input. The host fetches nothing and no fetch or pull
 command is ever sent. The receiver answers with one summary line on standard
 output, with the same fields as the pull trigger's line and the same exit statuses:
 
@@ -553,12 +570,24 @@ that is an annotated tag whose own `object` line is the commit being delivered a
 whose `type` is `commit`. A lightweight tag, a tag of a tag, a tag on another commit
 and a tag outside `release/` are left out. The sender judges no signature, name or
 count: the receiver does, and refuses with `release-tag-missing` when no tag it
-accepts is there. With no such tag the bundle is the commit alone, as before, so a
-host that does not require a tag is unaffected. The tag must already be in the
+accepts is there. With no such tag the bundle is the commit and the tip of main (below),
+so a host that does not require a tag is unaffected. The tag must already be in the
 checkout (`fetch-depth: 0` fetches every tag), so a release is signed and pushed
 before the delivery that is to carry it. The tag trigger of the delivery, the
 release keys and the flag on a host are separate items; until the owner has signed a
 release, nothing sets the flag.
+
+**The tip of main in the bundle.** A pushed host has no route to GitHub and so no
+main of its own. Its receiver (shared-infra `pull_trigger.py`, `require_ancestor_of_main`)
+unpacks `refs/remotes/origin/main` from the bundle and refuses a commit that is not an
+ancestor of it, and a bundle that carries none, as `not-on-main`, before it reads the
+signature. So the bundle is always made with `HEAD` and `refs/remotes/origin/main`, the
+tip of main as the full-history checkout (`fetch-depth: 0`) knows it. A checkout with no
+such ref is refused before any host is asked, because the receiver would refuse the
+commit. The sender does not judge the ancestry: the receiver does. A receiver from before
+this ref was read ignores it, so a host that has not been updated is unaffected. This is
+sent on every push, the plan, the drift check and both apply runs, so the apply's
+second pass of the same commit is not refused for want of it.
 
 **How a pushed host's answer is judged.** Each host is judged by its route and by the
 one line its route speaks. A push host is accepted only with the `push-receiver`
@@ -675,8 +704,8 @@ README changes, so does this list.
 | Seen as | Cause | What to do |
 | --- | --- | --- |
 | Plan job red, `Plan failed: N of M hosts not clean` first line | A host refused, was busy, failed, timed out, did not answer, or answered with a line this workflow cannot read or for another commit | Read the `::error::host N` line for that host in the job log (it names the kind and the reason), then the row in the job summary. No approval was requested. |
-| Plan row says the diff matched a secret pattern | A line of the diff looks like a credential (see "What the scan reads" for the shapes that do not count), or holds the check key | Fix the task with `no_log: true` and `diff: false` (ANS-16). The diff is withheld and the job fails. |
-| Plan row says the diff is too large | More than 300 KB for a host or 900 KB in all | Split the change. The approver must be able to read the whole plan. |
+| Plan row says the diff matched a secret pattern | A line of the diff looks like a credential (see "What the scan reads" for the shapes that do not count), or holds the check key | Fix the task with `no_log: true` and `diff: false` (ANS-16). The diff is withheld and the job fails. The log and the summary section "where the withheld output is" name the task each pattern fell under (see "Where a withheld host's bytes are"). |
+| Plan row says the diff is too large | More than 300 KB for a host or 900 KB in all | Split the change. The approver must be able to read the whole plan. The same section lists the 15 largest tasks by bytes. |
 | Apply job red, reason `rollback` | The host already ran a newer commit on main than the one approved. The failure message names the planned commit, and names the host's last applied commit when the host's one summary line carries the optional `floor=` field. Without that field the message says the floor is in the host's journal, because the host's stderr is withheld from the public log: read it there. | Nothing to do on a linear main: the newer commit includes this one's changes. With a merge commit the floor can be a mainline commit that does not contain a planned side-branch commit, so check before relying on that. If that newer apply failed, fix forward with a new commit, as for any red host. |
 | Apply job red, "second run" | The apply left something to change, so the role is not idempotent (ANS-11) | Fix the role. The host is already at the applied state. |
 | Apply job red on one host | Hosts after it were not touched; hosts before it were applied | Read the host's log, fix forward with a new commit. |
@@ -937,6 +966,22 @@ the table is still withheld until the task hides it (`no_log: true` and
 `diff: false`, ANS-16) or this table gains a row, with a test that shows the row
 lets through that shape alone.
 
+#### Where a withheld host's bytes are
+
+A host whose diff is withheld, for a pattern or for size, adds to the job log (lines that start
+`host N: withheld,`) and to a job summary section "where the withheld output is":
+
+- up to 15 lines `<bytes> TASK [<role> : <task name>]`, largest first, and one line of the bytes
+  that belong to no TASK (the play banner, the recap, a handler's banner);
+- for each pattern that matched, a line `<pattern name> in TASK [<role> : <task name>]`, at most 30.
+
+It is built by `host_output_scan.py --report` from numbers, pattern names, fixed phrases and the
+text of a `TASK [...]` header line, and from nothing else: no other line, value, path or diff text
+is copied. A header counts only as a whole line `TASK [name]` and a run of stars. A name is cut
+at 120 characters, and any character outside letters, digits, space and `_ . / : ; , ( ) = -` becomes
+`?`. A name that itself reads as a secret is replaced by its number in the output. The scan that
+withholds is unchanged and the caps are the same.
+
 #### What a red run means, and how to clear it
 
 The job summary names what each host answered, as `host 1`, `host 2` in the order
@@ -948,11 +993,17 @@ summary. The first line reads `N of M hosts not clean (` the count of each kind 
 Each host asked then gets one line, clean or not, in the order of the list:
 
 ```text
-::error::host 2: kind=unreachable; note=the SSH connection failed (exit 255); scan-hits=none; playbook=-
-::notice::host 1: kind=ok; note=-; scan-hits=none; playbook=ansible/playbooks/web1.yml
+::error::host 2: kind=unreachable; note=the SSH connection failed (exit 255); scan-hits=none; diff-bytes=0; running-total=0; limit=none; playbook=-
+::notice::host 1: kind=ok; note=-; scan-hits=none; diff-bytes=0; running-total=0; limit=none; playbook=ansible/playbooks/web1.yml
 ```
 
 - `host N` is the label; the host name and address are never printed.
+- `diff-bytes` is the byte size of this host's own output (the diff), and `running-total` is the
+  running total of the diffs shown so far, this host included when its diff is shown. They are compared
+  with the 300000-byte per-host cap and the 900000-byte total cap. `limit` names the
+  cap this host's size trips: `none`, `per-host`, `total` or `per-host,total`. A
+  host over a cap is withheld as too large, and the numbers are the only thing printed
+  about it.
 - `kind` is one of `ok` (the host is clean), `unreachable`, `no-answer`, `failed`,
   `refused: <reason>`, `withheld` or `drift`. A call stopped at its limit (exit 124) is `no-answer`,
   and its note says so.

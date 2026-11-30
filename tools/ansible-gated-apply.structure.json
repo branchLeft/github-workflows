@@ -125,6 +125,14 @@
         "description": "The number of hosts whose answer was a failure of any kind. With skip-failed-hosts it can be above 0 on a step that succeeded.",
         "value": "${{ steps.report.outputs.failed_hosts }}"
       },
+      "failed-output-artifact-id": {
+        "description": "The id of the run artifact holding the shown cleaned output of each failed host, one file per host, bounded by the caps. Empty when no failed host's output was shown (a withheld diff is never in it).",
+        "value": "${{ steps.failed-output.outputs.artifact-id }}"
+      },
+      "failed-output-name": {
+        "description": "The name of that run artifact: ssh-check-failed-output, the run attempt and eight random bytes. It holds no value from the hosts. Empty if the step stopped before it could judge.",
+        "value": "${{ steps.report.outputs.failed-output-name }}"
+      },
       "has-changes": {
         "description": "false only when every host answered clean for this commit, or, with skip-failed-hosts, when every host that passed answered clean; true for every other outcome.",
         "value": "${{ steps.report.outputs.has_changes }}"
@@ -198,7 +206,7 @@
           },
           "id": "check",
           "name": "Check every host in check mode",
-          "run-sha256": "845b960bb03948ba7b27516852c344e6aae7c787fb70f7e7f11cb862605feeae",
+          "run-sha256": "dd164e457ba4d83200463c6b6c6b909641eb73a5bf9ebe54e67d1202609e6a19",
           "shell": "bash"
         },
         {
@@ -215,8 +223,20 @@
           },
           "id": "report",
           "name": "Judge the answers, scan the diff and write the result",
-          "run-sha256": "fdacf53d0102c8beb8bcfb982f96e71aa8430a8098453ff73ef2ad36a3806bc6",
+          "run-sha256": "a185e28c33dd0e9e406fb9d0b8e1d70512aa135d0498da36a7db2c5f4776ba77",
           "shell": "bash"
+        },
+        {
+          "id": "failed-output",
+          "if": "always()",
+          "name": "Publish the shown output of each failed host to the run",
+          "uses": "actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9",
+          "with": {
+            "if-no-files-found": "ignore",
+            "name": "${{ steps.report.outputs.failed-output-name || 'ssh-check-failed-output' }}",
+            "path": "${{ runner.temp }}/ssh-check-failed-output",
+            "retention-days": 30
+          }
         }
       ],
       "using": "composite"
@@ -263,12 +283,16 @@
           },
           {
             "env": {
+              "ARTIFACT_ID": "${{ steps.ssh.outputs.failed-output-artifact-id }}",
+              "ARTIFACT_NAME": "${{ steps.ssh.outputs.failed-output-name }}",
               "DETAIL": "${{ steps.ssh.outputs.detail }}",
+              "EXPECT_ARTIFACT": "${{ matrix.expect-artifact }}",
               "EXPECT_HAS_CHANGES": "${{ matrix.has-changes }}",
               "EXPECT_OUTCOME": "${{ matrix.outcome }}",
               "EXPECT_OUTCOME_ALWAYS": "${{ matrix.outcome-always }}",
               "EXPECT_PUSH": "${{ matrix.push-hosts != '' }}",
               "EXPECT_STEP_OUTCOME": "${{ matrix.step-outcome }}",
+              "EXPECT_TEXT": "${{ matrix.expect-text }}",
               "HAS_CHANGES": "${{ steps.ssh.outputs.has-changes }}",
               "HOSTS_DIGEST": "${{ steps.ssh.outputs.hosts-digest }}",
               "OUTCOME": "${{ steps.ssh.outputs.outcome }}",
@@ -276,7 +300,7 @@
               "STEP_OUTCOME": "${{ steps.ssh.outcome }}"
             },
             "name": "The step ended as the case expects, with the outputs it expects",
-            "run-sha256": "86401a907340721318b27ce769f1992167db78eba89b976516b77baf2cf8d800"
+            "run-sha256": "1b9088397450cddba8f27d19c12d249a40bb9422a2e814c2801e1824c622d286"
           }
         ],
         "strategy": {
@@ -352,6 +376,38 @@
                 "outcome": "",
                 "outcome-always": "no-answer",
                 "push-hosts": "ci@first-stub-host",
+                "step-outcome": "failure"
+              },
+              {
+                "expect-artifact": "true",
+                "expect-text": "stub-visible-failure",
+                "fail-on-changes": "false",
+                "has-changes": "",
+                "hosts": "ci@first-stub-host\nci@fail-stub-host",
+                "name": "a failed host's clean output is published to the run as an artifact",
+                "outcome": "",
+                "outcome-always": "failed",
+                "step-outcome": "failure"
+              },
+              {
+                "expect-artifact": "true",
+                "expect-text": "Refused: a secret-bearing file on this host is not named on the holder list",
+                "fail-on-changes": "false",
+                "has-changes": "",
+                "hosts": "ci@first-stub-host\nci@demo1-stub-host",
+                "name": "a failed demo1-shaped refusal's message is in the artifact and in the step summary",
+                "outcome": "",
+                "outcome-always": "failed",
+                "step-outcome": "failure"
+              },
+              {
+                "expect-artifact": "false",
+                "fail-on-changes": "false",
+                "has-changes": "",
+                "hosts": "ci@first-stub-host\nci@secret-fail-stub-host",
+                "name": "a failed host whose output matches a secret pattern publishes no artifact",
+                "outcome": "",
+                "outcome-always": "withheld",
                 "step-outcome": "failure"
               }
             ]
@@ -609,10 +665,12 @@
           "group": "ansible-apply-${{ github.repository }}-${{ inputs.environment }}"
         },
         "environment": "${{ inputs.environment }}",
-        "if": "!cancelled() && !failure() && needs.discover.outputs.delivery == 'true' && needs.plan.result == 'success' && needs.plan.outputs.has_changes != 'false' && inputs.dry-run == false && inputs.environment != ''",
+        "if": "!cancelled() && !failure() && needs.discover.outputs.delivery == 'true' && (needs.lint.result == 'success' || needs.lint.result == 'skipped') && (needs.shard.result == 'success' || needs.shard.result == 'skipped') && needs.plan.result == 'success' && needs.plan.outputs.has_changes != 'false' && inputs.dry-run == false && inputs.environment != ''",
         "name": "Apply the planned commit (after approval)",
         "needs": [
           "discover",
+          "lint",
+          "shard",
           "plan"
         ],
         "runs-on": "ubuntu-24.04",
@@ -696,7 +754,7 @@
               "SSH_KEY": "${{ secrets.ssh_apply_key }}"
             },
             "name": "Apply on each host, then run it again to prove nothing is left to change",
-            "run-sha256": "67d490585aa815162ab35c07e1b141afb9437679a1e7f8c563cf3e9e67a4b1ac"
+            "run-sha256": "40272f6f5f83a8f2b97fe8c804d54a3ff94114a43ccf3b72345100c94a664190"
           }
         ],
         "timeout-minutes": "${{ inputs.apply-timeout-minutes }}"
@@ -741,7 +799,11 @@
         "outputs": {
           "delivery": "${{ steps.context.outputs.delivery }}",
           "matrix": "${{ steps.shards.outputs.matrix }}",
-          "recheck": "${{ steps.context.outputs.rerun }}"
+          "recheck": "${{ steps.rerun.outputs.rerun }}"
+        },
+        "permissions": {
+          "actions": "read",
+          "contents": "read"
         },
         "runs-on": "ubuntu-24.04",
         "steps": [
@@ -749,6 +811,7 @@
             "name": "Checkout",
             "uses": "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
             "with": {
+              "fetch-depth": "${{ inputs.prepare-command != '' && '0' || '1' }}",
               "persist-credentials": false
             }
           },
@@ -760,12 +823,37 @@
               "EVENT_NAME": "${{ github.event_name }}",
               "IS_FORK": "${{ github.event.repository.fork }}",
               "REF": "${{ github.ref }}",
-              "SKIP_RERUN": "${{ inputs.skip-rerun-after-merge-group }}",
               "WORKING_DIRECTORY": "${{ inputs.working-directory }}"
             },
             "id": "context",
             "name": "Decide whether this run may reach a host",
-            "run-sha256": "ac0a547a2248a20fc89ad0daee8018e43d4ffdf0298f5530c0c21f8c93a47d1b"
+            "run-sha256": "4dcefd4c3b12dc07da08d9e38a6356e227b56b9c332259a46a886c7ad0dfd92e"
+          },
+          {
+            "env": {
+              "BEFORE": "${{ github.event.before }}",
+              "GH_TOKEN": "${{ github.token }}",
+              "PREPARE_COMMAND": "${{ inputs.prepare-command }}",
+              "REPO": "${{ github.repository }}",
+              "SHA": "${{ github.sha }}",
+              "WORKING_DIRECTORY": "${{ inputs.working-directory }}"
+            },
+            "id": "prepare",
+            "if": "steps.context.outputs.delivery == 'true' && inputs.prepare-command != ''",
+            "name": "Prepare the delivery",
+            "run-sha256": "99c9af3126aacb80b8bc4ec1ab54cd8a5a469de2938e349d27e555a3f075e6ad"
+          },
+          {
+            "env": {
+              "DELIVERY": "${{ steps.context.outputs.delivery }}",
+              "PREPARE_COMMAND": "${{ inputs.prepare-command }}",
+              "SHARDS": "${{ steps.prepare.outputs.shards }}",
+              "SKIP_RERUN": "${{ inputs.skip-rerun-after-merge-group }}",
+              "TESTED": "${{ steps.prepare.outputs.tested }}"
+            },
+            "id": "rerun",
+            "name": "Decide whether lint and Molecule run",
+            "run-sha256": "cb902bdf19451687110fe5f8dc647ea17ba741350b69e9fcb2d3ac0ede961467"
           },
           {
             "env": {
@@ -775,14 +863,14 @@
               "SHA": "${{ github.sha }}"
             },
             "id": "confirm",
-            "if": "steps.context.outputs.rerun == 'false'",
+            "if": "steps.rerun.outputs.rerun == 'false'",
             "name": "Confirm the merge queue passed this commit",
             "run-sha256": "327c4ff538e0b046a487ac771965a6d606cd14178766350a468beb4488c3a5ac"
           },
           {
             "env": {
               "ANSIBLE_DIRECTORY": "${{ inputs.ansible-directory }}",
-              "ROLE_DIRECTORIES": "${{ inputs.role-directories }}",
+              "ROLE_DIRECTORIES": "${{ steps.prepare.outputs.directories != '' && steps.prepare.outputs.directories || inputs.role-directories }}",
               "WORKING_DIRECTORY": "${{ inputs.working-directory }}"
             },
             "id": "shards",
@@ -873,12 +961,10 @@
           "cancel-in-progress": false,
           "group": "ansible-plan-${{ github.repository }}"
         },
-        "if": "${{ !cancelled() && needs.discover.result == 'success' && (needs.lint.result == 'success' || needs.lint.result == 'skipped') && (needs.shard.result == 'success' || needs.shard.result == 'skipped') && needs.discover.outputs.delivery == 'true' }}",
+        "if": "${{ !cancelled() && needs.discover.result == 'success' && needs.discover.outputs.delivery == 'true' }}",
         "name": "Plan the apply (check mode on each host)",
         "needs": [
-          "discover",
-          "lint",
-          "shard"
+          "discover"
         ],
         "outputs": {
           "apply_hosts": "${{ steps.ssh.outputs.apply-hosts }}",
@@ -1109,6 +1195,12 @@
             "description": "The plan job is stopped after this many minutes.",
             "required": false,
             "type": "number"
+          },
+          "prepare-command": {
+            "default": "",
+            "description": "A Python file of the caller's repository, relative to working-directory ('' by default: none), that the discover job runs on a delivery, as `python3 <file> --before <commit before the push> --sha <pushed commit>`, so that the caller's preparation costs no runner of its own. It prints `shards=true|false` (whether any Molecule shard must run), `tested=true|false` (whether a merge queue run of this commit passed) and, optionally, a `directories<<END` block with the role-directories globs to test instead of the input. With it, skip-rerun-after-merge-group skips lint and Molecule only when the answer is shards=false and tested=true; a failed command, or an answer that lacks either line, runs everything instead. The discover job's token has contents: read and actions: read.",
+            "required": false,
+            "type": "string"
           },
           "push-dry-run-stub": {
             "default": "",

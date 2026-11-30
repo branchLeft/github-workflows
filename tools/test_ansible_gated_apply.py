@@ -25,6 +25,7 @@ import yaml
 
 import run_workflow_steps
 import ssh_jump_proof
+from ansible_gated_harness import Result, SandboxBase
 
 REPO = Path(__file__).resolve().parent.parent
 WORKFLOW = Path(os.environ.get("ANSIBLE_GATED_APPLY_WORKFLOW", REPO / ".github/workflows/ansible-gated-apply.yml"))
@@ -221,34 +222,15 @@ def real_refusal(verdict: str, code: int, mode: str, reason: str, floor: str = "
     return summary_line(verdict, code, mode, "@SHA@", "-", reason, floor)
 
 
-class Result:
-    def __init__(self, proc: subprocess.CompletedProcess[str], outputs: dict[str, str], summary: str) -> None:
-        self.proc = proc
-        self.code = proc.returncode
-        self.log = proc.stdout + proc.stderr
-        self.outputs = outputs
-        self.summary = summary
-
-
-class Sandbox:
+class Sandbox(SandboxBase):
     """A scratch directory with stubs on PATH and the files the runner provides."""
 
     def __init__(self, test: unittest.TestCase, gh_stub: str = GH_STUB) -> None:
-        self.dir = Path(tempfile.mkdtemp(prefix="gated-apply-test-"))
-        test.addCleanup(shutil.rmtree, self.dir, True)
-        self.bin = self.dir / "bin"
-        self.stubs = self.dir / "stubs"
-        self.temp = self.dir / "runner-temp"
-        for path in (self.bin, self.stubs, self.temp):
-            path.mkdir()
-        for name, text in (("ssh", SSH_STUB), ("timeout", TIMEOUT_STUB), ("gh", gh_stub), ("yq", YQ_STUB)):
-            target = self.bin / name
-            target.write_text(text)
-            target.chmod(0o755)
-        self.output = self.dir / "github-output"
-        self.summary = self.dir / "github-summary"
-        self.output.write_text("")
-        self.summary.write_text("")
+        super().__init__(
+            test,
+            "gated-apply-test-",
+            (("ssh", SSH_STUB), ("timeout", TIMEOUT_STUB), ("gh", gh_stub), ("yq", YQ_STUB)),
+        )
 
     def host(self, dest: str, code: int, out: str, err: str = "", second: tuple[int, str, str] | None = None) -> None:
         self.stubs.joinpath(f"{dest}.rc").write_text(f"{code}\n")
@@ -277,12 +259,6 @@ class Sandbox:
         path = self.stubs / "timeout.log"
         return path.read_text().splitlines() if path.exists() else []
 
-    def stub(self, name: str, text: str) -> None:
-        """Put another stand-in command on PATH for this sandbox only."""
-        target = self.bin / name
-        target.write_text(text)
-        target.chmod(0o755)
-
     def clock(self, *times: int) -> None:
         """Make `date +%s` answer these times, one per call."""
         self.stub("date", DATE_STUB)
@@ -293,8 +269,6 @@ class Sandbox:
         given = set(values)
         if declared != given:
             raise AssertionError(f"step env mismatch: missing {declared - given}, unexpected {given - declared}")
-        script = self.dir / "step.sh"
-        script.write_text(step["run"])
         env = {
             "PATH": f"{self.bin}{os.pathsep}{os.environ['PATH']}",
             "RUNNER_TEMP": str(self.temp),
@@ -307,23 +281,7 @@ class Sandbox:
             **(extra or {}),
             **values,
         }
-        proc = subprocess.run(
-            ["bash", "--noprofile", "--norc", "-eo", "pipefail", str(script)],
-            env=env,
-            capture_output=True,
-            text=True,
-            cwd=self.dir,
-            stdin=subprocess.DEVNULL,
-            # The runner's default mask, so a file a step means to make private is
-            # seen as private only if the step made it so.
-            preexec_fn=lambda: os.umask(0o022),
-            check=False,
-        )
-        outputs: dict[str, str] = {}
-        for line in self.output.read_text().splitlines():
-            key, _, value = line.partition("=")
-            outputs[key] = value
-        return Result(proc, outputs, self.summary.read_text())
+        return self.run_script(step["run"], env, self.dir)
 
 
 def plan_guard_env(**changes: str) -> dict[str, str]:
@@ -486,7 +444,8 @@ class StructureTests(unittest.TestCase):
     def test_permissions_are_read_only_everywhere_in_the_gated_workflow(self) -> None:
         self.assertEqual(DOC["permissions"], {"contents": "read"})
         for name, job in JOBS.items():
-            if name == "plan":
+            # discover reads the run history through the API for prepare-command, as plan reads the run record.
+            if name in ("plan", "discover"):
                 self.assertEqual(job["permissions"], {"actions": "read", "contents": "read"})
             else:
                 self.assertNotIn("permissions", job, name)
@@ -505,7 +464,8 @@ class StructureTests(unittest.TestCase):
                     self.assertRegex(target, r"^[\w.-]+/[\w.-]+@[0-9a-f]{40}$")
                     self.assertRegex(rest, r"^\s+# v\d")
         self.assertTrue(found["gated"])
-        self.assertEqual(found["action"], [])
+        # The action's one use is the upload of the failed hosts' shown output, pinned like any other.
+        self.assertEqual(found["action"], ["actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9"])
         self.assertEqual(found["drift"].count(ACTION_USES), 1)
         self.assertEqual(found["gated"].count(ACTION_USES), 1)
 
@@ -520,6 +480,8 @@ class StructureTests(unittest.TestCase):
 
     def test_every_run_step_of_the_action_names_bash_and_stops_on_error(self) -> None:
         for step in ACTION_STEPS:
+            if "run" not in step:
+                continue
             with self.subTest(step=step.get("name")):
                 self.assertEqual(step.get("shell"), "bash")
                 self.assertTrue(step["run"].startswith("set -euo pipefail\n"))
@@ -600,7 +562,8 @@ class StructureTests(unittest.TestCase):
     def test_the_apply_job_is_gated(self) -> None:
         job = JOBS["apply"]
         self.assertEqual(job["environment"], "${{ inputs.environment }}")
-        self.assertIn("plan", job["needs"])
+        # The plan no longer waits for lint and the shards, so the apply does: it needs all four.
+        self.assertEqual(job["needs"], ["discover", "lint", "shard", "plan"])
         # The whole condition, every term joined by &&. A term joined by || would
         # pass a per-term assertIn, so the test compares the entire string.
         condition = " ".join(str(job["if"]).split())
@@ -608,6 +571,8 @@ class StructureTests(unittest.TestCase):
             condition,
             "!cancelled() && !failure() "
             "&& needs.discover.outputs.delivery == 'true' "
+            "&& (needs.lint.result == 'success' || needs.lint.result == 'skipped') "
+            "&& (needs.shard.result == 'success' || needs.shard.result == 'skipped') "
             "&& needs.plan.result == 'success' "
             "&& needs.plan.outputs.has_changes != 'false' "
             "&& inputs.dry-run == false "
@@ -629,6 +594,8 @@ class StructureTests(unittest.TestCase):
         )
         for named in (
             "needs.discover.outputs.delivery",
+            "needs.lint.result",
+            "needs.shard.result",
             "needs.plan.result == 'success'",
             "has_changes",
             "inputs.dry-run",
@@ -636,18 +603,27 @@ class StructureTests(unittest.TestCase):
         ):
             self.assertIn(named, condition)
 
-    def test_the_plan_job_runs_only_for_delivery_and_only_after_every_need_succeeded_or_was_skipped(self) -> None:
-        # A need that a newer run cancelled is neither success nor skipped, so the
-        # plan of a superseded run never starts. !failure() alone would not catch it.
+    def test_the_plan_job_runs_only_for_delivery_and_starts_beside_lint_and_the_shards(self) -> None:
+        # The plan needs discover and nothing else, so a delivery waits for a runner once for the
+        # checks and the plan together. A discover that a newer run cancelled is not success, so
+        # the plan of a superseded run never starts. !failure() alone would not catch it.
+        self.assertEqual(JOBS["plan"]["needs"], ["discover"])
         self.assertEqual(
             " ".join(str(JOBS["plan"]["if"]).split()),
             "${{ !cancelled() "
             "&& needs.discover.result == 'success' "
-            "&& (needs.lint.result == 'success' || needs.lint.result == 'skipped') "
-            "&& (needs.shard.result == 'success' || needs.shard.result == 'skipped') "
             "&& needs.discover.outputs.delivery == 'true' }}",
         )
         self.assertNotIn("environment", JOBS["plan"])
+
+    def test_the_apply_waits_for_lint_the_shards_and_the_plan_all_passed_or_skipped(self) -> None:
+        # With the plan beside the shards, nothing but the apply keeps a failed shard from a host:
+        # its condition must name lint and shard with the same two statuses the plan used to.
+        apply = " ".join(str(JOBS["apply"]["if"]).split())
+        for need in ("lint", "shard"):
+            with self.subTest(need=need):
+                self.assertIn(f"&& (needs.{need}.result == 'success' || needs.{need}.result == 'skipped')", apply)
+        self.assertEqual(set(JOBS["apply"]["needs"]), {"discover", "lint", "shard", "plan"})
 
     def test_each_key_is_read_by_one_job_only(self) -> None:
         for name, job in JOBS.items():
@@ -771,7 +747,21 @@ class StructureTests(unittest.TestCase):
                 "ENVIRONMENT": "${{ inputs.environment }}",
                 "WORKING_DIRECTORY": "${{ inputs.working-directory }}",
                 "ANSIBLE_DIRECTORY": "${{ inputs.ansible-directory }}",
+            }),
+            ("discover", "Prepare the delivery", {
+                "GH_TOKEN": "${{ github.token }}",
+                "REPO": "${{ github.repository }}",
+                "BEFORE": "${{ github.event.before }}",
+                "SHA": "${{ github.sha }}",
+                "WORKING_DIRECTORY": "${{ inputs.working-directory }}",
+                "PREPARE_COMMAND": "${{ inputs.prepare-command }}",
+            }),
+            ("discover", "Decide whether lint and Molecule run", {
+                "DELIVERY": "${{ steps.context.outputs.delivery }}",
                 "SKIP_RERUN": "${{ inputs.skip-rerun-after-merge-group }}",
+                "PREPARE_COMMAND": "${{ inputs.prepare-command }}",
+                "SHARDS": "${{ steps.prepare.outputs.shards }}",
+                "TESTED": "${{ steps.prepare.outputs.tested }}",
             }),
             ("discover", "Confirm the merge queue", {
                 "GH_TOKEN": "${{ github.token }}",
@@ -1054,7 +1044,7 @@ class StructureTests(unittest.TestCase):
         self.assertIs(inputs["skip-failed-hosts"]["required"], False)
         self.assertEqual(inputs["total-timeout"]["default"], "")
         self.assertEqual(inputs["dry-run"]["default"], "false")
-        self.assertEqual(set(ACTION_DOC["outputs"]), {"has-changes", "hosts-digest", "push-hosts-digest", "jump2-hosts-digest", "outcome", "detail", "apply-hosts", "failed-hosts"})
+        self.assertEqual(set(ACTION_DOC["outputs"]), {"has-changes", "hosts-digest", "push-hosts-digest", "jump2-hosts-digest", "outcome", "detail", "apply-hosts", "failed-hosts", "failed-output-artifact-id", "failed-output-name"})
         for name in ("push-hosts", "push-playbook", "push-dry-run-stub", "push-repo-private", "jump2-host", "jump2-key", "jump2-hosts", "host-check-keys"):
             self.assertEqual(inputs[name]["default"], "", name)
             self.assertIs(inputs[name]["required"], False, name)
@@ -1149,7 +1139,6 @@ def discover_env(**changes: str) -> dict[str, str]:
         "ENVIRONMENT": "production",
         "WORKING_DIRECTORY": ".",
         "ANSIBLE_DIRECTORY": "ansible",
-        "SKIP_RERUN": "false",
     }
     values.update(changes)
     return values
@@ -1193,14 +1182,26 @@ class SkipRerunDeclarationTests(unittest.TestCase):
 
     def test_the_confirmation_is_a_discover_step_that_runs_only_when_the_rerun_is_skipped(self) -> None:
         step = find_step("discover", "confirm")
-        self.assertEqual(step["if"], "steps.context.outputs.rerun == 'false'")
+        self.assertEqual(step["if"], "steps.rerun.outputs.rerun == 'false'")
         self.assertIn("confirm", [s.get("id") for s in JOBS["discover"]["steps"]])
-        self.assertEqual(JOBS["discover"]["outputs"]["recheck"], "${{ steps.context.outputs.rerun }}")
+        self.assertEqual(JOBS["discover"]["outputs"]["recheck"], "${{ steps.rerun.outputs.rerun }}")
+
+
+def rerun_env(**changes: str) -> dict[str, str]:
+    values = {
+        "DELIVERY": "true",
+        "SKIP_RERUN": "false",
+        "PREPARE_COMMAND": "",
+        "SHARDS": "",
+        "TESTED": "",
+    }
+    values.update(changes)
+    return values
 
 
 class RerunDecisionTests(unittest.TestCase):
     def rerun(self, **changes: str) -> str:
-        result = Sandbox(self).run(find_step("discover", "context"), discover_env(**changes))
+        result = Sandbox(self).run(find_step("discover", "rerun"), rerun_env(**changes))
         self.assertEqual(result.code, 0, result.log)
         return result.outputs.get("rerun", "<missing>")
 
@@ -1211,9 +1212,137 @@ class RerunDecisionTests(unittest.TestCase):
         self.assertEqual(self.rerun(), "true")
 
     def test_a_run_that_does_not_deliver_always_reruns_whatever_it_asks(self) -> None:
-        for changes in ({"EVENT_NAME": "pull_request"}, {"EVENT_NAME": "merge_group"}, {"REF": "refs/heads/feature"}, {"IS_FORK": "true"}):
+        for changes in (
+            {"DELIVERY": "false"},
+            {"DELIVERY": ""},
+            {"DELIVERY": "false", "PREPARE_COMMAND": "p.py", "SHARDS": "false", "TESTED": "true"},
+        ):
             with self.subTest(changes=changes):
                 self.assertEqual(self.rerun(SKIP_RERUN="true", **changes), "true")
+
+    def test_with_a_preparation_the_skip_needs_no_shard_called_for_and_a_queue_run_that_passed(self) -> None:
+        asked = {"SKIP_RERUN": "true", "PREPARE_COMMAND": "ansible/checks/prepare.py"}
+        self.assertEqual(self.rerun(**asked, SHARDS="false", TESTED="true"), "false")
+        for shards, tested in (("true", "true"), ("false", "false"), ("true", "false"), ("", ""), ("false", ""), ("", "true"), ("maybe", "true"), ("false", "maybe")):
+            with self.subTest(shards=shards, tested=tested):
+                self.assertEqual(self.rerun(**asked, SHARDS=shards, TESTED=tested), "true")
+
+    def test_a_preparation_that_does_not_ask_to_skip_never_skips(self) -> None:
+        asked = {"SKIP_RERUN": "false", "PREPARE_COMMAND": "ansible/checks/prepare.py"}
+        self.assertEqual(self.rerun(**asked, SHARDS="false", TESTED="true"), "true")
+
+
+PREPARE_ANSWER_GOOD = "tested=true\nshards=false\ndirectories<<END\nroles/*\npatterns/*\nEND\n"
+
+
+def prepare_env(**changes: str) -> dict[str, str]:
+    values = {
+        "GH_TOKEN": "token",
+        "REPO": "org/repo",
+        "BEFORE": "b" * 40,
+        "SHA": SHA,
+        "WORKING_DIRECTORY": ".",
+        "PREPARE_COMMAND": "prepare.py",
+    }
+    values.update(changes)
+    return values
+
+
+class PrepareTests(unittest.TestCase):
+    """The caller's preparation, run in discover: its answer passes, and anything else runs more."""
+
+    def prepare(self, program: str | None, **changes: str) -> Result:
+        sandbox = Sandbox(self)
+        if program is not None:
+            (sandbox.dir / "prepare.py").write_text(program)
+        return sandbox.run(find_step("discover", "prepare"), prepare_env(**changes))
+
+    def written(self, program: str | None, **changes: str) -> str:
+        sandbox = Sandbox(self)
+        if program is not None:
+            (sandbox.dir / "prepare.py").write_text(program)
+        result = sandbox.run(find_step("discover", "prepare"), prepare_env(**changes))
+        self.assertEqual(result.code, 0, result.log)
+        return sandbox.output.read_text()
+
+    def program_printing(self, text: str) -> str:
+        return f"import sys\nsys.stdout.write({text!r})\n"
+
+    def test_a_good_answer_passes_through_unchanged(self) -> None:
+        self.assertEqual(self.written(self.program_printing(PREPARE_ANSWER_GOOD)), PREPARE_ANSWER_GOOD)
+
+    def test_the_program_gets_the_commit_before_and_the_pushed_commit(self) -> None:
+        program = "import sys\nsys.stdout.write('tested=true\\nshards=false\\n')\nsys.stderr.write(' '.join(sys.argv[1:]))\n"
+        result = self.prepare(program)
+        self.assertEqual(result.code, 0, result.log)
+        self.assertIn(f"--before {'b' * 40} --sha {SHA}", result.log)
+
+    def test_the_program_runs_from_the_working_directory(self) -> None:
+        sandbox = Sandbox(self)
+        (sandbox.dir / "sub").mkdir()
+        (sandbox.dir / "sub" / "prepare.py").write_text(
+            self.program_printing("tested=false\nshards=true\n")
+        )
+        result = sandbox.run(find_step("discover", "prepare"), prepare_env(WORKING_DIRECTORY="sub"))
+        self.assertEqual(result.code, 0, result.log)
+        self.assertEqual(sandbox.output.read_text(), "tested=false\nshards=true\n")
+
+    def test_a_program_that_fails_runs_every_shard_and_proves_nothing(self) -> None:
+        fallback = "shards=true\ntested=false\n"
+        for name, program in {
+            "exits with an error": "import sys\nsys.exit(3)\n",
+            "crashes": "raise RuntimeError('boom')\n",
+            "cannot be parsed": "def (:\n",
+            "prints nothing": "pass\n",
+            "is missing": None,
+        }.items():
+            with self.subTest(program=name):
+                self.assertEqual(self.written(program), fallback)
+
+    def test_a_program_that_fails_after_printing_a_good_answer_is_not_believed(self) -> None:
+        program = self.program_printing(PREPARE_ANSWER_GOOD) + "import sys\nsys.exit(1)\n"
+        self.assertEqual(self.written(program), "shards=true\ntested=false\n")
+
+    def test_an_answer_that_lacks_a_line_or_is_garbled_runs_every_shard(self) -> None:
+        fallback = "shards=true\ntested=false\n"
+        for name, text in {
+            "no tested line": "shards=false\n",
+            "no shards line": "tested=true\n",
+            "a garbled verdict": "shards=maybe\ntested=true\n",
+            "a garbled proof": "shards=false\ntested=yes\n",
+            "a block that never ends": "shards=false\ntested=true\ndirectories<<END\nroles/*\n",
+        }.items():
+            with self.subTest(answer=name):
+                self.assertEqual(self.written(self.program_printing(text)), fallback)
+
+    def test_a_command_that_is_not_a_python_path_fails_the_job(self) -> None:
+        for command in ("../prepare.py", "/tmp/prepare.py", "prepare.sh", "a b.py", "prepare.py; true", "-x.py", "a/../b.py"):
+            with self.subTest(command=command):
+                result = self.prepare(self.program_printing(PREPARE_ANSWER_GOOD), PREPARE_COMMAND=command)
+                self.assertNotEqual(result.code, 0)
+                self.assertIn("prepare-command must be a relative path", result.log)
+
+    def test_the_step_runs_only_on_a_delivery_with_a_command(self) -> None:
+        step = find_step("discover", "prepare")
+        self.assertEqual(step["if"], "steps.context.outputs.delivery == 'true' && inputs.prepare-command != ''")
+
+    def test_the_step_writes_no_answer_of_its_own_except_the_failing_one(self) -> None:
+        text = find_step("discover", "prepare")["run"]
+        self.assertNotIn("shards=false", text)
+        self.assertNotIn("tested=true", text)
+
+    def test_the_input_defaults_to_none_and_the_checkout_keeps_one_commit_without_it(self) -> None:
+        declared = DOC[True]["workflow_call"]["inputs"]["prepare-command"]
+        self.assertEqual((declared["type"], declared["default"], declared["required"]), ("string", "", False))
+        checkout = JOBS["discover"]["steps"][0]
+        self.assertEqual(checkout["with"]["fetch-depth"], "${{ inputs.prepare-command != '' && '0' || '1' }}")
+
+    def test_the_shard_list_comes_from_the_preparation_when_it_gave_one_and_from_the_input_when_not(self) -> None:
+        env = find_step("discover", "shards")["env"]
+        self.assertEqual(
+            env["ROLE_DIRECTORIES"],
+            "${{ steps.prepare.outputs.directories != '' && steps.prepare.outputs.directories || inputs.role-directories }}",
+        )
 
 
 MERGE_GROUP_NAME = "ansible / Ansible checks passed"
@@ -1586,7 +1715,7 @@ class PlanTests(unittest.TestCase):
         sandbox.host(HOST_TWO, 30, self.FAILED, stderr)
         _, result = self.plan(sandbox)
         self.assertIn("::error::host 2: kind=failed", result.log)
-        self.assertIn("exit 30, task Install the package; scan-hits=none", result.log)
+        self.assertRegex(result.log, r"exit 30, task Install the package; scan-hits=none; diff-bytes=[0-9]+; running-total=[0-9]+; limit=none; playbook=")
         self.assertNotIn("Gather the facts", result.log)
         self.assertNotIn("output-that-must-not-reach-the-log", result.log)
 
@@ -1909,6 +2038,23 @@ class PlanTests(unittest.TestCase):
                 self.assertIn("matched a secret pattern (credential-assignment)", result.summary)
                 self.assertNotIn(value, result.summary + result.log)
 
+    def test_a_block_scalar_secret_in_the_diff_is_withheld_and_never_shown(self) -> None:
+        # The secret sits on the indented line under a block scalar indicator, in an added, a removed
+        # and a context line. The scan reads the diff's own lines, so each is withheld.
+        for name, body in {
+            "added": "+password: >-\n+  Zx9Qm2LpVt7Rw4Ks\n",
+            "removed": "-password: >-\n-  Zx9Qm2LpVt7Rw4Ks\n",
+            "context": " password: >-\n   Zx9Qm2LpVt7Rw4Ks\n",
+        }.items():
+            with self.subTest(line=name):
+                sandbox = Sandbox(self)
+                sandbox.host(HOST_ONE, 11, WOULD_CHANGE, "--- before\n+++ after\n" + body)
+                sandbox.host(HOST_TWO, 0, CLEAN)
+                _, result = self.plan(sandbox)
+                self.assertNotEqual(result.code, 0, result.log)
+                self.assertIn("matched a secret pattern (credential-assignment)", result.summary)
+                self.assertNotIn("Zx9Qm2LpVt7Rw4Ks", result.summary + result.log)
+
     def test_the_other_patterns_read_the_diff_whole_even_beside_a_shape_the_assignment_pattern_lets_through(self) -> None:
         # The key sits inside a ${...} reference, which the assignment pattern's copy drops whole.
         line = "+EXAMPLE=${EXAMPLE:?" + "AKIA" + "ABCDEFGHIJKLMNOP}"
@@ -1978,6 +2124,36 @@ class PlanTests(unittest.TestCase):
         self.assertNotEqual(result.code, 0)
         self.assertIn("too large", result.summary)
         self.assertNotIn("+line of changed text", result.summary)
+
+    def test_a_withheld_host_publishes_its_task_sizes_and_the_task_of_each_hit_and_no_content(self) -> None:
+        # The diff of one host has two tasks. The first holds a secret-looking line, a path and prose that are
+        # marked: none of the marked text may reach the summary or the log, only sizes, a pattern name and task names.
+        first = "TASK [demo : Write the env file] ****\n--- before\n+++ after: /etc/leakpath/app.env\n+api_token = leakvalue0123456789\n"
+        second = "TASK [demo : Install the unit] ****\n+leakbody " + "z" * 200 + "\n"
+        sandbox = Sandbox(self)
+        sandbox.host(HOST_ONE, 11, WOULD_CHANGE, first + second)
+        sandbox.host(HOST_TWO, 0, CLEAN)
+        _, result = self.plan(sandbox)
+        self.assertNotEqual(result.code, 0, result.log)
+        for where, text in (("summary", result.summary), ("log", result.log)):
+            with self.subTest(where=where):
+                self.assertIn(f"{len(second)} TASK [demo : Install the unit]", text)
+                self.assertIn(f"{len(first)} TASK [demo : Write the env file]", text)
+                self.assertIn("credential-assignment in TASK [demo : Write the env file]", text)
+                for marker in ("leakvalue", "leakpath", "leakbody", "api_token", "--- before"):
+                    self.assertNotIn(marker, text)
+
+    def test_a_host_withheld_for_size_publishes_its_task_sizes_and_no_hits(self) -> None:
+        body = "TASK [demo : Copy the big file] ****\n" + "+line of changed text\n" * 20000
+        sandbox = Sandbox(self)
+        sandbox.host(HOST_ONE, 11, WOULD_CHANGE, body)
+        sandbox.host(HOST_TWO, 0, CLEAN)
+        _, result = self.plan(sandbox)
+        self.assertNotEqual(result.code, 0, result.log)
+        for text in (result.summary, result.log):
+            self.assertIn(f"{len(body)} TASK [demo : Copy the big file]", text)
+            self.assertIn("scan hits by task: none", text)
+            self.assertNotIn("line of changed text", text)
 
     def test_control_characters_are_removed_and_a_backtick_fence_cannot_be_closed_early(self) -> None:
         sandbox = Sandbox(self)
@@ -4984,7 +5160,7 @@ class SshJumpProofFixtureTests(unittest.TestCase):
     def test_the_proof_loads_the_run_text_of_the_action_unchanged(self) -> None:
         defaults, steps = ssh_jump_proof.load_action(ACTION)
         self.assertEqual([step.step_id for step in steps], ["validate", "check", "report"])
-        self.assertEqual([step.script for step in steps], [step["run"] for step in ACTION_STEPS])
+        self.assertEqual([step.script for step in steps], [step["run"] for step in ACTION_STEPS if "run" in step])
         self.assertEqual((defaults["jump-host"], defaults["jump-key"]), ("", ""))
 
     def test_the_stand_in_target_prints_a_summary_line_the_report_step_reads_as_clean(self) -> None:
@@ -5685,7 +5861,8 @@ class ReportLogTests(unittest.TestCase):
     HOST_LINE = re.compile(r"^::(error|notice)::host [0-9]+: ")
     STRICT = re.compile(
         r"^::(error|notice)::host [0-9]+: kind=(ok|unreachable|no-answer|failed|refused: [a-z-]+|withheld|drift); "
-        r"note=[A-Za-z0-9 _./:;,()=-]+; scan-hits=(none|[a-z-]+(, [a-z-]+)*); playbook=([A-Za-z0-9_./-]+|-)$"
+        r"note=[A-Za-z0-9 _./:;,()=-]+; scan-hits=(none|[a-z-]+(, [a-z-]+)*); diff-bytes=[0-9]+; running-total=[0-9]+; limit=(none|per-host|total|per-host,total); "
+        r"playbook=([A-Za-z0-9_./-]+|-)$"
     )
     PLAYBOOK = "ansible/playbooks/host.yml"
     SECRET_LINES = {
@@ -5737,7 +5914,7 @@ class ReportLogTests(unittest.TestCase):
         _, result = self.report(drift_answers(alpha=DRIFT_CLEAN, bravo=answer))
         self.assertEqual(
             self.host_lines(result),
-            ["::error::host 2: kind=unreachable; note=the SSH connection failed (exit 255); scan-hits=none; playbook=-"],
+            ["::error::host 2: kind=unreachable; note=the SSH connection failed (exit 255); scan-hits=none; diff-bytes=0; running-total=0; limit=none; playbook=-"],
         )
         for text in ("bravo", "STDERR_PLANT", "port 22"):
             self.assertNotIn(text, result.log)
@@ -5745,7 +5922,7 @@ class ReportLogTests(unittest.TestCase):
     def test_a_call_stopped_at_its_limit_is_a_no_answer_that_says_so(self) -> None:
         self.assertEqual(
             self.second_host_line((124, "", "")),
-            "::error::host 2: kind=no-answer; note=the call was stopped at its limit (exit 124); scan-hits=none; playbook=-",
+            "::error::host 2: kind=no-answer; note=the call was stopped at its limit (exit 124); scan-hits=none; diff-bytes=0; running-total=0; limit=none; playbook=-",
         )
 
     def test_a_host_reached_after_the_time_was_spent_says_it_was_not_asked(self) -> None:
@@ -5761,7 +5938,7 @@ class ReportLogTests(unittest.TestCase):
             self.host_lines(result),
             [
                 "::error::host 3: kind=no-answer; note=not asked: the time given to the check was spent before this host; "
-                "scan-hits=none; playbook=-"
+                "scan-hits=none; diff-bytes=0; running-total=0; limit=none; playbook=-"
             ],
         )
 
@@ -5770,14 +5947,14 @@ class ReportLogTests(unittest.TestCase):
         self.assertEqual(
             self.second_host_line(answer),
             f"::error::host 2: kind=no-answer; note=the summary line names another commit or exit status (exit 0); "
-            f"scan-hits=none; playbook={self.PLAYBOOK}",
+            f"scan-hits=none; diff-bytes=0; running-total=0; limit=none; playbook={self.PLAYBOOK}",
         )
 
     def test_an_answer_that_is_not_one_summary_line_prints_no_playbook_and_none_of_its_text(self) -> None:
         _, result = self.report(drift_answers(alpha=DRIFT_CLEAN, bravo=(0, "garbage OUTPUT_PLANT\n", "")))
         self.assertEqual(
             self.host_lines(result),
-            ["::error::host 2: kind=no-answer; note=the host did not answer with one summary line (exit 0); scan-hits=none; playbook=-"],
+            ["::error::host 2: kind=no-answer; note=the host did not answer with one summary line (exit 0); scan-hits=none; diff-bytes=0; running-total=0; limit=none; playbook=-"],
         )
         self.assertNotIn("OUTPUT_PLANT", result.log)
 
@@ -5795,35 +5972,176 @@ class ReportLogTests(unittest.TestCase):
             ),
         ]
         for answer, kind, note in cases:
+            # The diff is the answer's standard error, so its size is that text's length.
+            size = len(answer[2])
             with self.subTest(kind=kind, note=note):
                 self.assertEqual(
                     self.second_host_line(answer),
-                    f"::error::host 2: kind={kind}; note={note}; scan-hits=none; playbook={self.PLAYBOOK}",
+                    f"::error::host 2: kind={kind}; note={note}; scan-hits=none; "
+                    f"diff-bytes={len(answer[2])}; running-total={len(answer[2])}; limit=none; playbook={self.PLAYBOOK}",
                 )
 
     def test_a_withheld_diff_prints_the_pattern_name_and_never_the_text_it_matched(self) -> None:
-        answer = (11, summary_line("would-change", 11, "check", "@SHA@", 1), "+api_token = 0123456789abcdef\n")
+        body = "+api_token = 0123456789abcdef\n"
+        answer = (11, summary_line("would-change", 11, "check", "@SHA@", 1), body)
         _, result = self.report(drift_answers(alpha=DRIFT_CLEAN, bravo=answer))
         self.assertEqual(
             self.host_lines(result),
             [
                 "::error::host 2: kind=withheld; note=the diff matched a secret pattern (credential-assignment) and is withheld; "
-                f"scan-hits=credential-assignment; playbook={self.PLAYBOOK}"
+                f"scan-hits=credential-assignment; diff-bytes={len(body)}; running-total=0; limit=none; playbook={self.PLAYBOOK}"
             ],
         )
         self.assertNotIn("0123456789abcdef", result.log)
 
     def test_a_diff_too_large_to_show_prints_its_kind_with_no_hits(self) -> None:
-        answer = (11, summary_line("would-change", 11, "check", "@SHA@", 1), "+line of changed text\n" * 20000)
+        body = "+line of changed text\n" * 20000
+        answer = (11, summary_line("would-change", 11, "check", "@SHA@", 1), body)
         _, result = self.report(drift_answers(alpha=DRIFT_CLEAN, bravo=answer))
         self.assertEqual(
             self.host_lines(result),
             [
                 "::error::host 2: kind=withheld; note=the diff is too large to show whole, so it cannot be approved from here; "
-                f"scan-hits=none; playbook={self.PLAYBOOK}"
+                f"scan-hits=none; diff-bytes={len(body)}; running-total=0; limit=per-host; playbook={self.PLAYBOOK}"
             ],
         )
         self.assertNotIn("line of changed text", result.log)
+
+    def test_a_diff_under_the_per_host_cap_that_takes_the_total_past_900000_is_withheld_with_limit_total(self) -> None:
+        # Each diff is 250000 bytes, under the 300000 per-host cap. Three are shown (750000 in all); the fourth would
+        # take the running total to 1000000, so it is withheld and its line names the total cap alone.
+        body =("+" + "a" * 98 + "\n") * 2500
+        self.assertEqual(len(body), 250000)
+        answers = drift_answers(
+            alpha=DRIFT_CLEAN,
+            bravo=(11, summary_line("would-change", 11, "check", "@SHA@", 1), body),
+            charlie=(11, summary_line("would-change", 11, "check", "@SHA@", 1), body),
+            delta=(11, summary_line("would-change", 11, "check", "@SHA@", 1), body),
+            echo=(11, summary_line("would-change", 11, "check", "@SHA@", 1), body),
+        )
+        _, result = self.report(answers)
+        self.assertNotEqual(result.code, 0, result.log)
+        self.assertEqual(
+            self.every_host_line(result)[1:],
+            [
+                f"::notice::host 2: kind=drift; note=-; scan-hits=none; diff-bytes=250000; running-total=250000; limit=none; playbook={self.PLAYBOOK}",
+                f"::notice::host 3: kind=drift; note=-; scan-hits=none; diff-bytes=250000; running-total=500000; limit=none; playbook={self.PLAYBOOK}",
+                f"::notice::host 4: kind=drift; note=-; scan-hits=none; diff-bytes=250000; running-total=750000; limit=none; playbook={self.PLAYBOOK}",
+                "::error::host 5: kind=withheld; note=the diff is too large to show whole, so it cannot be approved from here; "
+                f"scan-hits=none; diff-bytes=250000; running-total=750000; limit=total; playbook={self.PLAYBOOK}",
+            ],
+        )
+
+    def test_a_diff_over_the_per_host_cap_that_also_takes_the_total_past_900000_is_withheld_with_limit_per_host_total(self) -> None:
+        # The first diff is 250000 bytes and is shown. The second is 700000 bytes: over the 300000 per-host cap, and
+        # over the total cap with the first (950000). Both caps are named, and its bytes do not count toward the total.
+        small = (11, summary_line("would-change", 11, "check", "@SHA@", 1), ("+" + "a" * 98 + "\n") * 2500)
+        big = (11, summary_line("would-change", 11, "check", "@SHA@", 1), ("+" + "a" * 98 + "\n") * 7000)
+        _, result = self.report(drift_answers(alpha=DRIFT_CLEAN, bravo=small, charlie=big))
+        self.assertNotEqual(result.code, 0, result.log)
+        self.assertEqual(
+            self.every_host_line(result)[1:],
+            [
+                f"::notice::host 2: kind=drift; note=-; scan-hits=none; diff-bytes=250000; running-total=250000; limit=none; playbook={self.PLAYBOOK}",
+                "::error::host 3: kind=withheld; note=the diff is too large to show whole, so it cannot be approved from here; "
+                f"scan-hits=none; diff-bytes=700000; running-total=250000; limit=per-host,total; playbook={self.PLAYBOOK}",
+            ],
+        )
+
+    def test_a_withheld_diff_does_not_count_toward_the_total_that_caps_the_later_hosts(self) -> None:
+        # The first host's diff matches a secret pattern and is withheld, so none of it is shown. Its bytes must not
+        # count toward the 900000-byte total, or the small diff of the second host is withheld as too large.
+        withheld = "+api_token = 0123456789abcdef\n" + "+line of changed text\n" * 43000
+        small = "+small change\n"
+        answers = drift_answers(
+            alpha=(11, summary_line("would-change", 11, "check", "@SHA@", 1), withheld),
+            bravo=(11, summary_line("would-change", 11, "check", "@SHA@", 1), small),
+        )
+        _, result = self.report(answers)
+        self.assertNotIn("too large", result.log)
+        self.assertEqual(
+            self.every_host_line(result)[1],
+            f"::notice::host 2: kind=drift; note=-; scan-hits=none; diff-bytes={len(small)}; running-total={len(small)}; "
+            f"limit=none; playbook={self.PLAYBOOK}",
+        )
+        self.assertIn(small, result.summary)
+
+    def test_the_look_lines_of_a_shown_diff_reach_the_log_in_a_group_and_a_withheld_diff_adds_none(self) -> None:
+        # The look (pull_trigger README, "The look") is printed to the host's standard error after a check. Its
+        # lines are shown in the job summary, and the same ones go to the log in a group; nothing else does.
+        look = "look issue=4082 name=pull-trigger-program-example kind=file_sha256 result=" + "a" * 64
+        look_summary = "look-summary declared=1 here=1 refused=0 file=ok"
+        not_a_look = "look issue=4082 name=pull-trigger-program-example kind=run_command result=NOT_A_LOOK_PLANT"
+        withheld_look = "look issue=4083 name=withheld-fact kind=unit_active result=active"
+        answers = drift_answers(
+            alpha=(0, CLEAN, f"{look}\n{look_summary}\n{not_a_look}\n"),
+            bravo=(11, summary_line("would-change", 11, "check", "@SHA@", 1), f"+api_token = 0123456789abcdef\n{withheld_look}\n"),
+        )
+        _, result = self.report(answers)
+        self.assertIn(look, result.summary)
+        self.assertIn(look_summary, result.summary)
+        self.assertIn(
+            f"::group::look\nhost 1: {look}\nhost 1: {look_summary}\n::endgroup::\n",
+            result.proc.stdout,
+            result.log,
+        )
+        self.assertNotIn("NOT_A_LOOK_PLANT", result.log)
+        self.assertNotIn(withheld_look, result.log)
+        self.assertNotIn("host 2: look", result.proc.stdout)
+
+    def test_each_look_line_shape_is_copied_and_a_line_that_only_nearly_matches_is_not(self) -> None:
+        # The result= class and the end of the line ($ anchor), one line each (pull_trigger README, "The look").
+        name = "name=pull-trigger-program-example"
+        copied = [
+            f"look issue=4082 {name} kind=file_sha256 result={'a' * 64}",
+            f"look issue=4082 {name} kind=http_status result=200",
+            f"look issue=4082 {name} kind=unit_active result=maintenance",
+            f"look issue=4082 {name} kind=file_sha256 result=absent",
+            f"look issue=4082 {name} kind=http_status result=timeout",
+            f"look issue=4082 {name} kind=ssh_public_key result=ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAbcdefgh",
+            f"look issue=4082 {name} kind=ssh_public_key result=not-ssh-key",
+            "look-refused entry=2 reason=path-not-allowed",
+            "look-summary declared=1 here=1 refused=0 file=ok",
+        ]
+        not_copied = [
+            f"look issue=4082 {name} kind=unit_active result=active TRAILING_PLANT",
+            f"look issue=4082 {name} kind=unit_active result=active ",
+            f"look issue=4082 {name} kind=unit_active result=active!",
+            f"look issue=4082 {name} kind=unit_active result=ACTIVE",
+            f"look issue=4082 {name} kind=unit_active result=failed-to-start",
+            f"look issue=4082 {name} kind=file_sha256 result=active",
+            f"look issue=4082 {name} kind=http_status result=unknown",
+            f"look issue=4082 {name} kind=http_status result=2000",
+            f"look issue=4082 {name} kind=file_sha256 result={'a' * 63}",
+            f"look issue=4082 {name} kind=ssh_public_key result=ssh-dss AAAAC3NzaC1kc3MAAACBAbcdefgh",
+            f"look issue=4082 {name} kind=ssh_public_key result=ssh-ed25519  AAAAC3NzaC1lZDI1NTE5AAAAIAbcdefgh",
+            "look-refused entry=2 reason=path-not-allowed TRAILING_PLANT",
+            "look-summary declared=1 here=1 refused=0 file=ok TRAILING_PLANT",
+        ]
+        answers = drift_answers(alpha=(0, CLEAN, "\n".join(copied + not_copied) + "\n"))
+        _, result = self.report(answers)
+        group = result.proc.stdout.split("::group::look\n", 1)[1].split("::endgroup::", 1)[0]
+        self.assertEqual(group.splitlines(), [f"host 1: {line}" for line in copied], result.proc.stdout)
+        self.assertNotIn("TRAILING_PLANT", result.proc.stdout)
+        for line in not_copied:
+            self.assertIn(line, result.summary)
+
+    def test_every_host_line_prints_its_diff_size_and_the_running_total_of_the_diffs_shown(self) -> None:
+        small = "+small change\n"
+        drift = (11, summary_line("would-change", 11, "check", "@SHA@", 1), small)
+        answers = drift_answers(alpha=DRIFT_CLEAN, bravo=drift, charlie=drift, delta=(255, "", ""))
+        _, result = self.report(answers)
+        n = len(small)
+        self.assertEqual(
+            self.every_host_line(result),
+            [
+                f"::notice::host 1: kind=ok; note=-; scan-hits=none; diff-bytes=0; running-total=0; limit=none; playbook={self.PLAYBOOK}",
+                f"::notice::host 2: kind=drift; note=-; scan-hits=none; diff-bytes={n}; running-total={n}; limit=none; playbook={self.PLAYBOOK}",
+                f"::notice::host 3: kind=drift; note=-; scan-hits=none; diff-bytes={n}; running-total={2 * n}; limit=none; playbook={self.PLAYBOOK}",
+                "::error::host 4: kind=unreachable; note=the SSH connection failed (exit 255); scan-hits=none; "
+                f"diff-bytes=0; running-total={2 * n}; limit=none; playbook=-",
+            ],
+        )
 
     def test_every_host_asked_prints_exactly_one_line_clean_or_not(self) -> None:
         answers = drift_answers(
@@ -5843,7 +6161,7 @@ class ReportLogTests(unittest.TestCase):
             with self.subTest(fail_on_changes=fail_on_changes):
                 _, result = self.report(drift_answers(alpha=DRIFT_CLEAN, bravo=DRIFT_CLEAN), fail_on_changes)
                 self.assertEqual(result.code, 0, result.log)
-                tail = f"kind=ok; note=-; scan-hits=none; playbook={self.PLAYBOOK}"
+                tail = f"kind=ok; note=-; scan-hits=none; diff-bytes=0; running-total=0; limit=none; playbook={self.PLAYBOOK}"
                 self.assertEqual(self.every_host_line(result), [f"::notice::host 1: {tail}", f"::notice::host 2: {tail}"])
 
     def test_a_clean_host_line_is_the_shape_the_delivery_approver_reads(self) -> None:
@@ -5861,7 +6179,8 @@ class ReportLogTests(unittest.TestCase):
 
     def test_a_host_that_would_change_is_a_notice_in_a_plan_and_an_error_in_a_drift_check(self) -> None:
         answers = drift_answers(alpha=DRIFT_CLEAN, bravo=drifted())
-        tail = f"host 2: kind=drift; note=-; scan-hits=none; playbook={self.PLAYBOOK}"
+        size = len(drifted()[2])
+        tail = f"host 2: kind=drift; note=-; scan-hits=none; diff-bytes={size}; running-total={size}; limit=none; playbook={self.PLAYBOOK}"
         _, plan = self.report(answers, "false")
         self.assertEqual(plan.code, 0, plan.log)
         self.assertEqual(self.host_lines(plan), [f"::notice::{tail}"])
@@ -5933,7 +6252,8 @@ class ReportLogTests(unittest.TestCase):
             with self.subTest(fail_on_changes=fail_on_changes):
                 _, result = self.report(answers, fail_on_changes, jump_host="hop@gateway.example")
                 log = result.proc.stdout + result.proc.stderr
-                self.assertIn(f"scan-hits={names}; playbook={self.PLAYBOOK}", log)
+                # Host 1 is first and withheld, so the running total is still zero when its line is printed.
+                self.assertRegex(log, rf"scan-hits={re.escape(names)}; diff-bytes=[0-9]+; running-total=0; limit=none; playbook={re.escape(self.PLAYBOOK)}")
                 for text in (
                     *self.SECRET_LINES.values(),
                     "BEGIN OPENSSH",
@@ -5998,6 +6318,108 @@ def alert_env(**changes: str) -> dict[str, str]:
     }
     values.update(changes)
     return values
+
+
+class LookResultsTests(unittest.TestCase):
+    """The judge's look regex accepts every result the program can print, and no other (tools/look-results.json).
+
+    The list is derived by tools/look_results.py from shared-infra's pull_trigger.py at the sha the file names.
+    A run with LOOK_PROGRAM set to that file also checks the committed list against the program.
+    """
+
+    NAME = "pull-trigger-program-example"
+    SAMPLES = {
+        "sha256": "a" * 64,
+        "status": "200",
+        "key": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAbcdefgh",
+        "uptime": "ops1-web=99.9990 status-api=100.0000 2026-11-26T10:00:00Z",
+    }
+    UPTIME_TIME = "2026-11-26T10:00:00Z"
+    UPTIME_WORDS = ["absent", "not-regular", "not-report", "path-not-allowed", "skipped-time", "too-large", "unreadable"]
+
+    def look_re(self) -> str:
+        text = (REPO / ".github/actions/ssh-check-hosts/action.yml").read_text(encoding="utf-8")
+        match = re.search(r"^        look_re='(.+)'$", text, re.MULTILINE)
+        self.assertIsNotNone(match, "the judge's look_re line is not where this test expects it")
+        assert match is not None
+        return match.group(1)
+
+    def accepts(self, line: str) -> bool:
+        proc = subprocess.run(["grep", "-E", self.look_re()], input=line + "\n", capture_output=True, text=True, check=False)
+        return proc.returncode == 0 and proc.stdout == line + "\n"
+
+    def committed(self) -> dict[str, Any]:
+        return json.loads((REPO / "tools/look-results.json").read_text(encoding="utf-8"))["kinds"]
+
+    def test_the_judge_accepts_every_result_the_program_can_print(self) -> None:
+        for kind, values in sorted(self.committed().items()):
+            results = list(values["words"]) + [self.SAMPLES[shape] for shape in values["shapes"]]
+            for result in results:
+                with self.subTest(kind=kind, result=result):
+                    self.assertTrue(self.accepts(f"look issue=4082 name={self.NAME} kind={kind} result={result}"))
+
+    def test_the_judge_refuses_a_result_of_another_kind_or_one_nearly_matching(self) -> None:
+        for kind, result in [
+            ("file_sha256", "port-not-allowed"),
+            ("unit_active", "port-not-allowed"),
+            ("http_status", "path-not-allowed"),
+            ("unit_active", "failed-to-start"),
+            ("unit_active", "ACTIVE"),
+            ("http_status", "200 OK"),
+            ("file_sha256", "a" * 63),
+        ]:
+            with self.subTest(kind=kind, result=result):
+                self.assertFalse(self.accepts(f"look issue=4082 name={self.NAME} kind={kind} result={result}"))
+
+    def uptime_line(self, result: str) -> str:
+        return f"look issue=2103 name=ops1-uptime-90d kind=uptime_90d result={result}"
+
+    def test_the_judge_copies_a_well_formed_uptime_line(self) -> None:
+        for result in [
+            f"ops1-web=99.9990 status-api=100.0000 {self.UPTIME_TIME}",
+            f"a=0.0000 {self.UPTIME_TIME}",
+            f"web-1_b=42.5000 {self.UPTIME_TIME}",
+            f"{self.UPTIME_TIME}",
+        ]:
+            with self.subTest(result=result):
+                self.assertTrue(self.accepts(self.uptime_line(result)))
+
+    def test_the_judge_copies_each_closed_uptime_word(self) -> None:
+        for word in self.UPTIME_WORDS:
+            with self.subTest(word=word):
+                self.assertTrue(self.accepts(self.uptime_line(word)))
+
+    def test_the_judge_refuses_a_crafted_uptime_line(self) -> None:
+        for label, result in [
+            ("an extra field", f"web=99.9990 {self.UPTIME_TIME} run=whoami"),
+            ("a :: command after the time", f"web=99.9990 {self.UPTIME_TIME} ::set-output name=x::y"),
+            ("a :: command before the result", f"::warning::web=99.9990 {self.UPTIME_TIME}"),
+            ("an escape code after the time", f"web=99.9990 {self.UPTIME_TIME}\x1b[31m"),
+            ("an escape code before the key", f"\x1b[2Jweb=99.9990 {self.UPTIME_TIME}"),
+            ("an over-long key", f"{'k' * 65}=99.9990 {self.UPTIME_TIME}"),
+            ("a figure of 100.0001", f"web=100.0001 {self.UPTIME_TIME}"),
+            ("a figure of 101", f"web=101.0000 {self.UPTIME_TIME}"),
+            ("a figure of 999.9990", f"web=999.9990 {self.UPTIME_TIME}"),
+            ("a newline inside the line", f"web=99.9990\n{self.UPTIME_TIME}"),
+        ]:
+            with self.subTest(label=label):
+                self.assertFalse(self.accepts(self.uptime_line(result)))
+
+    def test_the_committed_words_are_the_words_of_the_program(self) -> None:
+        program = os.environ.get("LOOK_PROGRAM", "")
+        if not program:
+            self.skipTest("set LOOK_PROGRAM to shared-infra's pull_trigger.py to compare the committed list with it")
+        sys.path.insert(0, str(REPO / "tools"))
+        import ast
+
+        import look_results
+
+        derived = look_results.derive(ast.parse(Path(program).read_text(encoding="utf-8")))
+        self.assertEqual(
+            derived,
+            self.committed(),
+            "the program's result words changed: regenerate tools/look-results.json with tools/look_results.py",
+        )
 
 
 class AlertTests(unittest.TestCase):
@@ -6850,8 +7272,13 @@ PUSH_APPLIED = push_line("applied", 10, "apply", "@SHA@", 2)
 PUSH_UNCHANGED = push_line("unchanged", 0, "apply", "@SHA@", 0)
 
 
+MAIN_REF = "refs/remotes/origin/main"
+
+
 class Workspace:
-    """A scratch git repository standing in for the caller's checkout: three commits, so the bundle carries history."""
+    """A scratch git repository standing in for the caller's checkout: three commits, so the bundle carries history.
+
+    The tip of main is `refs/remotes/origin/main`, at the head, as a full-history checkout of a push to main has it."""
 
     def __init__(self, test: unittest.TestCase, shallow: bool = False) -> None:
         self.dir = Path(tempfile.mkdtemp(prefix="gated-apply-workspace-"))
@@ -6864,6 +7291,8 @@ class Workspace:
             git("add", "file.txt", cwd=source)
             git("commit", "-q", "-m", f"commit {number}", cwd=source)
         self.head = git("rev-parse", "HEAD", cwd=source)
+        # A delivery's checkout (fetch-depth 0) holds the tip of main as a remote-tracking ref.
+        git("update-ref", MAIN_REF, self.head, cwd=source)
         self.path = source
         if shallow:
             clone = self.dir / "shallow"
@@ -7514,14 +7943,14 @@ class PushReleaseTagTests(unittest.TestCase):
         ref = self.ws.sign_tag("release/20261119.1", self.release)
         for text in self.each_source():
             bundle = made_bundle(text, self.ws)
-            self.assertEqual(bundle_heads(bundle, self.ws.dir), sorted(["HEAD", ref]))
+            self.assertEqual(bundle_heads(bundle, self.ws.dir), sorted(["HEAD", MAIN_REF, ref]))
             self.assertEqual(self.ws.read_bundle(bundle, self), 3)
             self.assertEqual(self.receiver.verdict(bundle, self.ws.head), "admitted")
 
-    def test_with_no_release_tag_the_bundle_is_the_commit_alone_and_a_receiver_that_requires_a_tag_refuses_it(self) -> None:
+    def test_with_no_release_tag_the_bundle_is_the_commit_and_the_tip_of_main_and_a_receiver_that_requires_a_tag_refuses_it(self) -> None:
         for text in self.each_source():
             bundle = made_bundle(text, self.ws)
-            self.assertEqual(bundle_heads(bundle, self.ws.dir), ["HEAD"])
+            self.assertEqual(bundle_heads(bundle, self.ws.dir), sorted(["HEAD", MAIN_REF]))
             self.assertEqual(self.ws.read_bundle(bundle, self), 3)
             self.assertEqual(self.receiver.verdict(bundle, self.ws.head), "release-tag-missing")
 
@@ -7549,7 +7978,7 @@ class PushReleaseTagTests(unittest.TestCase):
         self.ws.sign_tag("v1.0.0", self.release)
         for text in self.each_source():
             bundle = made_bundle(text, self.ws)
-            self.assertEqual(bundle_heads(bundle, self.ws.dir), sorted(["HEAD", first, second]))
+            self.assertEqual(bundle_heads(bundle, self.ws.dir), sorted(["HEAD", MAIN_REF, first, second]))
             self.assertEqual(self.receiver.verdict(bundle, self.ws.head), "admitted")
 
     def test_the_sender_carries_a_tag_it_cannot_vouch_for_and_the_receiver_alone_judges_its_signature(self) -> None:
@@ -7563,7 +7992,7 @@ class PushReleaseTagTests(unittest.TestCase):
         self.ws.sign_tag("release/20261119.1", self.release, target=self.ws.parent())
         for text in self.each_source():
             bundle = made_bundle(text, self.ws)
-            self.assertEqual(bundle_heads(bundle, self.ws.dir), ["HEAD"])
+            self.assertEqual(bundle_heads(bundle, self.ws.dir), sorted(["HEAD", MAIN_REF]))
             self.assertEqual(self.receiver.verdict(bundle, self.ws.head), "release-tag-missing")
 
     def test_the_checks_of_the_checkout_come_before_any_tag_is_read(self) -> None:
@@ -7596,6 +8025,135 @@ class PushReleaseTagTests(unittest.TestCase):
             self.assertEqual(self.receiver.verdict(stdin_of(sandbox, HOST_TWO, run), self.ws.head), "admitted", run)
 
 
+# ---------------------------------------------------------------------------
+# The tip of main in the bundle (shared-infra pull_trigger.py `require_ancestor_of_main`).
+# A host with no route to GitHub has no main of its own. Its receiver unpacks `refs/remotes/origin/main` from the
+# bundle and refuses a commit that is not an ancestor of it, and a bundle that carries none, as `not-on-main`.
+# The sender's half is that the bundle carries the tip.
+# ---------------------------------------------------------------------------
+
+
+class MainWorkspace(Workspace):
+    """The scratch checkout, with the means to move the tip of main it holds."""
+
+    def set_main(self, commit: str) -> None:
+        git("update-ref", MAIN_REF, commit, cwd=self.path)
+
+    def drop_main(self) -> None:
+        git("update-ref", "-d", MAIN_REF, cwd=self.path)
+
+    def parent(self) -> str:
+        return git("rev-parse", "HEAD~1", cwd=self.path)
+
+    def next_commit(self) -> str:
+        """A commit on top of the head, which main can have moved on to."""
+        return git("commit-tree", "-p", self.head, "-m", "next", f"{self.head}^{{tree}}", cwd=self.path)
+
+
+class MainAdmission:
+    """What the receiver asks of the tip of main in a bundle, written out from shared-infra's pull_trigger.
+
+    The receiver (`ansible/roles/pull_trigger/files/pull_trigger.py`, `Quarantine.carries_main`, `Quarantine.admit`
+    and `Repository.require_ancestor_of_main`) lists the bundle's heads for `refs/remotes/origin/main`, fetches it
+    into a private ref when it is there, and then refuses the commit if there is no such ref or the commit is not an
+    ancestor of it. This is that, so the sender is held to what the receiver reads. It is a mirror, not the
+    receiver: the receiver's own tests are the proof of its half.
+    """
+
+    def __init__(self, directory: Path) -> None:
+        self.directory = directory
+
+    def verdict(self, bundle: bytes, commit: str) -> str:
+        """`on-main`, or the receiver's reason `not-on-main`."""
+        repo = self.directory / "receiver-main"
+        shutil.rmtree(repo, True)
+        repo.mkdir()
+        file = repo / "in.bundle"
+        file.write_bytes(bundle)
+        git("init", "-q", "--bare", ".", cwd=repo)
+        git("fetch", "-q", "--no-tags", str(file), "+HEAD:refs/quarantine", cwd=repo)
+        if not git("bundle", "list-heads", str(file), MAIN_REF, cwd=repo):
+            return "not-on-main"
+        git("fetch", "-q", "--no-tags", str(file), f"+{MAIN_REF}:refs/pull-trigger/main", cwd=repo)
+        behind = subprocess.run(["git", "--git-dir", str(repo), "merge-base", "--is-ancestor", commit, "refs/pull-trigger/main"], check=False)
+        return "on-main" if behind.returncode == 0 else "not-on-main"
+
+
+class PushMainTipTests(unittest.TestCase):
+    """The bundle carries the tip of main, so a receiver that has no main of its own can tell the commit is on it."""
+
+    def setUp(self) -> None:
+        self.ws = MainWorkspace(self)
+        self.receiver = MainAdmission(self.ws.dir)
+
+    def each_source(self) -> Any:
+        for label, text in bundle_snippet_sources().items():
+            with self.subTest(source=label):
+                yield text
+
+    def tip_in(self, bundle: bytes) -> str:
+        file = self.ws.dir / "tip.bundle"
+        file.write_bytes(bundle)
+        return git("bundle", "list-heads", str(file), MAIN_REF, cwd=self.ws.dir).split(" ", 1)[0]
+
+    def test_the_bundle_carries_the_tip_of_main_under_its_own_name_and_the_receiver_finds_the_commit_on_it(self) -> None:
+        for text in self.each_source():
+            bundle = made_bundle(text, self.ws)
+            self.assertIn(MAIN_REF, bundle_heads(bundle, self.ws.dir))
+            self.assertEqual(self.tip_in(bundle), self.ws.head)
+            self.assertEqual(self.receiver.verdict(bundle, self.ws.head), "on-main")
+
+    def test_a_bundle_of_the_commit_alone_is_refused_by_the_receiver_which_is_what_the_sender_did_before(self) -> None:
+        bare = self.ws.dir / "bare.bundle"
+        subprocess.run(["git", "-C", str(self.ws.path), "bundle", "create", str(bare), "HEAD"], capture_output=True, check=True)
+        self.assertEqual(self.receiver.verdict(bare.read_bytes(), self.ws.head), "not-on-main")
+        for text in self.each_source():
+            self.assertEqual(self.receiver.verdict(made_bundle(text, self.ws), self.ws.head), "on-main")
+
+    def test_when_main_has_moved_on_the_tip_sent_is_the_tip_the_checkout_holds_and_the_commit_is_behind_it(self) -> None:
+        later = self.ws.next_commit()
+        self.ws.set_main(later)
+        for text in self.each_source():
+            bundle = made_bundle(text, self.ws)
+            self.assertEqual(self.tip_in(bundle), later)
+            self.assertEqual(self.receiver.verdict(bundle, self.ws.head), "on-main")
+
+    def test_a_commit_that_is_not_behind_the_tip_is_still_sent_and_the_receiver_alone_refuses_it(self) -> None:
+        self.ws.set_main(self.ws.parent())
+        for text in self.each_source():
+            bundle = made_bundle(text, self.ws)
+            self.assertEqual(self.tip_in(bundle), self.ws.parent())
+            self.assertEqual(self.receiver.verdict(bundle, self.ws.head), "not-on-main")
+
+    def test_a_checkout_that_holds_no_tip_of_main_is_refused_before_a_bundle_is_made(self) -> None:
+        self.ws.drop_main()
+        for text in self.each_source():
+            with self.assertRaises(AssertionError) as raised:
+                made_bundle(text, self.ws)
+            self.assertIn("no tip of main", str(raised.exception))
+            self.assertFalse((self.ws.dir / "made.bundle").exists())
+
+    def test_the_plan_step_sends_the_tip_of_main_in_the_bundle_to_a_pushed_host(self) -> None:
+        sandbox = push_sandbox(self)
+        sandbox.host(HOST_ONE, 0, CLEAN)
+        sandbox.host(HOST_TWO, 0, PUSH_CLEAN)
+        values = {"SHA": self.ws.head, "PUSH_HOSTS": f"{HOST_TWO}\n", "PUSH_PLAYBOOK": PUSH_PLAYBOOK, "JUMP_HOST": JUMP_HOST, "JUMP_KEY": JUMP_KEY}
+        result = sandbox.run(action_step("check"), check_env(**values), self.ws.extra())
+        self.assertEqual(result.code, 0, result.log)
+        self.assertEqual(self.receiver.verdict(stdin_of(sandbox, HOST_TWO), self.ws.head), "on-main")
+
+    def test_the_apply_step_sends_the_tip_of_main_in_the_bundle_to_a_pushed_host_on_both_runs(self) -> None:
+        # The second run is the delivery's zero-changes pass: a receiver that refuses it refuses the delivery.
+        sandbox = push_sandbox(self)
+        sandbox.host(HOST_ONE, 10, APPLIED, second=(0, UNCHANGED, ""))
+        sandbox.host(HOST_TWO, 10, PUSH_APPLIED, second=(0, PUSH_UNCHANGED, ""))
+        values = {"SHA": self.ws.head, "PUSH_HOSTS": f"{HOST_TWO}\n", "PUSH_PLAYBOOK": PUSH_PLAYBOOK, "JUMP_HOST": JUMP_HOST, "JUMP_KEY": JUMP_KEY}
+        result = sandbox.run(find_step_named("apply", "Apply on each host"), apply_env(**values), self.ws.extra())
+        self.assertEqual(result.code, 0, result.log)
+        for run in (1, 2):
+            self.assertEqual(self.receiver.verdict(stdin_of(sandbox, HOST_TWO, run), self.ws.head), "on-main", run)
+
+
 class PushParityTests(unittest.TestCase):
     """The apply job cannot call the action, so it holds copies; each pair is held equal here."""
 
@@ -7619,7 +8177,7 @@ class PushParityTests(unittest.TestCase):
 # none away, and a caller that passes none of its inputs runs what it ran.
 FROZEN_JOB_KEYS = {
     "gated": {
-        "discover": ["concurrency", "name", "outputs", "runs-on", "timeout-minutes"],
+        "discover": ["concurrency", "name", "outputs", "permissions", "runs-on", "timeout-minutes"],
         "lint": ["concurrency", "defaults", "if", "name", "needs", "runs-on", "timeout-minutes"],
         "shard": ["concurrency", "defaults", "env", "if", "name", "needs", "runs-on", "strategy", "timeout-minutes"],
         "plan": ["concurrency", "if", "name", "needs", "outputs", "permissions", "runs-on", "timeout-minutes"],
@@ -7642,6 +8200,10 @@ FROZEN_STEP_NAMES = {
     ("drift", "alert"): ["Open the issue, or comment on the open one"],
 }
 PUSH_DECISION = "Decide whether any host is pushed to"
+# The two steps prepare-command adds to discover: the caller's preparation, and the rerun decision
+# that used to be the end of the context step.
+PREPARE_STEP = "Prepare the delivery"
+RERUN_STEP = "Decide whether lint and Molecule run"
 PUSH_CHECKOUT = "Check out the repository with its whole history, to push it"
 PUSH_CONDITIONS = {"plan": "steps.push.outputs.push == 'true'", "drift": "steps.push.outputs.push == 'true'", "apply": "steps.guard.outputs.push == 'true'"}
 
@@ -7656,6 +8218,8 @@ class PushOffTests(unittest.TestCase):
                     self.assertEqual(sorted(k for k in job if k != "steps"), FROZEN_JOB_KEYS[label][name])
                     steps = [step.get("name") for step in job["steps"]]
                     added = {PUSH_DECISION, PUSH_CHECKOUT}
+                    if label == "gated" and name == "discover":
+                        added |= {PREPARE_STEP, RERUN_STEP}
                     if label == "gated" and name == "apply":
                         # The shared actions, checked out for the script that names a failed task.
                         added |= {"Take the commit of the shared actions the plan resolved", "Check out the shared actions at that commit", "Verify the checkout is that commit"}
