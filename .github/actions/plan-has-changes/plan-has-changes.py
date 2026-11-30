@@ -252,10 +252,18 @@ def _is_secret(value: object) -> bool:
     return isinstance(value, dict) and SECRET_SIG_KEY in value
 
 
-def _same_value(first: object, second: object, secrets: bool = False) -> bool:
+def _is_unknown(value: object) -> bool:
+    return isinstance(value, str) and value == UNKNOWN_VALUE
+
+
+def _same_value(first: object, second: object, secrets: bool = False, grown: bool = False) -> bool:
     """JSON equality by type and value: a boolean is never a number, a null never an absent
     key. Numbers compare by value. With `secrets`, a plan secret facing a secret or the preview's placeholder is skipped;
-    a secret against a plain value, or a placeholder against one, differs."""
+    a secret against a plain value, or a placeholder against one, differs. With `grown`, a key the
+    first side holds and the second lacks is ignored when the first side's value for it is the plan's
+    unknown sentinel: the preview adds provider-computed keys that state never held (an object
+    exported whole). A known value there, an unknown where the second side holds a value, and a key
+    on the second side only all still differ."""
     pending = [(first, second)]
     while pending:
         a, b = pending.pop()
@@ -265,9 +273,10 @@ def _same_value(first: object, second: object, secrets: bool = False) -> bool:
             if not (isinstance(a, bool) and isinstance(b, bool) and a == b):
                 return False
         elif isinstance(a, dict) and isinstance(b, dict):
-            if a.keys() != b.keys():
+            keys = {key for key in a if not (grown and key not in b and _is_unknown(a[key]))}
+            if keys != b.keys():
                 return False
-            pending.extend((a[key], b[key]) for key in a)
+            pending.extend((a[key], b[key]) for key in keys)
         elif isinstance(a, list) and isinstance(b, list):
             if len(a) != len(b):
                 return False
@@ -644,17 +653,39 @@ def _entry_changes(
     listed = preview.new_states.get(_urn_text(urn))
     _require(listed is None or _goal_agrees_with_preview(goal, listed), "plan-shape", "goal-agrees-with-preview")
     other += _diff_size(goal["inputDiff"])
+    if urn == preview.root:
+        return _root_diff_size(goal["outputDiff"], preview.root_outputs), other
     return _diff_size(goal["outputDiff"]), other
+
+
+def _is_grown_update(key: str, new: object, old_outputs: dict[str, object]) -> bool:
+    """An update of a root output that only adds keys of unknown value to the old one: the preview
+    cannot know a provider-computed field of an object exported whole (a server's network
+    attachment, a primary IP's datacenter), so it adds the key as unknown on every run. Secrets
+    are not skipped here: a secret in an update is a change, as it always was."""
+    return key in old_outputs and _same_value(new, old_outputs[key], grown=True)
+
+
+def _root_diff_size(diff: object, old_outputs: dict[str, object]) -> int:
+    """`_diff_size` for the root stack: an update that is only unknown added keys is no change.
+    Adds and deletes count whole, and so does an update the preview does not hold the old value of."""
+    total = _diff_size(diff)
+    updates = diff.get("updates", {}) if isinstance(diff, dict) else {}
+    ignored = sum(1 for key, value in updates.items() if _is_grown_update(key, value, old_outputs))
+    return total - ignored
 
 
 def _root_output_differences(state: object, old_outputs: dict[str, object]) -> list[str]:
     """Plain keys of the root's plan state that differ from the preview's old outputs, sorted.
 
     A secret is skipped (ciphertext in the plan, a placeholder in the preview); a key
-    on one side only is the output diff's to report."""
+    on one side only is the output diff's to report; a nested key of unknown value that
+    the old output lacks is not a difference (`_same_value`, `grown`)."""
     new_outputs = state if isinstance(state, dict) else {}
     shared = new_outputs.keys() & old_outputs.keys()
-    return sorted(key for key in shared if not _same_value(new_outputs[key], old_outputs[key], secrets=True))
+    return sorted(
+        key for key in shared if not _same_value(new_outputs[key], old_outputs[key], secrets=True, grown=True)
+    )
 
 
 def _output_report(entries: list[tuple[Urn, dict[str, object]]], preview: Preview, state_keys: list[str], state: object) -> str:
@@ -674,7 +705,9 @@ def _output_report(entries: list[tuple[Urn, dict[str, object]]], preview: Previe
             for section in ("adds", "updates"):
                 values = diff.get(section)
                 for key, value in sorted(values.items()) if isinstance(values, dict) else []:
-                    seen = "" if old is None else f" old={_kind(old[key]) if key in old else 'absent'}"
+                    if old is not None and section == "updates" and _is_grown_update(key, value, old):
+                        continue
+                    seen ="" if old is None else f" old={_kind(old[key]) if key in old else 'absent'}"
                     lines.append(f"{where} {section} {_plain(str(key))}{seen} new={_kind(value)}")
             deletes = diff.get("deletes")
             lines.extend(f"{where} deletes {_plain(str(key))}" for key in (sorted(deletes) if isinstance(deletes, list) else []))

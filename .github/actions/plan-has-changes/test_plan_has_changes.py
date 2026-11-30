@@ -233,6 +233,111 @@ class OutputOnlyTests(VerdictCase):
         self.assertAsks(self.verdict(no_op_preview(), doc), "output-changed")
 
 
+class UnknownAddedOutputTests(VerdictCase):
+    """A stack that exports a resource object whole (the hosts stack's `app1`) is a no-op, not a
+    change, when the preview only adds provider-computed keys as unknown: it adds them on every run,
+    as state never holds them. Fixtures are the structure seen in the hosts apply preview (keys and
+    kinds, every value a stand-in); the old script counts them as `output-changed` with count 2, the
+    root's output diff entry and the root's plan state entry for the same output."""
+
+    def docs(self):
+        fixtures = pathlib.Path(__file__).resolve().parent / "fixtures"
+        shown = json.loads((fixtures / "preview-real-shape-unknown-added-output.json").read_text(encoding="utf-8"))
+        saved = json.loads((fixtures / "plan-real-shape-unknown-added-output.json").read_text(encoding="utf-8"))
+        return shown, saved
+
+    def root(self, saved):
+        return saved["resourcePlans"][next(iter(saved["resourcePlans"]))]
+
+    def new_app1(self, saved):
+        return self.root(saved)["goal"]["outputDiff"]["updates"]["app1"]
+
+    def mutate(self, edit):
+        """The fixtures with `edit(new app1, old app1)` applied to the plan's copies (diff and state) and the preview's old."""
+        shown, saved = self.docs()
+        old = shown["steps"][0]["oldState"]["outputs"]["app1"]
+        root = self.root(saved)
+        edit(root["goal"]["outputDiff"]["updates"]["app1"], old)
+        root["state"]["app1"] = root["goal"]["outputDiff"]["updates"]["app1"]
+        return shown, saved
+
+    def test_the_observed_structure_is_no_change(self):
+        verdict = self.verdict(*self.docs())
+        self.assertFalse(verdict.has_changes, verdict)
+        self.assertEqual(verdict.reason, "no-changes")
+
+    def test_the_fixture_does_add_unknown_keys_and_nothing_else(self):
+        shown, saved = self.docs()
+        new, old = self.new_app1(saved), shown["steps"][0]["oldState"]["outputs"]["app1"]
+        added = sorted(
+            f"{part}.{key}" for part in new if isinstance(new[part], dict) for key in new[part] if key not in old[part]
+        )
+        self.assertEqual(
+            added,
+            ["networkAttachment.subnetId", "primaryIpv4.datacenter", "primaryIpv4.ipNetwork", "primaryIpv6.datacenter"],
+        )
+        self.assertTrue(all(new[part.split(".")[0]][part.split(".")[1]] == UNKNOWN for part in added))
+
+    def test_an_added_key_with_a_known_value_is_a_change(self):
+        shown, saved = self.mutate(lambda new, old: new["networkAttachment"].update({"subnetId": "x"}))
+        self.assertAsks(self.verdict(shown, saved), "output-changed")
+
+    def test_an_unknown_in_place_of_a_known_value_is_a_change(self):
+        shown, saved = self.mutate(lambda new, old: new["networkAttachment"].update({"ip": UNKNOWN}))
+        self.assertAsks(self.verdict(shown, saved), "output-changed")
+
+    def test_a_changed_known_value_is_a_change(self):
+        shown, saved = self.mutate(lambda new, old: new["firewall"]["rules"][0].update({"port": "443"}))
+        self.assertAsks(self.verdict(shown, saved), "output-changed")
+
+    def test_a_key_the_new_output_lost_is_a_change(self):
+        shown, saved = self.mutate(lambda new, old: new["networkAttachment"].pop("macAddress"))
+        self.assertAsks(self.verdict(shown, saved), "output-changed")
+
+    def test_an_unknown_added_key_in_a_list_element_is_ignored_too(self):
+        shown, saved = self.mutate(lambda new, old: new["firewall"]["rules"][0].update({"extra": UNKNOWN}))
+        self.assertFalse(self.verdict(shown, saved).has_changes)
+
+    def test_an_added_unknown_beside_a_real_change_is_still_a_change(self):
+        shown, saved = self.mutate(lambda new, old: new.update({"publicIpv4": "y"}))
+        self.assertAsks(self.verdict(shown, saved), "output-changed")
+
+    def test_an_update_of_an_output_the_preview_does_not_hold_is_a_change(self):
+        shown, saved = self.docs()
+        saved["resourcePlans"][next(iter(saved["resourcePlans"]))]["goal"]["outputDiff"]["updates"]["fresh"] = UNKNOWN
+        self.assertAsks(self.verdict(shown, saved), "output-changed")
+
+    def test_an_added_or_deleted_output_is_a_change_beside_it(self):
+        for collection, value in (("adds", {"fresh": UNKNOWN}), ("deletes", ["gone"])):
+            with self.subTest(collection=collection):
+                shown, saved = self.docs()
+                self.root(saved)["goal"]["outputDiff"][collection] = value
+                self.assertAsks(self.verdict(shown, saved), "output-changed")
+
+    def test_a_secret_in_an_update_is_a_change(self):
+        shown, saved = self.mutate(lambda new, old: (new.update({"token": SECRET}), old.update({"token": "[secret]"})))
+        self.assertAsks(self.verdict(shown, saved), "output-changed")
+
+    def test_unknown_added_keys_in_the_plan_state_alone_are_no_change(self):
+        shown, saved = self.docs()
+        self.root(saved)["goal"]["outputDiff"] = {}
+        self.assertFalse(self.verdict(shown, saved).has_changes)
+
+    def test_an_unknown_added_key_in_a_non_root_resource_output_is_still_a_change(self):
+        shown, saved = self.docs()
+        saved["resourcePlans"][_SERVER] = {
+            "goal": clean_goal(outputDiff={"updates": {"k": {"new": UNKNOWN}}}), "steps": ["same"],
+        }
+        self.assertAsks(self.verdict(shown, saved), "output-changed")
+
+    def test_the_default_comparison_still_counts_an_added_unknown_key(self):
+        self.assertFalse(noop._same_value({"a": 1, "b": UNKNOWN}, {"a": 1}))
+        self.assertTrue(noop._same_value({"a": 1, "b": UNKNOWN}, {"a": 1}, grown=True))
+        self.assertFalse(noop._same_value({"a": 1, "b": "known"}, {"a": 1}, grown=True))
+        self.assertFalse(noop._same_value({"a": 1}, {"a": 1, "b": UNKNOWN}, grown=True))
+        self.assertFalse(noop._same_value({"a": UNKNOWN}, {"a": 1}, grown=True))
+
+
 class OutputReportTests(VerdictCase):
     """A counted output change says where it is: type, collection, key and kinds, never a value.
     The report describes the verdict; it never changes it. Which outputs a no-op plan counted was

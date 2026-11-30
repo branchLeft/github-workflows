@@ -265,6 +265,32 @@ apart. What a plan's output diff holds is the new value only (`NewPlanDiff` keep
 outputs for it (`step_executor.go`), the root stack's and a component's, so a custom
 resource's is always empty.
 
+## Unknown keys added to an exported object
+
+A program that exports a resource object whole (the hosts stack exports each `Host`
+component's `firewall`, `networkAttachment`, `primaryIpv4` and `primaryIpv6`) gets a
+non-empty plan on every run with nothing changed. Observed in the apply preview of run
+46501451850: the stack output `app1` shows as updated, and the only differences are
+keys added with the value `[unknown]` that state never held (`networkAttachment.subnetId`,
+`primaryIpv4.datacenter` and `.ipNetwork`, `primaryIpv6.datacenter`), after which
+`Resources: 10 unchanged`. The preview cannot know a provider-computed field, so it
+adds the key as unknown each time. The plan then counted the one output twice: its
+entry in the root's output diff and its entry in the root's plan state, which was the
+`output-changed count=2` of the plan job. The structure is
+`fixtures/preview-real-shape-unknown-added-output.json` and
+`fixtures/plan-real-shape-unknown-added-output.json` (keys and kinds from that
+preview, every value a stand-in).
+
+For the root stack only, an update of an output, and a plan state entry, that differs
+from the preview's old output only by such keys is no change. A key counts as such when
+the new object holds it, the old one lacks it, and its new value is the plan's unknown
+sentinel, at any depth in objects and lists. Everything else still differs: a known value
+added or changed, an unknown in place of a known value, a key the new output lost, an
+update of an output the preview does not hold, an added or deleted output, a secret in
+an update, and any non-root resource's output diff. A shape not understood is still
+`true`. The cleaner fix is in the program: export the scalar fields consumers read, not
+whole resource objects, so no unknown is ever exported.
+
 ## Output paths
 
 Both `--github-output` and `--github-summary` are required. A blank path, an
