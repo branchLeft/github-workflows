@@ -270,7 +270,7 @@ resource's is always empty.
 A program that exports a resource object whole (the hosts stack exports each `Host`
 component's `firewall`, `networkAttachment`, `primaryIpv4` and `primaryIpv6`) gets a
 non-empty plan on every run with nothing changed. Observed in the apply preview of run
-46501451850: the stack output `app1` shows as updated, and the only differences are
+46501451850: the output of the first host shows as updated, and the only differences are
 keys added with the value `[unknown]` that state never held (`networkAttachment.subnetId`,
 `primaryIpv4.datacenter` and `.ipNetwork`, `primaryIpv6.datacenter`), after which
 `Resources: 10 unchanged`. The preview cannot know a provider-computed field, so it
