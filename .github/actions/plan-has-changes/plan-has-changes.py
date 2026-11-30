@@ -103,6 +103,8 @@ class Preview(NamedTuple):
     new_states: dict[str, dict[str, object]]
     root_outputs: dict[str, object]
     reads: frozenset[str] = frozenset()
+    # StackReferences the preview lists as `same` in the clean shape (_is_clean_same_reference).
+    same_refs: frozenset[str] = frozenset()
 
 
 NO_CHANGES = Verdict(False, 0, "no-changes")
@@ -118,9 +120,11 @@ class Unclear(Exception):
         self.detail = detail
 
 
-def _require(condition: bool, reason: str) -> None:
+def _require(condition: bool, reason: str, check: str = "") -> None:
+    """Raise Unclear unless `condition`. `check` names the check that failed (a label in
+    this file, never a value from the input), so the fail-closed log says where it stopped."""
     if not condition:
-        raise Unclear(reason)
+        raise Unclear(reason, f"check: {check}" if check else "")
 
 
 def _names(values: set[str]) -> str:
@@ -336,6 +340,19 @@ def _is_clean_read(op: str, urn: Urn, step: dict[str, object]) -> bool:
     return old is None or old.get("type") == STACK_REFERENCE_TYPE
 
 
+def _is_clean_same_reference(urn: Urn, step: dict[str, object]) -> bool:
+    """Whether a `same` step is a StackReference that a run already holds, in the shape its read
+    gives: the caller has checked that the old and new states agree. The new state holds only the
+    read's keys, is a custom StackReference and carries no flag. Not observed in a real run (see
+    plan-has-changes.md); anything else is not clean and stays a change."""
+    if urn.type != STACK_REFERENCE_TYPE:
+        return False
+    new = step.get("newState")
+    if not isinstance(new, dict) or set(new) - READ_STATE_KEYS or any(new.get(key) for key in FLAG_STATE_KEYS):
+        return False
+    return new.get("type") == STACK_REFERENCE_TYPE and new.get("custom") is True
+
+
 def _diagnostics_are_quiet(diagnostics: object) -> bool:
     """Whether the preview's diagnostics are absent or only warnings and notices.
 
@@ -417,8 +434,9 @@ def _preview_verdict(path: str) -> tuple[Verdict | None, Preview | None]:
     root_old = next(entry["oldState"] for _, urn, entry in steps if urn == root)
     outputs = root_old.get("outputs", {})  # type: ignore[union-attr]
     _require(isinstance(outputs, dict), "preview-shape")
+    same_refs = frozenset(_urn_text(urn) for op, urn, step in steps if op == SAME and _is_clean_same_reference(urn, step))
     return _summary_verdict(doc, len(steps), len(reads)), Preview(
-        root, states, outputs, frozenset(str(entry["urn"]) for _, _, entry in reads)
+        root, states, outputs, frozenset(str(entry["urn"]) for _, _, entry in reads), same_refs
     )
 
 
@@ -438,8 +456,8 @@ def _diff_size(diff: object) -> int:
 def _planned_steps(entry: dict[str, object], quiet: frozenset[str] = frozenset({SAME})) -> int:
     """How many of an entry's planned steps are not `same` (or another quiet op); absent or empty is Unclear."""
     steps = entry.get("steps")
-    _require(isinstance(steps, list) and bool(steps), "plan-shape")
-    _require(all(isinstance(op, str) for op in steps), "plan-shape")  # type: ignore[union-attr]
+    _require(isinstance(steps, list) and bool(steps), "plan-shape", "steps")
+    _require(all(isinstance(op, str) for op in steps), "plan-shape", "steps")  # type: ignore[union-attr]
     return sum(1 for op in steps if op not in quiet)  # type: ignore[union-attr]
 
 
@@ -554,24 +572,38 @@ def _note(findings: dict[str, set[str]], label: str, names: set[str]) -> None:
         findings.setdefault(label, set()).update(names)
 
 
+def _reference_changes(entry: dict[str, object], findings: dict[str, set[str]]) -> tuple[int, int]:
+    """(output changes, other changes) for a StackReference the preview lists as a clean read or
+    a clean `same`. Its steps may be `same` or `read` and no other. A goal is optional (a read's
+    entry has none); where it is present, its diffs must be empty and its keys known."""
+    other = _planned_steps(entry, frozenset({SAME, READ}))
+    if "goal" not in entry:
+        return 0, other
+    goal = _as_dict(entry["goal"], "plan-shape")
+    _note(findings, "unrecognised goal key(s)", set(goal) - GOAL_KEYS)
+    outputs = _diff_size(goal["outputDiff"]) if "outputDiff" in goal else 0
+    inputs = _diff_size(goal["inputDiff"]) if "inputDiff" in goal else 0
+    return outputs, other + inputs
+
+
 def _entry_changes(
     urn: Urn, entry: dict[str, object], plan_urns: dict[str, object], preview: Preview, findings: dict[str, set[str]]
 ) -> tuple[int, int]:
     """(output changes, other changes) for one planned resource."""
     _note(findings, "unrecognised plan entry key(s)", set(entry) - ENTRY_KEYS)
-    if _urn_text(urn) in preview.reads:
-        # A StackReference the preview lists as a clean read: it has no goal to compare, and a
-        # step of it other than `same` or `read` is still a change.
-        return 0, _planned_steps(entry, frozenset({SAME, READ}))
+    if _urn_text(urn) in preview.reads or _urn_text(urn) in preview.same_refs:
+        # A StackReference the preview lists as clean (a read, or a `same` a run that holds it
+        # gives): it has no goal to compare, and a step of it beyond `same` or `read` is a change.
+        return _reference_changes(entry, findings)
     other = _planned_steps(entry)
-    _require("seed" not in entry or isinstance(entry["seed"], str), "plan-shape")
-    _require("state" not in entry or isinstance(entry["state"], dict), "plan-shape")
+    _require("seed" not in entry or isinstance(entry["seed"], str), "plan-shape", "seed")
+    _require("state" not in entry or isinstance(entry["state"], dict), "plan-shape", "state")
     goal = _as_dict(entry.get("goal"), "plan-shape")
     _note(findings, "unrecognised goal key(s)", set(goal) - GOAL_KEYS)
-    _require("outputDiff" in goal and "inputDiff" in goal, "plan-shape")
-    _require(_goal_fields_are_clean(urn, goal, plan_urns), "plan-shape")
+    _require("outputDiff" in goal and "inputDiff" in goal, "plan-shape", "goal-diffs")
+    _require(_goal_fields_are_clean(urn, goal, plan_urns), "plan-shape", "goal-fields")
     listed = preview.new_states.get(_urn_text(urn))
-    _require(listed is None or _goal_agrees_with_preview(goal, listed), "plan-shape")
+    _require(listed is None or _goal_agrees_with_preview(goal, listed), "plan-shape", "goal-agrees-with-preview")
     other += _diff_size(goal["inputDiff"])
     return _diff_size(goal["outputDiff"]), other
 
@@ -635,8 +667,9 @@ def evaluate(preview_path: str, plan_path: str) -> Verdict:
         return _plan_verdict(plan_path, clean_preview)  # type: ignore[arg-type]
     except Unclear as unclear:
         return Verdict(True, 0, unclear.reason, unclear.detail)
-    except Exception:  # noqa: BLE001 -- every failure must reach the gate
-        return Verdict(True, 0, "internal-error")
+    except Exception as error:  # noqa: BLE001 -- every failure must reach the gate
+        # The exception's type name only: a message can carry a value from the input.
+        return Verdict(True, 0, "internal-error", type(error).__name__)
 
 
 def headline(verdict: Verdict) -> str:
