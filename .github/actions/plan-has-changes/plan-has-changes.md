@@ -245,6 +245,26 @@ a resource name or a secret: a name that is not plain
 and more than twenty are cut with a count. That line is how the allowlists get
 widened from a real plan: the first run on a stack names exactly what to add.
 
+An `output-changed` verdict does the same, so a no-op that is counted as a change
+says which outputs it counted (workspace issue 3873: run 46501451850 on the hosts
+stack counted two, and neither the plan file nor the preview's output keys are
+published, so which two was not observable). Each is one entry of
+`output(s): <resource type> <collection> <key> [old=<kind>] new=<kind>`, where
+`<collection>` is the plan's `adds`, `updates` or `deletes` for that resource, `state` is
+a root stack output whose plan value differs from the preview's old one, and `old=` is
+printed only where the preview holds the old value (the root stack's). A kind is
+`null`, `bool`, `number`, `string`, `list`, `object`, or one of the engine's special
+values: `secret`, `asset`, `archive`, `resource-reference`, `output-value`,
+`special-<tag>`, `special-odd`; `unknown` is a plan's sentinel string for a value not
+yet known, `secret-placeholder` the preview's `[secret]`, `absent` a key the old outputs
+lack. Only a kind is printed, never a value, and the verdict and its count are
+unchanged. The engine writes a resource reference, an asset and a secret under the
+same signature key, which `_is_secret` accepts for all of them: the kinds tell them
+apart. What a plan's output diff holds is the new value only (`NewPlanDiff` keeps
+`Updates[k].New`), and a resource's output diff is set only when the program registers
+outputs for it (`step_executor.go`), the root stack's and a component's, so a custom
+resource's is always empty.
+
 ## Output paths
 
 Both `--github-output` and `--github-summary` are required. A blank path, an

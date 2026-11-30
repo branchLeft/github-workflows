@@ -71,6 +71,17 @@ FLAG_STATE_KEYS = ("taint", "pendingReplacement", "delete", "initErrors")
 # How a secret shows up: in a plan, an object holding the signature key; in the preview, the placeholder.
 SECRET_SIG_KEY = "4dabf18193072939515e22adb298388d"
 SECRET_PLACEHOLDER = "[secret]"
+# The type tags the engine writes under that same key, and the string a plan holds for an unknown value.
+# `_is_secret` accepts every one of them. They are used only to name a value's kind in a detail line.
+SPECIAL_VALUE_KINDS = {
+    "1b47061264138c4ac30d75fd1eb44270": "secret",
+    "c44067f5952c0a294b673a41bacd8c17": "asset",
+    "0def7320c3a5731c473e5ecbc4e6cf95": "archive",
+    "5cf8f73096256a8f31e1e2dc2d7fe4d5": "resource-reference",
+    "d0e6a833031e9bbcd3f4e8bde6ca49a4": "output-value",
+}
+UNKNOWN_VALUE = "04da6b54-80e4-46f7-96ec-b56ff0331ba9"
+TAG_PATTERN = re.compile(r"[0-9a-f]{32}\Z")
 # A key or type name is reported in the summary only if it is plain; at most this many are named.
 NAME_PATTERN = re.compile(r"[A-Za-z0-9_.:/$-]{1,80}\Z")
 MAX_NAMES = 20
@@ -264,6 +275,33 @@ def _same_value(first: object, second: object, secrets: bool = False) -> bool:
         elif isinstance(a, (dict, list)) or isinstance(b, (dict, list)) or a != b:
             return False
     return True
+
+
+def _kind(value: object) -> str:
+    """What sort of value this is, never the value: a JSON type, or the engine's special kind."""
+    if value is None:
+        return "null"
+    if isinstance(value, bool):
+        return "bool"
+    if isinstance(value, (int, float)):
+        return "number"
+    if isinstance(value, list):
+        return "list"
+    if isinstance(value, str):
+        return "unknown" if value == UNKNOWN_VALUE else "secret-placeholder" if value == SECRET_PLACEHOLDER else "string"
+    if isinstance(value, dict):
+        if SECRET_SIG_KEY not in value:
+            return "object"
+        tag = value[SECRET_SIG_KEY]
+        if isinstance(tag, str) and tag in SPECIAL_VALUE_KINDS:
+            return SPECIAL_VALUE_KINDS[tag]
+        return f"special-{tag}" if isinstance(tag, str) and TAG_PATTERN.match(tag) else "special-odd"
+    return "other"
+
+
+def _plain(name: str) -> str:
+    """A key or type name for a detail line: plain as `_names` requires, or not echoed."""
+    return name if NAME_PATTERN.match(name) and "::" not in name else "<odd name>"
 
 
 def _differing_state_keys(old: dict[str, object], new: dict[str, object]) -> set[str]:
@@ -609,14 +647,47 @@ def _entry_changes(
     return _diff_size(goal["outputDiff"]), other
 
 
-def _root_output_changes(state: object, old_outputs: dict[str, object]) -> int:
-    """Plain keys of the root's plan state that differ from the preview's old outputs.
+def _root_output_differences(state: object, old_outputs: dict[str, object]) -> list[str]:
+    """Plain keys of the root's plan state that differ from the preview's old outputs, sorted.
 
     A secret is skipped (ciphertext in the plan, a placeholder in the preview); a key
     on one side only is the output diff's to report."""
     new_outputs = state if isinstance(state, dict) else {}
     shared = new_outputs.keys() & old_outputs.keys()
-    return sum(1 for key in shared if not _same_value(new_outputs[key], old_outputs[key], secrets=True))
+    return sorted(key for key in shared if not _same_value(new_outputs[key], old_outputs[key], secrets=True))
+
+
+def _output_report(entries: list[tuple[Urn, dict[str, object]]], preview: Preview, state_keys: list[str], state: object) -> str:
+    """Where a counted output change sits: for each output the plan reports as changed, the
+    resource's type, the diff collection, the key and the kind of its new value (and of the
+    preview's old one where the preview holds it). Names and kinds only, never a value. It
+    describes the verdict and never decides it; a shape it cannot read reads as no report."""
+    lines = []
+    try:
+        for urn, entry in entries:
+            goal = entry.get("goal")
+            diff = goal.get("outputDiff") if isinstance(goal, dict) else None
+            if not isinstance(diff, dict):
+                continue
+            old = preview.root_outputs if urn == preview.root else None
+            where = _plain(_leaf_type(urn))
+            for section in ("adds", "updates"):
+                values = diff.get(section)
+                for key, value in sorted(values.items()) if isinstance(values, dict) else []:
+                    seen = "" if old is None else f" old={_kind(old[key]) if key in old else 'absent'}"
+                    lines.append(f"{where} {section} {_plain(str(key))}{seen} new={_kind(value)}")
+            deletes = diff.get("deletes")
+            lines.extend(f"{where} deletes {_plain(str(key))}" for key in (sorted(deletes) if isinstance(deletes, list) else []))
+        new_outputs = state if isinstance(state, dict) else {}
+        lines.extend(
+            f"{_plain(_leaf_type(preview.root))} state {_plain(key)} old={_kind(preview.root_outputs[key])} new={_kind(new_outputs[key])}"
+            for key in state_keys
+        )
+    except (TypeError, AttributeError, KeyError):
+        return "output report unavailable"
+    shown = lines[:MAX_NAMES]
+    more = len(lines) - len(shown)
+    return "output(s): " + "; ".join(shown) + (f"; and {more} more" if more else "")
 
 
 def _plan_verdict(path: str, preview: Preview) -> Verdict:
@@ -638,10 +709,12 @@ def _plan_verdict(path: str, preview: Preview) -> Verdict:
     if findings:
         raise Unclear("plan-shape", "; ".join(f"{label}: {_names(names)}" for label, names in findings.items()))
     root_entry = plans[_urn_text(preview.root)]
-    outputs = sum(out for out, _ in results) + _root_output_changes(root_entry.get("state"), preview.root_outputs)  # type: ignore[attr-defined]
+    state_keys = _root_output_differences(root_entry.get("state"), preview.root_outputs)  # type: ignore[attr-defined]
+    outputs = sum(out for out, _ in results) + len(state_keys)
     other = sum(rest for _, rest in results)
     if outputs:
-        return Verdict(True, outputs, "output-changed")
+        report = _output_report(entries, preview, state_keys, root_entry.get("state"))  # type: ignore[attr-defined]
+        return Verdict(True, outputs, "output-changed", report)
     if other:
         return Verdict(True, other, "steps-changed")
     return NO_CHANGES
