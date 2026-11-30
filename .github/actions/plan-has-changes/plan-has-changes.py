@@ -597,7 +597,8 @@ def _entry_changes(
         return _reference_changes(entry, findings)
     other = _planned_steps(entry)
     _require("seed" not in entry or isinstance(entry["seed"], str), "plan-shape", "seed")
-    _require("state" not in entry or isinstance(entry["state"], dict), "plan-shape", "state")
+    # A null state is an absent one: Go writes a nil outputs map as null (run 46457604126).
+    _require(entry.get("state") is None or isinstance(entry["state"], dict), "plan-shape", "state")
     goal = _as_dict(entry.get("goal"), "plan-shape")
     _note(findings, "unrecognised goal key(s)", set(goal) - GOAL_KEYS)
     _require("outputDiff" in goal and "inputDiff" in goal, "plan-shape", "goal-diffs")
