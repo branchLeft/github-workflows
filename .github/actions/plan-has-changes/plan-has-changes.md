@@ -99,6 +99,11 @@ too (the plan holds ciphertext with a fresh nonce each time); a secret against
 a plain value, or `[secret]` against one, is a difference. A key on one side
 only is the output diff's to report. A child's plan `state` is not compared (its `id` sits among the plain
 outputs, and a preview that hides the child has nothing to compare it with).
+A `state` of `null` is read as an absent one, on any entry (workspace issue 3873: run
+46457604126 refused an all-`same` hosts plan as `plan-shape: check: state`, which the
+`null` is the likely cause of, since Go writes a nil outputs map as `null`; the plan
+file itself was not retrievable, so this is inferred, and `fixtures/plan-real-shape-null-state.json`
+is the protected fixture with every state set to `null`). A list or a string is still refused.
 
 ## What makes a plan `false`
 

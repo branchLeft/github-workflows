@@ -1349,7 +1349,6 @@ class PlanGoalTests(VerdictCase):
         for place, key, value in (
             ("entry", "state", []),
             ("entry", "state", "s"),
-            ("entry", "state", None),
             ("entry", "seed", 5),
             ("entry", "seed", None),
             ("plan", "manifest", []),
@@ -1838,6 +1837,52 @@ class ImportTests(unittest.TestCase):
 FIXTURES = pathlib.Path(__file__).resolve().parent / "fixtures"
 _DEP_NET = "urn:pulumi:production::planprobe::random:index/randomPet:RandomPet::net"
 _DEP_SUB = "urn:pulumi:production::planprobe::random:index/randomPet:RandomPet::sub"
+
+
+class NullPlanStateTests(VerdictCase):
+    """Workspace issue 3873: a plan entry whose `state` is null (Go writes a nil outputs map so)
+    reads as no state, the same as an absent one. Run 46457604126 refused an all-`same`
+    hosts plan as `plan-shape: check: state`. Only the root's state is compared, and a
+    deleted output is the output diff's to report, so a null state adds nothing either way."""
+
+    def test_the_null_state_fixture_is_the_no_op_plan_with_null_states(self):
+        preview_doc = json.loads((FIXTURES / "preview-real-shape-no-op.json").read_text(encoding="utf-8"))
+        plan_doc = json.loads((FIXTURES / "plan-real-shape-null-state.json").read_text(encoding="utf-8"))
+        self.assertTrue(all(entry["state"] is None for entry in plan_doc["resourcePlans"].values()))
+        self.assertEqual(self.verdict(preview_doc, plan_doc), noop.NO_CHANGES)
+
+    def test_a_null_state_on_a_child_is_no_change(self):
+        doc = observed_plan()
+        doc["resourcePlans"][_SERVER]["state"] = None
+        self.assertFalse(self.verdict(no_op_preview(), doc).has_changes)
+
+    def test_a_null_root_state_is_no_change_when_the_preview_outputs_match(self):
+        preview_doc = no_op_preview()
+        preview_doc["steps"][0]["oldState"]["outputs"] = {"o": "v"}
+        doc = observed_plan()
+        doc["resourcePlans"][_ROOT]["state"] = None
+        self.assertFalse(self.verdict(preview_doc, doc).has_changes)
+
+    def test_a_null_state_does_not_hide_a_planned_change(self):
+        doc = observed_plan()
+        doc["resourcePlans"][_SERVER]["state"] = None
+        doc["resourcePlans"][_SERVER]["steps"] = ["update"]
+        self.assertTrue(self.verdict(no_op_preview(), doc).has_changes)
+
+    def test_a_null_state_does_not_hide_an_output_delete(self):
+        preview_doc = no_op_preview()
+        preview_doc["steps"][0]["oldState"]["outputs"] = {"o": "v"}
+        doc = observed_plan()
+        doc["resourcePlans"][_ROOT]["state"] = None
+        doc["resourcePlans"][_ROOT]["goal"]["outputDiff"] = {"deletes": ["o"]}
+        self.assertTrue(self.verdict(preview_doc, doc).has_changes)
+
+    def test_a_list_or_string_state_is_still_not_understood(self):
+        for value in ([], "s"):
+            with self.subTest(value=value):
+                doc = observed_plan()
+                doc["resourcePlans"][_SERVER]["state"] = value
+                self.assertAsks(self.verdict(no_op_preview(), doc), "plan-shape")
 
 
 class OwnerRuledGoalKeyTests(VerdictCase):
