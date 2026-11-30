@@ -1,0 +1,238 @@
+{
+  "manifest": {
+    "time": "2026-11-30T00:00:00Z",
+    "magic": "x",
+    "version": "v3.278.0"
+  },
+  "resourcePlans": {
+    "urn:pulumi:production::hostsprobe::pulumi:pulumi:Stack::hostsprobe-production": {
+      "goal": {
+        "type": "pulumi:pulumi:Stack",
+        "name": "hostsprobe-production",
+        "custom": false,
+        "inputDiff": {},
+        "outputDiff": {
+          "updates": {
+            "app1": {
+              "firewall": {
+                "applyTos": [
+                  {
+                    "server": 1
+                  }
+                ],
+                "id": "x",
+                "labels": {
+                  "env": "x",
+                  "managed-by": "x",
+                  "role": "x"
+                },
+                "name": "x",
+                "urn": "x",
+                "rules": [
+                  {
+                    "description": "x",
+                    "destinationIps": [],
+                    "direction": "in",
+                    "port": "22",
+                    "protocol": "tcp",
+                    "sourceIps": [
+                      "x",
+                      "x"
+                    ]
+                  }
+                ]
+              },
+              "networkAttachment": {
+                "id": "x",
+                "ip": "x",
+                "macAddress": "x",
+                "networkId": 1,
+                "serverId": 1,
+                "urn": "x",
+                "subnetId": "04da6b54-80e4-46f7-96ec-b56ff0331ba9"
+              },
+              "primaryIpv4": {
+                "assigneeId": 1,
+                "assigneeType": "server",
+                "autoDelete": false,
+                "deleteProtection": false,
+                "id": "x",
+                "ipAddress": "x",
+                "labels": {
+                  "env": "x",
+                  "managed-by": "x",
+                  "role": "x"
+                },
+                "location": "x",
+                "name": "x",
+                "type": "ipv4",
+                "urn": "x",
+                "datacenter": "04da6b54-80e4-46f7-96ec-b56ff0331ba9",
+                "ipNetwork": "04da6b54-80e4-46f7-96ec-b56ff0331ba9"
+              },
+              "primaryIpv6": {
+                "assigneeId": 1,
+                "assigneeType": "server",
+                "autoDelete": false,
+                "deleteProtection": false,
+                "id": "x",
+                "ipAddress": "x",
+                "labels": {
+                  "env": "x",
+                  "managed-by": "x",
+                  "role": "x"
+                },
+                "location": "x",
+                "name": "x",
+                "type": "ipv6",
+                "urn": "x",
+                "ipNetwork": "x",
+                "datacenter": "04da6b54-80e4-46f7-96ec-b56ff0331ba9"
+              },
+              "publicIpv4": "x",
+              "server": {
+                "id": "x",
+                "name": "x",
+                "labels": {
+                  "env": "x",
+                  "managed-by": "x",
+                  "role": "x"
+                },
+                "firewallIds": [
+                  1
+                ],
+                "publicNets": [
+                  {
+                    "ipv4": 1,
+                    "ipv4Enabled": true,
+                    "ipv6": 1,
+                    "ipv6Enabled": true
+                  }
+                ],
+                "sshKeys": [
+                  "x"
+                ],
+                "status": "running",
+                "urn": "x"
+              },
+              "urn": "x"
+            }
+          }
+        },
+        "protect": false,
+        "customTimeouts": {}
+      },
+      "steps": [
+        "same"
+      ],
+      "state": {
+        "app1": {
+          "firewall": {
+            "applyTos": [
+              {
+                "server": 1
+              }
+            ],
+            "id": "x",
+            "labels": {
+              "env": "x",
+              "managed-by": "x",
+              "role": "x"
+            },
+            "name": "x",
+            "urn": "x",
+            "rules": [
+              {
+                "description": "x",
+                "destinationIps": [],
+                "direction": "in",
+                "port": "22",
+                "protocol": "tcp",
+                "sourceIps": [
+                  "x",
+                  "x"
+                ]
+              }
+            ]
+          },
+          "networkAttachment": {
+            "id": "x",
+            "ip": "x",
+            "macAddress": "x",
+            "networkId": 1,
+            "serverId": 1,
+            "urn": "x",
+            "subnetId": "04da6b54-80e4-46f7-96ec-b56ff0331ba9"
+          },
+          "primaryIpv4": {
+            "assigneeId": 1,
+            "assigneeType": "server",
+            "autoDelete": false,
+            "deleteProtection": false,
+            "id": "x",
+            "ipAddress": "x",
+            "labels": {
+              "env": "x",
+              "managed-by": "x",
+              "role": "x"
+            },
+            "location": "x",
+            "name": "x",
+            "type": "ipv4",
+            "urn": "x",
+            "datacenter": "04da6b54-80e4-46f7-96ec-b56ff0331ba9",
+            "ipNetwork": "04da6b54-80e4-46f7-96ec-b56ff0331ba9"
+          },
+          "primaryIpv6": {
+            "assigneeId": 1,
+            "assigneeType": "server",
+            "autoDelete": false,
+            "deleteProtection": false,
+            "id": "x",
+            "ipAddress": "x",
+            "labels": {
+              "env": "x",
+              "managed-by": "x",
+              "role": "x"
+            },
+            "location": "x",
+            "name": "x",
+            "type": "ipv6",
+            "urn": "x",
+            "ipNetwork": "x",
+            "datacenter": "04da6b54-80e4-46f7-96ec-b56ff0331ba9"
+          },
+          "publicIpv4": "x",
+          "server": {
+            "id": "x",
+            "name": "x",
+            "labels": {
+              "env": "x",
+              "managed-by": "x",
+              "role": "x"
+            },
+            "firewallIds": [
+              1
+            ],
+            "publicNets": [
+              {
+                "ipv4": 1,
+                "ipv4Enabled": true,
+                "ipv6": 1,
+                "ipv6Enabled": true
+              }
+            ],
+            "sshKeys": [
+              "x"
+            ],
+            "status": "running",
+            "urn": "x"
+          },
+          "urn": "x"
+        },
+        "publicIpv4": "x"
+      },
+      "seed": "x"
+    }
+  }
+}

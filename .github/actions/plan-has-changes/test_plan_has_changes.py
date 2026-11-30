@@ -233,6 +233,226 @@ class OutputOnlyTests(VerdictCase):
         self.assertAsks(self.verdict(no_op_preview(), doc), "output-changed")
 
 
+class UnknownAddedOutputTests(VerdictCase):
+    """A stack that exports a resource object whole (the hosts stack's `app1`) is a no-op, not a
+    change, when the preview only adds provider-computed keys as unknown: it adds them on every run,
+    as state never holds them. Fixtures are the structure seen in the hosts apply preview (keys and
+    kinds, every value a stand-in); the old script counts them as `output-changed` with count 2, the
+    root's output diff entry and the root's plan state entry for the same output."""
+
+    def docs(self):
+        fixtures = pathlib.Path(__file__).resolve().parent / "fixtures"
+        shown = json.loads((fixtures / "preview-real-shape-unknown-added-output.json").read_text(encoding="utf-8"))
+        saved = json.loads((fixtures / "plan-real-shape-unknown-added-output.json").read_text(encoding="utf-8"))
+        return shown, saved
+
+    def root(self, saved):
+        return saved["resourcePlans"][next(iter(saved["resourcePlans"]))]
+
+    def new_app1(self, saved):
+        return self.root(saved)["goal"]["outputDiff"]["updates"]["app1"]
+
+    def mutate(self, edit):
+        """The fixtures with `edit(new app1, old app1)` applied to the plan's copies (diff and state) and the preview's old."""
+        shown, saved = self.docs()
+        old = shown["steps"][0]["oldState"]["outputs"]["app1"]
+        root = self.root(saved)
+        edit(root["goal"]["outputDiff"]["updates"]["app1"], old)
+        root["state"]["app1"] = root["goal"]["outputDiff"]["updates"]["app1"]
+        return shown, saved
+
+    def test_the_observed_structure_is_no_change(self):
+        verdict = self.verdict(*self.docs())
+        self.assertFalse(verdict.has_changes, verdict)
+        self.assertEqual(verdict.reason, "no-changes")
+
+    def test_the_fixture_does_add_unknown_keys_and_nothing_else(self):
+        shown, saved = self.docs()
+        new, old = self.new_app1(saved), shown["steps"][0]["oldState"]["outputs"]["app1"]
+        added = sorted(
+            f"{part}.{key}" for part in new if isinstance(new[part], dict) for key in new[part] if key not in old[part]
+        )
+        self.assertEqual(
+            added,
+            ["networkAttachment.subnetId", "primaryIpv4.datacenter", "primaryIpv4.ipNetwork", "primaryIpv6.datacenter"],
+        )
+        self.assertTrue(all(new[part.split(".")[0]][part.split(".")[1]] == UNKNOWN for part in added))
+
+    def test_an_added_key_with_a_known_value_is_a_change(self):
+        shown, saved = self.mutate(lambda new, old: new["networkAttachment"].update({"subnetId": "x"}))
+        self.assertAsks(self.verdict(shown, saved), "output-changed")
+
+    def test_an_unknown_in_place_of_a_known_value_is_a_change(self):
+        shown, saved = self.mutate(lambda new, old: new["networkAttachment"].update({"ip": UNKNOWN}))
+        self.assertAsks(self.verdict(shown, saved), "output-changed")
+
+    def test_a_changed_known_value_is_a_change(self):
+        shown, saved = self.mutate(lambda new, old: new["firewall"]["rules"][0].update({"port": "443"}))
+        self.assertAsks(self.verdict(shown, saved), "output-changed")
+
+    def test_a_key_the_new_output_lost_is_a_change(self):
+        shown, saved = self.mutate(lambda new, old: new["networkAttachment"].pop("macAddress"))
+        self.assertAsks(self.verdict(shown, saved), "output-changed")
+
+    def test_an_unknown_added_key_in_a_list_element_is_ignored_too(self):
+        shown, saved = self.mutate(lambda new, old: new["firewall"]["rules"][0].update({"extra": UNKNOWN}))
+        self.assertFalse(self.verdict(shown, saved).has_changes)
+
+    def test_an_added_unknown_beside_a_real_change_is_still_a_change(self):
+        shown, saved = self.mutate(lambda new, old: new.update({"publicIpv4": "y"}))
+        self.assertAsks(self.verdict(shown, saved), "output-changed")
+
+    def test_an_update_of_an_output_the_preview_does_not_hold_is_a_change(self):
+        shown, saved = self.docs()
+        saved["resourcePlans"][next(iter(saved["resourcePlans"]))]["goal"]["outputDiff"]["updates"]["fresh"] = UNKNOWN
+        self.assertAsks(self.verdict(shown, saved), "output-changed")
+
+    def test_an_added_or_deleted_output_is_a_change_beside_it(self):
+        for collection, value in (("adds", {"fresh": UNKNOWN}), ("deletes", ["gone"])):
+            with self.subTest(collection=collection):
+                shown, saved = self.docs()
+                self.root(saved)["goal"]["outputDiff"][collection] = value
+                self.assertAsks(self.verdict(shown, saved), "output-changed")
+
+    def test_a_secret_in_an_update_is_a_change(self):
+        shown, saved = self.mutate(lambda new, old: (new.update({"token": SECRET}), old.update({"token": "[secret]"})))
+        self.assertAsks(self.verdict(shown, saved), "output-changed")
+
+    def test_unknown_added_keys_in_the_plan_state_alone_are_no_change(self):
+        shown, saved = self.docs()
+        self.root(saved)["goal"]["outputDiff"] = {}
+        self.assertFalse(self.verdict(shown, saved).has_changes)
+
+    def test_an_unknown_added_key_in_a_non_root_resource_output_is_still_a_change(self):
+        shown, saved = self.docs()
+        saved["resourcePlans"][_SERVER] = {
+            "goal": clean_goal(outputDiff={"updates": {"k": {"new": UNKNOWN}}}), "steps": ["same"],
+        }
+        self.assertAsks(self.verdict(shown, saved), "output-changed")
+
+    def test_a_component_in_the_fixtures_stack_with_the_same_grown_update_is_still_a_change(self):
+        # Only the root stack's output update is read against the preview's old outputs. A component of
+        # the same stack that registers an output of the same name, holding only added unknown keys, is a
+        # change: the preview holds no old value of its own for it, and the root's must not stand in.
+        shown, saved = self.docs()
+        root = next(iter(saved["resourcePlans"]))
+        grown = self.new_app1(saved)
+        component = root.replace("pulumi:pulumi:Stack::hostsprobe-production", "branchleft:hetzner:Host::first")
+        saved["resourcePlans"][component] = {
+            "goal": clean_goal(type="branchleft:hetzner:Host", name="first", outputDiff={"updates": {"app1": grown}}),
+            "steps": ["same"],
+        }
+        verdict = self.verdict(shown, saved)
+        self.assertAsks(verdict, "output-changed")
+        self.assertEqual(verdict.count, 1)
+
+    def test_the_default_comparison_still_counts_an_added_unknown_key(self):
+        self.assertFalse(noop._same_value({"a": 1, "b": UNKNOWN}, {"a": 1}))
+        self.assertTrue(noop._same_value({"a": 1, "b": UNKNOWN}, {"a": 1}, grown=True))
+        self.assertFalse(noop._same_value({"a": 1, "b": "known"}, {"a": 1}, grown=True))
+        self.assertFalse(noop._same_value({"a": 1}, {"a": 1, "b": UNKNOWN}, grown=True))
+        self.assertFalse(noop._same_value({"a": UNKNOWN}, {"a": 1}, grown=True))
+
+
+class OutputReportTests(VerdictCase):
+    """A counted output change says where it is: type, collection, key and kinds, never a value.
+    The report describes the verdict; it never changes it. Which outputs a no-op plan counted was
+    not observable from a run, so the next run prints it."""
+
+    REF = {"4dabf18193072939515e22adb298388d": "5cf8f73096256a8f31e1e2dc2d7fe4d5", "urn": MARKER}
+    STACK_TYPE = "pulumi:pulumi:Stack"
+
+    def with_component(self, diff, root_diff=None):
+        doc = plan(root_diff, others={_SERVER: ["same"]})
+        doc["resourcePlans"][_SERVER]["goal"]["outputDiff"] = diff
+        return doc
+
+    def test_a_component_update_names_its_type_collection_key_and_kind(self):
+        verdict = self.verdict(no_op_preview(), self.with_component({"updates": {"serverId": MARKER}}))
+        self.assertAsks(verdict, "output-changed")
+        self.assertEqual(verdict.count, 1)
+        self.assertEqual(verdict.detail, "output(s): hcloud:index/server:Server updates serverId new=string")
+
+    def test_every_kind_is_named_and_no_value_is_printed(self):
+        sig = "4dabf18193072939515e22adb298388d"
+        new = {
+            "s": MARKER, "n": 1, "b": True, "z": None, "l": [MARKER], "o": {"k": MARKER},
+            "sec": SECRET, "unk": UNKNOWN, "ref": self.REF, "ph": "[secret]",
+            "asset": {sig: "c44067f5952c0a294b673a41bacd8c17", "text": MARKER},
+            "tag": {sig: "0123456789abcdef0123456789abcdef"},
+            "odd": {sig: MARKER},
+        }
+        verdict = self.verdict(no_op_preview(), self.with_component({"adds": new}))
+        parts = verdict.detail.removeprefix("output(s): ").split("; ")
+        kinds = {part.split(" new=")[0].split()[-1]: part.split(" new=")[1] for part in parts}
+        self.assertEqual(
+            kinds,
+            {
+                "s": "string", "n": "number", "b": "bool", "z": "null", "l": "list", "o": "object",
+                "sec": "secret", "unk": "unknown", "ref": "resource-reference", "ph": "secret-placeholder",
+                "asset": "asset", "tag": "special-0123456789abcdef0123456789abcdef", "odd": "special-odd",
+            },
+        )
+        for text in (MARKER, "CIPHERTEXT_PLACEHOLDER"):
+            self.assertNotIn(text, verdict.detail)
+
+    def test_the_root_names_the_old_kind_the_preview_holds(self):
+        verdict = self.verdict(no_op_preview(), plan({"updates": {"k": 2}, "adds": {"fresh": "x"}}))
+        self.assertEqual(
+            verdict.detail,
+            f"output(s): {self.STACK_TYPE} adds fresh old=absent new=string; "
+            f"{self.STACK_TYPE} updates k old=string new=number",
+        )
+
+    def test_a_deleted_key_is_named(self):
+        verdict = self.verdict(no_op_preview(), plan({"deletes": ["gone"]}))
+        self.assertEqual(verdict.detail, f"output(s): {self.STACK_TYPE} deletes gone")
+
+    def test_a_root_state_difference_names_both_kinds(self):
+        saved = plan()
+        saved["resourcePlans"][_ROOT]["state"] = {"k": MARKER, "same_key": 1}
+        shown = preview(("same", _ROOT))
+        shown["steps"][0]["oldState"]["outputs"] = {"k": {"nested": MARKER}, "same_key": 1}
+        verdict = self.verdict(shown, saved)
+        self.assertAsks(verdict, "output-changed")
+        self.assertEqual(verdict.count, 1)
+        self.assertEqual(verdict.detail, f"output(s): {self.STACK_TYPE} state k old=object new=string")
+        self.assertNotIn(MARKER, verdict.detail)
+
+    def test_the_count_is_the_diff_keys_plus_the_state_keys_as_before(self):
+        saved = self.with_component({"updates": {"a": 1, "b": 2}}, {"adds": {"c": 3}})
+        saved["resourcePlans"][_ROOT]["state"] = {"k": 9}
+        verdict = self.verdict(no_op_preview(), saved)
+        self.assertEqual(verdict.count, 4)
+        self.assertEqual(verdict.detail.count("; "), 3)
+
+    def test_an_odd_key_name_is_not_echoed(self):
+        verdict = self.verdict(no_op_preview(), self.with_component({"adds": {"::error::x " + MARKER: 1}}))
+        self.assertEqual(verdict.detail, "output(s): hcloud:index/server:Server adds <odd name> new=number")
+
+    def test_a_long_report_is_cut_and_says_so(self):
+        keys = {f"key{n:02d}": n for n in range(noop.MAX_NAMES + 5)}
+        verdict = self.verdict(no_op_preview(), self.with_component({"adds": keys}))
+        self.assertTrue(verdict.detail.endswith("; and 5 more"), verdict.detail)
+        self.assertEqual(verdict.detail.count("key"), noop.MAX_NAMES)
+
+    def test_a_clean_plan_has_no_report(self):
+        self.assertEqual(self.verdict(no_op_preview(), plan()).detail, "")
+
+    def test_the_report_reaches_the_summary_and_stdout(self):
+        files = Files(self)
+        out, summary = files.missing("out"), files.missing("summary")
+        saved = self.with_component({"updates": {"serverId": MARKER}})
+        buffer = io.StringIO()
+        with contextlib.redirect_stdout(buffer):
+            noop.main(["x", files.write("p.json", no_op_preview()), files.write("q.json", saved),
+                       "--github-output", out, "--github-summary", summary])
+        line = "output-changed: output(s): hcloud:index/server:Server updates serverId new=string"
+        self.assertIn(line, buffer.getvalue())
+        self.assertIn(line, pathlib.Path(summary).read_text(encoding="utf-8"))
+        self.assertNotIn(MARKER, buffer.getvalue())
+
+
 class PlanFileShapeTests(VerdictCase):
     """A plan file this script does not understand reaches the gate."""
 

@@ -1,0 +1,128 @@
+{
+  "steps": [
+    {
+      "op": "same",
+      "urn": "urn:pulumi:production::hostsprobe::pulumi:pulumi:Stack::hostsprobe-production",
+      "oldState": {
+        "urn": "urn:pulumi:production::hostsprobe::pulumi:pulumi:Stack::hostsprobe-production",
+        "custom": false,
+        "type": "pulumi:pulumi:Stack",
+        "sourcePosition": "project:///Pulumi.yaml#1",
+        "id": "ID",
+        "outputs": {
+          "app1": {
+            "firewall": {
+              "applyTos": [
+                {
+                  "server": 1
+                }
+              ],
+              "id": "x",
+              "labels": {
+                "env": "x",
+                "managed-by": "x",
+                "role": "x"
+              },
+              "name": "x",
+              "urn": "x",
+              "rules": [
+                {
+                  "description": "x",
+                  "destinationIps": [],
+                  "direction": "in",
+                  "port": "22",
+                  "protocol": "tcp",
+                  "sourceIps": [
+                    "x",
+                    "x"
+                  ]
+                }
+              ]
+            },
+            "networkAttachment": {
+              "id": "x",
+              "ip": "x",
+              "macAddress": "x",
+              "networkId": 1,
+              "serverId": 1,
+              "urn": "x"
+            },
+            "primaryIpv4": {
+              "assigneeId": 1,
+              "assigneeType": "server",
+              "autoDelete": false,
+              "deleteProtection": false,
+              "id": "x",
+              "ipAddress": "x",
+              "labels": {
+                "env": "x",
+                "managed-by": "x",
+                "role": "x"
+              },
+              "location": "x",
+              "name": "x",
+              "type": "ipv4",
+              "urn": "x"
+            },
+            "primaryIpv6": {
+              "assigneeId": 1,
+              "assigneeType": "server",
+              "autoDelete": false,
+              "deleteProtection": false,
+              "id": "x",
+              "ipAddress": "x",
+              "labels": {
+                "env": "x",
+                "managed-by": "x",
+                "role": "x"
+              },
+              "location": "x",
+              "name": "x",
+              "type": "ipv6",
+              "urn": "x",
+              "ipNetwork": "x"
+            },
+            "publicIpv4": "x",
+            "server": {
+              "id": "x",
+              "name": "x",
+              "labels": {
+                "env": "x",
+                "managed-by": "x",
+                "role": "x"
+              },
+              "firewallIds": [
+                1
+              ],
+              "publicNets": [
+                {
+                  "ipv4": 1,
+                  "ipv4Enabled": true,
+                  "ipv6": 1,
+                  "ipv6Enabled": true
+                }
+              ],
+              "sshKeys": [
+                "x"
+              ],
+              "status": "running",
+              "urn": "x"
+            },
+            "urn": "x"
+          },
+          "publicIpv4": "x"
+        }
+      },
+      "newState": {
+        "urn": "urn:pulumi:production::hostsprobe::pulumi:pulumi:Stack::hostsprobe-production",
+        "custom": false,
+        "type": "pulumi:pulumi:Stack",
+        "sourcePosition": "project:///Pulumi.yaml#9"
+      }
+    }
+  ],
+  "duration": 1,
+  "changeSummary": {
+    "same": 10
+  }
+}
