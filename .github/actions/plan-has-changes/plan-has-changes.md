@@ -161,6 +161,19 @@ All of these hold:
   an object of the same type. Any other `read`, and any StackReference step that
   is not this shape, is `steps-changed` as before. A saved plan's entry for the
   reference has no goal to compare; its steps may be `same` or `read` and no other.
+- A `same` step of a `pulumi:pulumi:StackReference` is also not a change, when the
+  preview lists it that way for a run that already holds the reference (workspace
+  issue 3873, the plan job of run 46336938677 on the hosts stack: `{'same': 10}`
+  was refused as `plan-shape`, count 0). Not observed in a real preview; the shape
+  is the read's: old and new states equal (a `same` that differs is `steps-changed`
+  as before), the new state holds only the keys of a read, `type` is the reference's
+  and `custom` is true, and no flag is set. Such an entry may have no goal; where it
+  has one, its `inputDiff` and `outputDiff` must be empty, and its keys must be known.
+  Its steps may be `same` or `read` and no other. Any other `same` reference, and any
+  unknown key, stays a change or `plan-shape`.
+- A `plan-shape` or `plan-unreadable` verdict names the check that failed in its
+  detail (`check: <label>`, a label of the script, never a value from the input). An
+  `internal-error` names the exception's type only.
 - The change summary counts nothing but `same`: a zero count for another
   operation is allowed, and so is a `read` count no larger than the clean reads
   listed. The summary's `same` is at least the `same` steps listed.

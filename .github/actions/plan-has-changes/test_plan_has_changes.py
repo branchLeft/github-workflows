@@ -14,6 +14,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import unittest.mock
 
 HERE = pathlib.Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent / "_testing"))
@@ -1116,7 +1117,7 @@ class DetailTests(VerdictCase):
         doc["resourcePlans"][_SERVER]["goal"]["customTimeouts"] = {"create": "5m"}
         verdict = self.verdict(no_op_preview(), doc)
         self.assertAsks(verdict, "plan-shape")
-        self.assertEqual(verdict.detail, "")
+        self.assertEqual(verdict.detail, "check: goal-fields")
 
     def test_reason_line_is_empty_without_a_detail(self):
         self.assertEqual(noop.reason_line(noop.Verdict(True, 0, "plan-shape")), "")
@@ -2184,6 +2185,118 @@ class StackReferenceReadTests(VerdictCase):
         self.assertAsks(self.verdict(doc, plan()), "steps-changed")
 
 
+def same_reference(**changes):
+    """The `same` step a preview lists for a StackReference that a run already holds. Not
+    observed in a real run (plan-has-changes.md): shaped as the read's new state, with an old
+    state of the same type and program positions that differ, as every `same` step carries."""
+    state = {
+        "urn": _REF,
+        "custom": True,
+        "id": "organization/estate/production",
+        "type": "pulumi:pulumi:StackReference",
+        "inputs": {"name": "organization/estate/production"},
+        "outputs": {"edge1": "192.0.2.1"},
+        "parent": _ROOT,
+        "external": True,
+        "provider": _PROVIDER,
+    }
+    step = {
+        "op": "same",
+        "urn": _REF,
+        "provider": _PROVIDER,
+        "oldState": {**state, "sourcePosition": "project:///a#5"},
+        "newState": {**state, "sourcePosition": "project:///a#9", "stackTrace": [{"sourcePosition": "b"}]},
+    }
+    step.update(changes)
+    return step
+
+
+def with_same_reference(step=None):
+    """A no-op preview that also lists a `same` StackReference."""
+    doc = preview(("same", _ROOT))
+    doc["steps"].append(step if step is not None else same_reference())
+    return doc
+
+
+class StackReferenceSameTests(VerdictCase):
+    """A run that already holds a StackReference lists it as `same`, not `read`, and its saved
+    plan entry may carry no goal. Where the preview lists it clean, its steps may be `same` or
+    `read` and no other, and a goal it carries holds no diff. Anything else still changes."""
+
+    def saved_with(self, entry):
+        saved = plan()
+        saved["resourcePlans"][_REF] = entry
+        return saved
+
+    def test_a_clean_same_reference_whose_entry_has_no_goal_is_no_change(self):
+        verdict = self.verdict(with_same_reference(), self.saved_with({"steps": ["same"]}))
+        self.assertFalse(verdict.has_changes, verdict)
+
+    def test_a_clean_same_reference_whose_entry_has_a_goal_is_no_change(self):
+        goal = clean_goal(type="pulumi:pulumi:StackReference", name="estate", custom=True, parent=_ROOT, protect=False, provider=_PROVIDER)
+        verdict = self.verdict(with_same_reference(), self.saved_with({"goal": goal, "steps": ["same"]}))
+        self.assertFalse(verdict.has_changes, verdict)
+
+    def test_a_clean_same_reference_planned_as_an_update_is_a_change(self):
+        verdict = self.verdict(with_same_reference(), self.saved_with({"steps": ["same", "update"]}))
+        self.assertAsks(verdict, "steps-changed")
+
+    def test_a_clean_same_reference_with_an_output_diff_in_its_goal_is_a_change(self):
+        verdict = self.verdict(with_same_reference(), self.saved_with({"goal": clean_goal(outputDiff={"adds": {"x": 1}}), "steps": ["same"]}))
+        self.assertAsks(verdict, "output-changed")
+
+    def test_a_clean_same_reference_with_an_input_diff_in_its_goal_is_a_change(self):
+        verdict = self.verdict(with_same_reference(), self.saved_with({"goal": {"inputDiff": {"updates": {"x": 1}}, "outputDiff": {}}, "steps": ["same"]}))
+        self.assertAsks(verdict, "steps-changed")
+
+    def test_a_same_reference_with_an_unknown_state_key_is_not_clean(self):
+        step = same_reference()
+        step["newState"]["price"] = 1
+        step["oldState"]["price"] = 1
+        verdict = self.verdict(with_same_reference(step), self.saved_with({"steps": ["same"]}))
+        self.assertTrue(verdict.has_changes, verdict)
+
+    def test_a_same_reference_that_is_not_a_custom_reference_is_not_clean(self):
+        step = same_reference()
+        step["newState"]["custom"] = False
+        step["oldState"]["custom"] = False
+        verdict = self.verdict(with_same_reference(step), self.saved_with({"steps": ["same"]}))
+        self.assertTrue(verdict.has_changes, verdict)
+
+    def test_a_same_reference_with_a_taint_is_not_clean(self):
+        step = same_reference()
+        step["newState"]["taint"] = True
+        step["oldState"]["taint"] = True
+        verdict = self.verdict(with_same_reference(step), self.saved_with({"steps": ["same"]}))
+        self.assertTrue(verdict.has_changes, verdict)
+
+    def test_an_unknown_key_on_a_same_reference_entry_is_not_understood(self):
+        self.assertAsks(self.verdict(with_same_reference(), self.saved_with({"steps": ["same"], "surprise": 1})), "plan-shape")
+
+    def test_a_same_reference_entry_with_an_unknown_goal_key_is_not_understood(self):
+        goal = clean_goal(surprise=1)
+        self.assertAsks(self.verdict(with_same_reference(), self.saved_with({"goal": goal, "steps": ["same"]})), "plan-shape")
+
+
+class PlanFailureDetailTests(VerdictCase):
+    """A fail-closed plan verdict names the check that failed, never a value from the input."""
+
+    def test_the_failing_check_is_named_and_no_value_is_printed(self):
+        saved = plan()
+        saved["resourcePlans"][_SERVER] = {"goal": clean_goal(), "steps": ["same"], "state": MARKER}
+        verdict = self.verdict(no_op_preview(), saved)
+        self.assertAsks(verdict, "plan-shape")
+        self.assertEqual(verdict.detail, "check: state")
+        self.assertNotIn(MARKER, verdict.detail)
+
+    def test_an_internal_error_names_its_exception_type_only(self):
+        with unittest.mock.patch.object(noop, "_preview_verdict", side_effect=RuntimeError("SECRET_TEXT")):
+            verdict = self.verdict(no_op_preview(), plan())
+        self.assertAsks(verdict, "internal-error")
+        self.assertEqual(verdict.detail, "RuntimeError")
+        self.assertNotIn("SECRET_TEXT", verdict.detail)
+
+
 class QuietDiagnosticTests(VerdictCase):
     """A no-op preview that carries only warnings or notices is still a no-op; an `error`
     one (a preview that failed) and any diagnostic beside a listed change are not."""
@@ -2274,6 +2387,30 @@ class SabotageTests(unittest.TestCase):
     @unittest.skipIf(os.environ.get(SCRIPT_ENV), "running inside a sabotaged copy")
     def test_a_diagnostic_check_that_passes_every_diagnostic_turns_the_error_tests_red(self):
         self.assert_red(self.DIAGNOSTIC_CONTROL, self.DIAGNOSTIC_BROKEN, self.DIAGNOSTIC_MUST_FAIL)
+
+    # The gate that calls a `same` StackReference clean, and the entry branch that sends a clean
+    # reference (read or same) past its goal. Break either and the tests that keep a change
+    # waiting must go red.
+    SAME_GATE_CONTROL = "    same_refs = frozenset(_urn_text(urn) for op, urn, step in steps if op == SAME and _is_clean_same_reference(urn, step))\n"
+    SAME_GATE_BROKEN = "    same_refs = frozenset(_urn_text(urn) for op, urn, step in steps if op == SAME and urn.type == STACK_REFERENCE_TYPE)\n"
+    SAME_GATE_MUST_FAIL = {
+        "test_a_same_reference_with_an_unknown_state_key_is_not_clean",
+        "test_a_same_reference_that_is_not_a_custom_reference_is_not_clean",
+    }
+    SAME_ENTRY_CONTROL = "    if _urn_text(urn) in preview.reads or _urn_text(urn) in preview.same_refs:\n"
+    SAME_ENTRY_BROKEN = "    if _urn_text(urn) in preview.reads:\n"
+    SAME_ENTRY_MUST_FAIL = {
+        "test_a_clean_same_reference_whose_entry_has_no_goal_is_no_change",
+        "test_a_clean_same_reference_with_an_output_diff_in_its_goal_is_a_change",
+    }
+
+    @unittest.skipIf(os.environ.get(SCRIPT_ENV), "running inside a sabotaged copy")
+    def test_a_same_gate_that_passes_every_stack_reference_turns_the_unknown_state_tests_red(self):
+        self.assert_red(self.SAME_GATE_CONTROL, self.SAME_GATE_BROKEN, self.SAME_GATE_MUST_FAIL)
+
+    @unittest.skipIf(os.environ.get(SCRIPT_ENV), "running inside a sabotaged copy")
+    def test_an_entry_branch_that_skips_the_same_references_turns_the_entry_tests_red(self):
+        self.assert_red(self.SAME_ENTRY_CONTROL, self.SAME_ENTRY_BROKEN, self.SAME_ENTRY_MUST_FAIL)
 
     @unittest.skipIf(os.environ.get(SCRIPT_ENV), "running inside a sabotaged copy")
     def test_the_unmodified_copy_is_green(self):
