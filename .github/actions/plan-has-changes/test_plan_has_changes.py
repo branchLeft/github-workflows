@@ -330,6 +330,22 @@ class UnknownAddedOutputTests(VerdictCase):
         }
         self.assertAsks(self.verdict(shown, saved), "output-changed")
 
+    def test_a_component_in_the_fixtures_stack_with_the_same_grown_update_is_still_a_change(self):
+        # Only the root stack's output update is read against the preview's old outputs. A component of
+        # the same stack that registers an output of the same name, holding only added unknown keys, is a
+        # change: the preview holds no old value of its own for it, and the root's must not stand in.
+        shown, saved = self.docs()
+        root = next(iter(saved["resourcePlans"]))
+        grown = self.new_app1(saved)
+        component = root.replace("pulumi:pulumi:Stack::hostsprobe-production", "branchleft:hetzner:Host::first")
+        saved["resourcePlans"][component] = {
+            "goal": clean_goal(type="branchleft:hetzner:Host", name="first", outputDiff={"updates": {"app1": grown}}),
+            "steps": ["same"],
+        }
+        verdict = self.verdict(shown, saved)
+        self.assertAsks(verdict, "output-changed")
+        self.assertEqual(verdict.count, 1)
+
     def test_the_default_comparison_still_counts_an_added_unknown_key(self):
         self.assertFalse(noop._same_value({"a": 1, "b": UNKNOWN}, {"a": 1}))
         self.assertTrue(noop._same_value({"a": 1, "b": UNKNOWN}, {"a": 1}, grown=True))
