@@ -1,0 +1,263 @@
+{
+  "manifest": {
+    "time": "2026-12-02T00:00:00Z",
+    "magic": "x",
+    "version": "v3.278.0"
+  },
+  "resourcePlans": {
+    "urn:pulumi:production::demohostprobe::pulumi:pulumi:Stack::demohostprobe-production": {
+      "goal": {
+        "type": "pulumi:pulumi:Stack",
+        "name": "demohostprobe-production",
+        "custom": false,
+        "inputDiff": {},
+        "outputDiff": {
+          "updates": {
+            "firewall": {
+              "applyTos": "04da6b54-80e4-46f7-96ec-b56ff0331ba9",
+              "id": "x",
+              "labels": {
+                "env": "x",
+                "managed-by": "x",
+                "role": "x"
+              },
+              "name": "x",
+              "rules": [
+                {
+                  "description": "x",
+                  "destinationIps": [],
+                  "direction": "in",
+                  "port": "22",
+                  "protocol": "tcp",
+                  "sourceIps": [
+                    "x"
+                  ]
+                },
+                {
+                  "description": "x",
+                  "destinationIps": [],
+                  "direction": "in",
+                  "port": "443",
+                  "protocol": "tcp",
+                  "sourceIps": [
+                    "x",
+                    "x"
+                  ]
+                }
+              ],
+              "urn": "x"
+            },
+            "primaryIpv4": {
+              "assigneeId": "04da6b54-80e4-46f7-96ec-b56ff0331ba9",
+              "assigneeType": "server",
+              "autoDelete": false,
+              "deleteProtection": true,
+              "id": "x",
+              "ipAddress": "x",
+              "labels": {
+                "env": "x",
+                "managed-by": "x",
+                "role": "x"
+              },
+              "location": "x",
+              "name": "x",
+              "type": "ipv4",
+              "urn": "x",
+              "datacenter": "04da6b54-80e4-46f7-96ec-b56ff0331ba9",
+              "ipNetwork": "04da6b54-80e4-46f7-96ec-b56ff0331ba9"
+            },
+            "primaryIpv6": {
+              "assigneeId": "04da6b54-80e4-46f7-96ec-b56ff0331ba9",
+              "assigneeType": "server",
+              "autoDelete": false,
+              "deleteProtection": true,
+              "id": "x",
+              "ipAddress": "x",
+              "ipNetwork": "x",
+              "labels": {
+                "env": "x",
+                "managed-by": "x",
+                "role": "x"
+              },
+              "location": "x",
+              "name": "x",
+              "type": "ipv6",
+              "urn": "x",
+              "datacenter": "04da6b54-80e4-46f7-96ec-b56ff0331ba9"
+            },
+            "server": {
+              "allowDeprecatedImages": "04da6b54-80e4-46f7-96ec-b56ff0331ba9",
+              "backupWindow": "04da6b54-80e4-46f7-96ec-b56ff0331ba9",
+              "backups": false,
+              "deleteProtection": true,
+              "firewallIds": [
+                1
+              ],
+              "id": "x",
+              "ignoreRemoteFirewallIds": false,
+              "image": "x",
+              "ipv4Address": "x",
+              "ipv6Address": "x",
+              "ipv6Network": "x",
+              "keepDisk": false,
+              "labels": {
+                "env": "x",
+                "managed-by": "x",
+                "role": "x"
+              },
+              "location": "x",
+              "name": "x",
+              "networks": "04da6b54-80e4-46f7-96ec-b56ff0331ba9",
+              "placementGroupId": 0,
+              "primaryDiskSize": 40,
+              "publicNets": [
+                {
+                  "ipv4": 1,
+                  "ipv4Enabled": true,
+                  "ipv6": 1,
+                  "ipv6Enabled": true
+                }
+              ],
+              "rebuildProtection": true,
+              "serverType": "x",
+              "shutdownBeforeDeletion": false,
+              "sshKeys": [
+                "x"
+              ],
+              "status": "running",
+              "urn": "x",
+              "userData": "x"
+            }
+          }
+        },
+        "protect": false,
+        "customTimeouts": {}
+      },
+      "steps": [
+        "same"
+      ],
+      "state": {
+        "demo1Location": "x",
+        "demo1PublicIpv4": "x",
+        "demo1PublicIpv6": "x",
+        "demosProjectVerified": true,
+        "firewall": {
+          "applyTos": "04da6b54-80e4-46f7-96ec-b56ff0331ba9",
+          "id": "x",
+          "labels": {
+            "env": "x",
+            "managed-by": "x",
+            "role": "x"
+          },
+          "name": "x",
+          "rules": [
+            {
+              "description": "x",
+              "destinationIps": [],
+              "direction": "in",
+              "port": "22",
+              "protocol": "tcp",
+              "sourceIps": [
+                "x"
+              ]
+            },
+            {
+              "description": "x",
+              "destinationIps": [],
+              "direction": "in",
+              "port": "443",
+              "protocol": "tcp",
+              "sourceIps": [
+                "x",
+                "x"
+              ]
+            }
+          ],
+          "urn": "x"
+        },
+        "primaryIpv4": {
+          "assigneeId": "04da6b54-80e4-46f7-96ec-b56ff0331ba9",
+          "assigneeType": "server",
+          "autoDelete": false,
+          "deleteProtection": true,
+          "id": "x",
+          "ipAddress": "x",
+          "labels": {
+            "env": "x",
+            "managed-by": "x",
+            "role": "x"
+          },
+          "location": "x",
+          "name": "x",
+          "type": "ipv4",
+          "urn": "x",
+          "datacenter": "04da6b54-80e4-46f7-96ec-b56ff0331ba9",
+          "ipNetwork": "04da6b54-80e4-46f7-96ec-b56ff0331ba9"
+        },
+        "primaryIpv6": {
+          "assigneeId": "04da6b54-80e4-46f7-96ec-b56ff0331ba9",
+          "assigneeType": "server",
+          "autoDelete": false,
+          "deleteProtection": true,
+          "id": "x",
+          "ipAddress": "x",
+          "ipNetwork": "x",
+          "labels": {
+            "env": "x",
+            "managed-by": "x",
+            "role": "x"
+          },
+          "location": "x",
+          "name": "x",
+          "type": "ipv6",
+          "urn": "x",
+          "datacenter": "04da6b54-80e4-46f7-96ec-b56ff0331ba9"
+        },
+        "server": {
+          "allowDeprecatedImages": "04da6b54-80e4-46f7-96ec-b56ff0331ba9",
+          "backupWindow": "04da6b54-80e4-46f7-96ec-b56ff0331ba9",
+          "backups": false,
+          "deleteProtection": true,
+          "firewallIds": [
+            1
+          ],
+          "id": "x",
+          "ignoreRemoteFirewallIds": false,
+          "image": "x",
+          "ipv4Address": "x",
+          "ipv6Address": "x",
+          "ipv6Network": "x",
+          "keepDisk": false,
+          "labels": {
+            "env": "x",
+            "managed-by": "x",
+            "role": "x"
+          },
+          "location": "x",
+          "name": "x",
+          "networks": "04da6b54-80e4-46f7-96ec-b56ff0331ba9",
+          "placementGroupId": 0,
+          "primaryDiskSize": 40,
+          "publicNets": [
+            {
+              "ipv4": 1,
+              "ipv4Enabled": true,
+              "ipv6": 1,
+              "ipv6Enabled": true
+            }
+          ],
+          "rebuildProtection": true,
+          "serverType": "x",
+          "shutdownBeforeDeletion": false,
+          "sshKeys": [
+            "x"
+          ],
+          "status": "running",
+          "urn": "x",
+          "userData": "x"
+        }
+      },
+      "seed": "x"
+    }
+  }
+}

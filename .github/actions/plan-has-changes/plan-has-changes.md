@@ -285,11 +285,61 @@ For the root stack only, an update of an output, and a plan state entry, that di
 from the preview's old output only by such keys is no change. A key counts as such when
 the new object holds it, the old one lacks it, and its new value is the plan's unknown
 sentinel, at any depth in objects and lists. Everything else still differs: a known value
-added or changed, an unknown in place of a known value, a key the new output lost, an
-update of an output the preview does not hold, an added or deleted output, a secret in
-an update, and any non-root resource's output diff. A shape not understood is still
-`true`. The cleaner fix is in the program: export the scalar fields consumers read, not
-whole resource objects, so no unknown is ever exported.
+added or changed, a key the new output lost, an update of an output the preview does not
+hold, an added or deleted output, a secret in an update, and any non-root resource's
+output diff. A shape not understood is still `true`. The cleaner fix is in the program:
+export the scalar fields consumers read, not whole resource objects, so no unknown is
+ever exported.
+
+## What the preview cannot know of an exported resource
+
+The demo host exports four resources whole (`firewall`, `primaryIpv4`, `primaryIpv6`,
+`server`) and read `output-changed count=8` on every plan with `changeSummary` of five
+`same` and no step (ghost-platform runs 46800047156 and 46810289589, the second after the
+first was applied). The apply job of the first prints Pulumi's own outputs of the preview
+and of the update: they differ only by keys the preview does not show, each a value that
+state holds as null, an empty string or an empty list (`firewall.applyTos`,
+`server.backupWindow`, `.networks`, `.iso`, `.rescue`, `.datacenter`,
+`.allowDeprecatedImages`). The plan holds such a key as the unknown sentinel or omits it,
+and holds a provider-computed field (`assigneeId`) as unknown where state holds its value.
+The structure is `fixtures/preview-real-shape-demo-host-outputs.json` and
+`fixtures/plan-real-shape-demo-host-outputs.json` (keys and kinds, every value a
+stand-in; the earlier script reads them as `output-changed count=8`, the same eight
+entries). The real preview and plan are not published, so the fixtures are built from the
+apply job's printed outputs: if a run still reads `true`, the `at <path> old=<kind>
+new=<kind>` of its output report names where.
+
+The preview is clean before the plan is read (every step is `same` or a clean read), so no
+resource is created, updated, replaced or deleted, and an unknown inside a resource's
+exported object says nothing about a change: a resource that really changes has its own
+step, and that is counted whatever its output holds. So, for the root stack's outputs
+only, an output compares equal to the old one when the two are deeply equal by type and
+value (a boolean is never a number, a null never an absent key, key order and number
+spelling never a difference) except that:
+
+- a nested value that is the plan's unknown sentinel equals whatever the old output holds
+  there, a known value or none (the unknown output as a whole does not: an unknown where
+  the old output was a known value is still a change);
+- a key the new output lacks equals an old value that is empty: null, `""`, `[]` or `{}`
+  (never `0` or `false`).
+
+Still a change: a known value that differs at any depth (a label, a number, a boolean, a
+list's length or element, a type), an empty old value that is now set, a key only the new
+output holds with a known value, a key the new output lost whose old value was not empty,
+a secret in an update, an update of an output the preview does not hold, an added or
+deleted output, any non-root resource's output diff, and any shape not understood.
+
+This has one cost, which is accepted: a program edit that changes only a transform of a
+provider-computed field inside an exported object (an `apply` on it) has no resource step
+and reads `false`, so its apply is skipped and the stack output stays stale for a
+StackReference consumer. No infrastructure changes. An output that is unknown as a whole,
+the usual shape of such an export, is still a change.
+
+An output is counted once. The plan reports a root output in its output diff and again in
+its plan state, so each name in both is one change, not two: a state difference counts
+only for a name the output diff has not counted. The report names, for an output changed
+inside, up to three paths with the kind on each side (`labels.role old=string new=string`),
+never a value; a path segment that is not a plain name is not echoed.
 
 ## Output paths
 

@@ -282,9 +282,11 @@ class UnknownAddedOutputTests(VerdictCase):
         shown, saved = self.mutate(lambda new, old: new["networkAttachment"].update({"subnetId": "x"}))
         self.assertAsks(self.verdict(shown, saved), "output-changed")
 
-    def test_an_unknown_in_place_of_a_known_value_is_a_change(self):
+    def test_a_nested_unknown_in_place_of_a_known_value_is_no_change(self):
+        # Once pinned as a change; the demo host's outputs (DemoHostOutputTests) show the preview
+        # holds a provider-computed field of a resource it plans no step for as unknown on every run.
         shown, saved = self.mutate(lambda new, old: new["networkAttachment"].update({"ip": UNKNOWN}))
-        self.assertAsks(self.verdict(shown, saved), "output-changed")
+        self.assertFalse(self.verdict(shown, saved).has_changes)
 
     def test_a_changed_known_value_is_a_change(self):
         shown, saved = self.mutate(lambda new, old: new["firewall"]["rules"][0].update({"port": "443"}))
@@ -351,7 +353,163 @@ class UnknownAddedOutputTests(VerdictCase):
         self.assertTrue(noop._same_value({"a": 1, "b": UNKNOWN}, {"a": 1}, grown=True))
         self.assertFalse(noop._same_value({"a": 1, "b": "known"}, {"a": 1}, grown=True))
         self.assertFalse(noop._same_value({"a": 1}, {"a": 1, "b": UNKNOWN}, grown=True))
-        self.assertFalse(noop._same_value({"a": UNKNOWN}, {"a": 1}, grown=True))
+        self.assertTrue(noop._same_value({"a": UNKNOWN}, {"a": 1}, grown=True))
+        self.assertFalse(noop._same_value(UNKNOWN, 1, grown=True))
+
+
+class DemoHostOutputTests(VerdictCase):
+    """The demo host exports four resources whole (`firewall`, `primaryIpv4`, `primaryIpv6`, `server`).
+    Every plan of it changed no resource and still read `output-changed count=8`, each output counted
+    in the root's output diff and again in its plan state (ghost-platform runs 46800047156 and
+    46810289589; the apply of the first is the evidence). Pulumi's own preview and update of that apply
+    print the same outputs, and differ by the keys the preview does not show: a null, an empty string
+    and an empty list that state holds (`firewall.applyTos`, `server.backupWindow`, `.networks`,
+    `.iso`), which the plan holds as unknown or lacks, and computed fields (`assigneeId`) it holds as
+    unknown. The fixtures are that structure, keys and kinds, every value a stand-in: the unfixed
+    script reads them as `output-changed count=8` with the same eight entries."""
+
+    CHANGED = ("firewall", "primaryIpv4", "primaryIpv6", "server")
+    ROOT_TYPE = "pulumi:pulumi:Stack"
+
+    def docs(self):
+        fixtures = pathlib.Path(__file__).resolve().parent / "fixtures"
+        shown = json.loads((fixtures / "preview-real-shape-demo-host-outputs.json").read_text(encoding="utf-8"))
+        saved = json.loads((fixtures / "plan-real-shape-demo-host-outputs.json").read_text(encoding="utf-8"))
+        return shown, saved
+
+    def root(self, saved):
+        return saved["resourcePlans"][next(iter(saved["resourcePlans"]))]
+
+    def mutate(self, edit):
+        """The fixtures with `edit(new outputs, old outputs)` applied to the plan's copy, in its diff and its state."""
+        shown, saved = self.docs()
+        old = shown["steps"][0]["oldState"]["outputs"]
+        root = self.root(saved)
+        edit(root["state"], old)
+        root["goal"]["outputDiff"]["updates"] = {key: root["state"][key] for key in self.CHANGED}
+        return shown, saved
+
+    def test_the_observed_structure_is_no_change(self):
+        verdict = self.verdict(*self.docs())
+        self.assertFalse(verdict.has_changes, verdict)
+        self.assertEqual((verdict.reason, verdict.count), ("no-changes", 0))
+
+    def test_the_fixture_is_what_the_demo_host_showed(self):
+        shown, saved = self.docs()
+        old, root = shown["steps"][0]["oldState"]["outputs"], self.root(saved)
+        self.assertEqual(sorted(root["goal"]["outputDiff"]["updates"]), sorted(self.CHANGED))
+        new = root["state"]
+        self.assertEqual(new["firewall"]["applyTos"], UNKNOWN)
+        self.assertEqual(old["firewall"]["applyTos"], [])
+        self.assertNotIn("iso", new["server"])
+        self.assertIsNone(old["server"]["iso"])
+        self.assertEqual(new["primaryIpv4"]["assigneeId"], UNKNOWN)
+        self.assertEqual(old["primaryIpv4"]["assigneeId"], 1)
+
+    def test_each_kind_of_provider_noise_alone_is_no_change(self):
+        edits = {
+            "an unknown for a known scalar": lambda new, old: new["primaryIpv4"].update({"assigneeId": UNKNOWN}),
+            "an unknown for an empty list": lambda new, old: new["server"].update({"networks": UNKNOWN}),
+            "an unknown for a list element": lambda new, old: new["server"]["sshKeys"].__setitem__(0, UNKNOWN),
+            "an unknown for an object": lambda new, old: new["server"].update({"publicNets": [UNKNOWN]}),
+            "an omitted null": lambda new, old: old["server"].update({"extra": None}),
+            "an omitted empty string": lambda new, old: new["server"].pop("backupWindow"),
+            "an omitted empty list": lambda new, old: new["firewall"].pop("applyTos"),
+            "an omitted empty object": lambda new, old: old["server"].update({"extra": {}}),
+        }
+        for name, edit in edits.items():
+            with self.subTest(name):
+                shown, saved = self.mutate(edit)
+                self.assertFalse(self.verdict(shown, saved).has_changes)
+
+    def test_a_really_changed_value_is_a_change(self):
+        edits = {
+            "a label": lambda new, old: new["server"]["labels"].update({"role": "y"}),
+            "a number": lambda new, old: new["primaryIpv4"].update({"assigneeId": 2}),
+            "a bool": lambda new, old: new["primaryIpv4"].update({"deleteProtection": False}),
+            "a string in a list of objects": lambda new, old: new["firewall"]["rules"][1].update({"port": "8443"}),
+            "a list's length": lambda new, old: new["server"]["sshKeys"].append("x"),
+            "a list element": lambda new, old: new["server"]["sshKeys"].__setitem__(0, "y"),
+            "an empty list that is no longer empty": lambda new, old: new["firewall"].update({"applyTos": [{"server": 1}]}),
+            "a null that is now set": lambda new, old: new["server"].update({"iso": "x"}),
+            "an empty string that is now set": lambda new, old: new["server"].update({"backupWindow": "22-02"}),
+            "a known value where the old output lacks the key": lambda new, old: new["primaryIpv4"].update({"datacenter": "x"}),
+            "a value of a different type": lambda new, old: new["server"].update({"primaryDiskSize": "40"}),
+            "a number for a bool": lambda new, old: new["server"].update({"backups": 0}),
+        }
+        for name, edit in edits.items():
+            with self.subTest(name):
+                shown, saved = self.mutate(edit)
+                self.assertAsks(self.verdict(shown, saved), "output-changed")
+
+    def test_a_key_the_new_output_lost_that_was_not_empty_is_a_change(self):
+        for key in ("name", "status", "firewallIds", "keepDisk", "placementGroupId"):
+            with self.subTest(key):
+                shown, saved = self.mutate(lambda new, old: new["server"].pop(key))
+                self.assertAsks(self.verdict(shown, saved), "output-changed")
+
+    def test_a_changed_secret_is_a_change(self):
+        def edit(new, old):
+            new["server"].update({"userData": SECRET})
+            old["server"].update({"userData": "[secret]"})
+
+        self.assertAsks(self.verdict(*self.mutate(edit)), "output-changed")
+
+    def test_a_whole_output_that_is_unknown_is_a_change(self):
+        shown, saved = self.docs()
+        self.root(saved)["goal"]["outputDiff"]["updates"]["demo1PublicIpv4"] = UNKNOWN
+        self.assertAsks(self.verdict(shown, saved), "output-changed")
+        shown, saved = self.docs()
+        self.root(saved)["state"]["demo1PublicIpv4"] = UNKNOWN
+        self.assertAsks(self.verdict(shown, saved), "output-changed")
+
+    def test_a_changed_output_beside_the_noise_is_counted_once_and_named_by_path(self):
+        shown, saved = self.mutate(lambda new, old: new["server"]["labels"].update({"role": "y"}))
+        verdict = self.verdict(shown, saved)
+        self.assertAsks(verdict, "output-changed")
+        self.assertEqual(verdict.count, 1)
+        self.assertEqual(
+            verdict.detail,
+            f"output(s): {self.ROOT_TYPE} updates server old=object new=object at labels.role old=string new=string",
+        )
+        self.assertNotIn('"y"', verdict.detail)
+
+    def test_two_changed_outputs_are_two(self):
+        def edit(new, old):
+            new["server"]["labels"].update({"role": "y"})
+            new["firewall"]["rules"][0].update({"port": "2222"})
+
+        verdict = self.verdict(*self.mutate(edit))
+        self.assertEqual(verdict.count, 2)
+        self.assertEqual(verdict.detail.count("; "), 1)
+
+    def test_an_output_in_the_diff_and_in_the_state_is_one_output(self):
+        # The output diff and the plan state both hold the same change; a state-only one counts too.
+        shown, saved = self.mutate(lambda new, old: new["server"].update({"name": "y"}))
+        self.assertEqual(self.verdict(shown, saved).count, 1)
+        self.root(saved)["goal"]["outputDiff"] = {}
+        verdict = self.verdict(shown, saved)
+        self.assertEqual(verdict.count, 1)
+        self.assertEqual(verdict.detail, f"output(s): {self.ROOT_TYPE} state server old=object new=object at name old=string new=string")
+
+    def test_an_added_output_and_a_changed_one_are_both_counted(self):
+        shown, saved = self.mutate(lambda new, old: new["server"].update({"name": "y"}))
+        self.root(saved)["goal"]["outputDiff"]["adds"] = {"fresh": "v"}
+        self.assertEqual(self.verdict(shown, saved).count, 2)
+
+    def test_the_path_names_a_list_index_and_a_key_and_no_value(self):
+        found = sorted(noop._mismatches({"a": [{"b": 1}]}, {"a": [{"b": 2}]}))
+        self.assertEqual(found, [(("a", "[0]", "b"), 1, 2)])
+        self.assertEqual(noop._path_text(("a", "[0]", "b")), "a[0].b")
+        self.assertEqual(noop._path_text(("::error::x",)), "<odd name>")
+
+    def test_a_missing_side_is_absent_not_null(self):
+        self.assertEqual(list(noop._mismatches({"a": None}, {})), [(("a",), None, noop.ABSENT)])
+        self.assertEqual(list(noop._mismatches({}, {"a": None})), [(("a",), noop.ABSENT, None)])
+        self.assertTrue(noop._same_value({}, {"a": None}, grown=True))
+        self.assertFalse(noop._same_value({}, {"a": None}))
+        self.assertFalse(noop._same_value({}, {"a": 0}, grown=True))
+        self.assertFalse(noop._same_value({}, {"a": False}, grown=True))
 
 
 class OutputReportTests(VerdictCase):
@@ -2676,6 +2834,51 @@ class SabotageTests(unittest.TestCase):
     @unittest.skipIf(os.environ.get(SCRIPT_ENV), "running inside a sabotaged copy")
     def test_an_entry_branch_that_skips_the_same_references_turns_the_entry_tests_red(self):
         self.assert_red(self.SAME_ENTRY_CONTROL, self.SAME_ENTRY_BROKEN, self.SAME_ENTRY_MUST_FAIL)
+
+    # The output comparison. The unknown rule, the empty-key rule and the count-once rule each
+    # lets the demo host's no-op through; the comparison itself keeps a real change red. Break each in a
+    # copy and the tests that name it must go red, and the real-change tests must go red when the
+    # comparison is loosened to equal everything.
+    UNKNOWN_CONTROL = "        if grown and path and _is_unknown(a):\n            continue\n"
+    UNKNOWN_BROKEN = "        if False:\n            continue\n"
+    UNKNOWN_MUST_FAIL = {"test_the_observed_structure_is_no_change", "test_each_kind_of_provider_noise_alone_is_no_change"}
+    EMPTY_CONTROL = "                    if not (grown and _is_empty(b[key])):\n"
+    EMPTY_BROKEN = "                    if True:\n"
+    EMPTY_LOOSE = "                    if not grown:\n"
+    EMPTY_MUST_FAIL = {"test_each_kind_of_provider_noise_alone_is_no_change", "test_a_missing_side_is_absent_not_null"}
+    COUNT_CONTROL = "    state_keys = [key for key in state_keys if key not in counted]\n"
+    COUNT_BROKEN = "    state_keys = list(state_keys)\n"
+    COUNT_MUST_FAIL = {
+        "test_a_changed_output_beside_the_noise_is_counted_once_and_named_by_path",
+        "test_an_output_in_the_diff_and_in_the_state_is_one_output",
+    }
+    LOOSE_CONTROL = "    return next(_mismatches(first, second, secrets, grown), None) is None\n"
+    LOOSE_BROKEN = "    return True\n"
+    LOOSE_MUST_FAIL = {
+        "test_a_really_changed_value_is_a_change",
+        "test_a_key_the_new_output_lost_that_was_not_empty_is_a_change",
+        "test_a_changed_known_value_is_a_change",
+    }
+
+    @unittest.skipIf(os.environ.get(SCRIPT_ENV), "running inside a sabotaged copy")
+    def test_a_comparison_that_skips_every_unknown_turns_the_demo_host_tests_red(self):
+        self.assert_red(self.UNKNOWN_CONTROL, self.UNKNOWN_BROKEN, self.UNKNOWN_MUST_FAIL)
+
+    @unittest.skipIf(os.environ.get(SCRIPT_ENV), "running inside a sabotaged copy")
+    def test_a_comparison_that_reads_no_lost_key_as_empty_turns_the_demo_host_tests_red(self):
+        self.assert_red(self.EMPTY_CONTROL, self.EMPTY_BROKEN, self.EMPTY_MUST_FAIL)
+
+    @unittest.skipIf(os.environ.get(SCRIPT_ENV), "running inside a sabotaged copy")
+    def test_a_comparison_that_reads_every_lost_key_as_empty_turns_the_lost_key_tests_red(self):
+        self.assert_red(self.EMPTY_CONTROL, self.EMPTY_LOOSE, {"test_a_key_the_new_output_lost_that_was_not_empty_is_a_change"})
+
+    @unittest.skipIf(os.environ.get(SCRIPT_ENV), "running inside a sabotaged copy")
+    def test_a_count_that_adds_the_state_beside_the_diff_turns_the_count_once_tests_red(self):
+        self.assert_red(self.COUNT_CONTROL, self.COUNT_BROKEN, self.COUNT_MUST_FAIL)
+
+    @unittest.skipIf(os.environ.get(SCRIPT_ENV), "running inside a sabotaged copy")
+    def test_a_comparison_that_calls_everything_equal_turns_the_real_change_tests_red(self):
+        self.assert_red(self.LOOSE_CONTROL, self.LOOSE_BROKEN, self.LOOSE_MUST_FAIL)
 
     @unittest.skipIf(os.environ.get(SCRIPT_ENV), "running inside a sabotaged copy")
     def test_the_unmodified_copy_is_green(self):
