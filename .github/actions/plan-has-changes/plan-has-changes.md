@@ -329,6 +329,12 @@ output holds with a known value, a key the new output lost whose old value was n
 a secret in an update, an update of an output the preview does not hold, an added or
 deleted output, any non-root resource's output diff, and any shape not understood.
 
+This has one cost, which is accepted: a program edit that changes only a transform of a
+provider-computed field inside an exported object (an `apply` on it) has no resource step
+and reads `false`, so its apply is skipped and the stack output stays stale for a
+StackReference consumer. No infrastructure changes. An output that is unknown as a whole,
+the usual shape of such an export, is still a change.
+
 An output is counted once. The plan reports a root output in its output diff and again in
 its plan state, so each name in both is one change, not two: a state difference counts
 only for a name the output diff has not counted. The report names, for an output changed

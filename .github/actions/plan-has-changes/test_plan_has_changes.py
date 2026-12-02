@@ -2835,7 +2835,7 @@ class SabotageTests(unittest.TestCase):
     def test_an_entry_branch_that_skips_the_same_references_turns_the_entry_tests_red(self):
         self.assert_red(self.SAME_ENTRY_CONTROL, self.SAME_ENTRY_BROKEN, self.SAME_ENTRY_MUST_FAIL)
 
-    # The output comparison (#3873). The unknown rule, the empty-key rule and the count-once rule each
+    # The output comparison. The unknown rule, the empty-key rule and the count-once rule each
     # lets the demo host's no-op through; the comparison itself keeps a real change red. Break each in a
     # copy and the tests that name it must go red, and the real-change tests must go red when the
     # comparison is loosened to equal everything.
