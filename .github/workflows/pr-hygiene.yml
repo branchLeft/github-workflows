@@ -1,0 +1,122 @@
+name: pr-hygiene (reusable)
+
+# Two checks on a pull request, callable from any branchLeft-owned repo via
+# `workflow_call`:
+#
+#   names-issue           the body names an issue as Refs, Closes, Fixes or
+#                         Resolves followed by org/repo#N
+#   owner-decision-label  no owner-decision label is on the pull request
+#
+# A caller job whose id is `pr-hygiene` reports these checks as
+# `pr-hygiene / names-issue` and `pr-hygiene / owner-decision-label`.
+#
+# Uses only actions/checkout plus `run:` steps, so it passes under
+# `allowed_actions: selected` without any per-repo allow-list change.
+#
+# Caller usage (in the target repo):
+#
+#   on:
+#     pull_request:
+#       types: [opened, edited, reopened, synchronize, labeled, unlabeled]
+#   jobs:
+#     pr-hygiene:
+#       uses: branchLeft/github-workflows/.github/workflows/pr-hygiene.yml@vX.Y.Z
+
+on:
+  workflow_call:
+    inputs:
+      owner-decision-labels:
+        description: "Comma-separated label names that block a pull request until the owner decides"
+        type: string
+        default: "needs-rob-judgment,owner:decision"
+
+# Nothing at the top level; each job asks for the one permission it uses.
+permissions: {}
+
+jobs:
+  names-issue:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - name: Check out the caller
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/workflows
+
+      # Nothing the runner provides names the revision the caller asked for,
+      # so the caller's own workflow file is read for the pin. Exactly one
+      # distinct pin is required: two different revisions are drift.
+      - name: Resolve the revision the caller pinned
+        id: pin
+        run: |
+          set -euo pipefail
+          refs=$(grep -rhoE 'branchLeft/github-workflows/\.github/workflows/pr-hygiene\.yml@[^[:space:]"]+' \
+                   .github/workflows/ | sed 's/.*@//' | sort -u || true)
+          n=$(printf '%s' "$refs" | grep -c . || true)
+          if [ "$n" -ne 1 ]; then
+            echo "::error::expected exactly one pinned branchLeft/github-workflows revision under .github/workflows/, found ${n}: ${refs}."
+            exit 1
+          fi
+          printf 'ref=%s\n' "$refs" >> "$GITHUB_OUTPUT"
+          echo "Running branchLeft/github-workflows@$refs"
+
+      - name: Check out this repo at the revision the caller pinned
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: branchLeft/github-workflows
+          ref: ${{ steps.pin.outputs.ref }}
+          path: .pr-hygiene
+          persist-credentials: false
+
+      - name: Check that the body names an issue
+        env:
+          # The body is data: it reaches the script through the environment,
+          # never through the text of the run script.
+          PR_BODY: ${{ github.event.pull_request.body }}
+        run: python3 .pr-hygiene/tools/pr-hygiene.py names-issue
+
+  owner-decision-label:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - name: Check out the caller
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/workflows
+
+      - name: Resolve the revision the caller pinned
+        id: pin
+        run: |
+          set -euo pipefail
+          refs=$(grep -rhoE 'branchLeft/github-workflows/\.github/workflows/pr-hygiene\.yml@[^[:space:]"]+' \
+                   .github/workflows/ | sed 's/.*@//' | sort -u || true)
+          n=$(printf '%s' "$refs" | grep -c . || true)
+          if [ "$n" -ne 1 ]; then
+            echo "::error::expected exactly one pinned branchLeft/github-workflows revision under .github/workflows/, found ${n}: ${refs}."
+            exit 1
+          fi
+          printf 'ref=%s\n' "$refs" >> "$GITHUB_OUTPUT"
+          echo "Running branchLeft/github-workflows@$refs"
+
+      - name: Check out this repo at the revision the caller pinned
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: branchLeft/github-workflows
+          ref: ${{ steps.pin.outputs.ref }}
+          path: .pr-hygiene
+          persist-credentials: false
+
+      - name: Check that no owner-decision label is on the pull request
+        env:
+          # Labels come from the event payload. The unlabeled and labeled
+          # events that a caller listens for start a new run with the labels
+          # as they are after the change.
+          PR_LABELS: ${{ toJSON(github.event.pull_request.labels.*.name) }}
+          OWNER_LABELS: ${{ inputs.owner-decision-labels }}
+        run: python3 .pr-hygiene/tools/pr-hygiene.py owner-decision-label

@@ -139,6 +139,54 @@ This is the guard, not a sweep: adopting it in a repo carrying existing
 violations is expected to turn CI red (or advisory, in warn mode) on the
 instances already there, fixed caller by caller rather than in bulk.
 
+### `pr-hygiene.yml`
+
+Two checks on a pull request, both read from the event payload with no token
+and no write permission:
+
+- **`names-issue`** passes when the body contains a line naming an issue as
+  `Refs`, `Closes`, `Fixes` or `Resolves` followed by `org/repo#N`. The keyword
+  is case-insensitive. A bare `#N` does not count, and neither does a reference
+  inside a fenced code block or an HTML comment. A byte order mark at the start
+  of the body is ignored.
+- **`owner-decision-label`** fails while any label in `owner-decision-labels` is
+  on the pull request. The default is `needs-rob-judgment,owner:decision`, the
+  two labels the merge gate treats as naming an owner decision. Label names are
+  compared case-insensitively.
+
+Each check runs as its own job, so a caller sees two check runs.
+
+**Caller usage** — add to the target repo as
+`.github/workflows/pr-hygiene.yml`. The caller job id is `pr-hygiene`, which
+gives the check contexts `pr-hygiene / names-issue` and
+`pr-hygiene / owner-decision-label`:
+
+```yaml
+name: pr-hygiene
+
+on:
+  pull_request:
+    types: [opened, edited, reopened, synchronize, labeled, unlabeled]
+
+permissions: {}
+
+jobs:
+  pr-hygiene:
+    permissions:
+      contents: read
+    uses: branchLeft/github-workflows/.github/workflows/pr-hygiene.yml@vX.Y.Z
+```
+
+The `labeled` and `unlabeled` types re-run the checks when an owner decision
+label is added or removed, so the second check goes green without a new push.
+A caller that wants a different label list passes `owner-decision-labels` in
+`with:` as a comma-separated string.
+
+The script is [`tools/pr-hygiene.py`](tools/pr-hygiene.py), stdlib only, with
+its unit tests in [`tools/test_pr_hygiene.py`](tools/test_pr_hygiene.py) run by
+`pr-hygiene-self.yml`. It reads the pull request body and labels only from
+environment variables set in the workflow, never from text the workflow builds.
+
 ### `ansible-gated-apply.yml`
 
 The CI for a repository whose Ansible roles reach hosts by the gated pull
