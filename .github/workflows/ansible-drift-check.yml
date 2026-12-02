@@ -3,9 +3,12 @@ name: Ansible drift check
 # The nightly check that the hosts still match the commit they were last given
 # (ANS-17). It asks each host, in check mode, what an apply of the default
 # branch head would change, and goes red when any host would change or cannot
-# say. It applies nothing and cannot: it holds the check key only, has no
-# environment and takes no apply key. Rules, inputs, secrets, the meaning of
-# its issue and the named limits are in the README ("ansible-drift-check.yml").
+# say. It applies nothing and cannot: it holds the check key only, takes no
+# apply key, and runs in the one environment the caller names (the environment
+# input: deployment branches limited to the default branch, no reviewer, the
+# same environment as the delivery's plan), which holds the check key and the
+# host list. Rules, inputs, secrets, the meaning of its issue and the named
+# limits are in the README ("ansible-drift-check.yml").
 #
 # Two jobs. `drift` holds the check key and no write permission. `alert` holds
 # the permission to open an issue and no secret. A caller runs this from a
@@ -15,6 +18,17 @@ name: Ansible drift check
 on:
   workflow_call:
     inputs:
+      environment:
+        description: >-
+          Name of the GitHub deployment environment the drift job runs in. It
+          holds the check key and the host list, so they need not be repository
+          secrets. Give it deployment branches limited to the default branch and
+          no required reviewer: the check runs on a schedule, unattended, and the
+          branch policy is what keeps the check key from a job on any other
+          branch. It is the plan environment of the delivery workflow, never the
+          environment whose approval gates an apply.
+        type: string
+        required: true
       host-label:
         description: >-
           A short name for this set of hosts, for the issue title and its label.
@@ -48,13 +62,15 @@ on:
       ssh_hosts:
         description: >-
           The hosts to check, one SSH destination per line in the form user@host.
-          A secret, so the job log masks the names. Pass it from a repository secret.
-        required: true
+          A secret, so the job log masks the names. Store it as a secret of the
+          environment, or pass it from the caller. Empty, the check refuses.
+        required: false
       ssh_check_key:
         description: >-
           The private key of the check route. On the host it is restricted to the
-          forced command in check mode. Pass it from a repository secret.
-        required: true
+          forced command in check mode. Store it as a secret of the environment,
+          or pass it from the caller. Empty, the check refuses.
+        required: false
       ssh_host_check_keys:
         description: >-
           Optional: pass from a repository secret. One JSON object,
@@ -65,8 +81,10 @@ on:
           the nightly check.
         required: false
       ssh_known_hosts:
-        description: The known_hosts lines of the hosts. Pass it from a repository secret.
-        required: true
+        description: >-
+          The known_hosts lines of the hosts. Store it as a secret of the
+          environment, or pass it from the caller. Empty, the check refuses.
+        required: false
       ssh_push_hosts:
         description: >-
           Optional: pass from a secret. The hosts that never open a connection
@@ -122,6 +140,11 @@ jobs:
     name: Check every host for drift (check mode)
     runs-on: ubuntu-24.04
     timeout-minutes: ${{ inputs.check-timeout-minutes }}
+    # The environment that holds the check key and the host list. Its
+    # deployment-branch policy (the default branch only) is what keeps them from
+    # a job on any other branch, which the guard step below cannot, because the
+    # environment is read before any step runs.
+    environment: ${{ inputs.environment }}
     # The same group as the plan job of ansible-gated-apply.yml: both ask the
     # host for a check, and the host refuses a second one while one holds its lock.
     concurrency:
@@ -146,6 +169,7 @@ jobs:
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
           IS_FORK: ${{ github.event.repository.fork }}
           SHA: ${{ github.sha }}
+          ENVIRONMENT: ${{ inputs.environment }}
           HOST_LABEL: ${{ inputs.host-label }}
           HOST_TIMEOUT: ${{ inputs.host-timeout-minutes }}
           CHECK_TIMEOUT: ${{ inputs.check-timeout-minutes }}
@@ -166,6 +190,9 @@ jobs:
           sha_re='^[0-9a-f]{40}$'
           label_re='^[A-Za-z0-9][A-Za-z0-9._-]{0,31}$'
           [[ "$SHA" =~ $sha_re ]] || fail "The commit is not 40 lowercase hex digits."
+          environment_re='^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$'
+          [[ "$ENVIRONMENT" =~ $environment_re ]] \
+            || fail "The environment input must name a deployment environment: letters, digits, dot, underscore and dash, at most 64 characters."
           [[ "$HOST_LABEL" =~ $label_re ]] \
             || fail "The host-label input must be letters, digits, dot, underscore and dash, at most 32 characters."
           # The hosts are asked one after another, so their calls share the time

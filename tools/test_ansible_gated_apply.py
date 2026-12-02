@@ -292,6 +292,7 @@ def plan_guard_env(**changes: str) -> dict[str, str]:
         "IS_FORK": "false",
         "SHA": SHA,
         "ENVIRONMENT": "production",
+        "PLAN_ENVIRONMENT": "ansible-plan",
         "DRY_RUN": "false",
         "DRY_RUN_STUB": "",
     }
@@ -614,7 +615,10 @@ class StructureTests(unittest.TestCase):
             "&& needs.discover.result == 'success' "
             "&& needs.discover.outputs.delivery == 'true' }}",
         )
-        self.assertNotIn("environment", JOBS["plan"])
+        # The plan runs in the environment the caller names, which holds the check key and the host
+        # list. It is never the apply's `inputs.environment`, whose approval would then hold the plan.
+        self.assertEqual(JOBS["plan"]["environment"], "${{ inputs.plan-environment }}")
+        self.assertNotEqual(JOBS["plan"]["environment"], JOBS["apply"]["environment"])
 
     def test_the_apply_waits_for_lint_the_shards_and_the_plan_all_passed_or_skipped(self) -> None:
         # With the plan beside the shards, nothing but the apply keeps a failed shard from a host:
@@ -745,6 +749,7 @@ class StructureTests(unittest.TestCase):
                 "DEFAULT_BRANCH": "${{ github.event.repository.default_branch }}",
                 "IS_FORK": "${{ github.event.repository.fork }}",
                 "ENVIRONMENT": "${{ inputs.environment }}",
+                "PLAN_ENVIRONMENT": "${{ inputs.plan-environment }}",
                 "WORKING_DIRECTORY": "${{ inputs.working-directory }}",
                 "ANSIBLE_DIRECTORY": "${{ inputs.ansible-directory }}",
             }),
@@ -776,6 +781,7 @@ class StructureTests(unittest.TestCase):
                 "IS_FORK": "${{ github.event.repository.fork }}",
                 "SHA": "${{ github.sha }}",
                 "ENVIRONMENT": "${{ inputs.environment }}",
+                "PLAN_ENVIRONMENT": "${{ inputs.plan-environment }}",
                 "DRY_RUN": "${{ inputs.dry-run }}",
                 "DRY_RUN_STUB": "${{ inputs.dry-run-stub }}",
             }),
@@ -931,6 +937,7 @@ class StructureTests(unittest.TestCase):
                 "DEFAULT_BRANCH": "${{ github.event.repository.default_branch }}",
                 "IS_FORK": "${{ github.event.repository.fork }}",
                 "SHA": "${{ github.sha }}",
+                "ENVIRONMENT": "${{ inputs.environment }}",
                 "HOST_LABEL": "${{ inputs.host-label }}",
                 "HOST_TIMEOUT": "${{ inputs.host-timeout-minutes }}",
                 "CHECK_TIMEOUT": "${{ inputs.check-timeout-minutes }}",
@@ -1051,17 +1058,24 @@ class StructureTests(unittest.TestCase):
 
     def test_the_drift_workflow_takes_the_declared_inputs_and_three_required_secrets_and_no_apply_key(self) -> None:
         call = DRIFT_DOC[True]["workflow_call"]
-        self.assertEqual(set(call["inputs"]), {"host-label", "host-timeout-minutes", "check-timeout-minutes", "push-playbook"})
+        self.assertEqual(set(call["inputs"]), {"environment", "host-label", "host-timeout-minutes", "check-timeout-minutes", "push-playbook"})
         self.assertTrue(call["inputs"]["host-label"]["required"])
+        self.assertTrue(call["inputs"]["environment"]["required"])
         self.assertEqual(set(call["secrets"]), {"ssh_hosts", "ssh_check_key", "ssh_host_check_keys", "ssh_known_hosts", "ssh_jump_host", "ssh_jump_key", "ssh_jump2_host", "ssh_jump2_key", "ssh_jump2_hosts", "ssh_push_hosts"})
+        # None is required: the host list, the known hosts and the check key are secrets of the
+        # environment, which a caller that passes nothing cannot satisfy a `required: true` with.
+        # An empty one is refused by the action (see the ssh-check-hosts tests).
         for name, secret in call["secrets"].items():
-            self.assertEqual(secret["required"], name not in ("ssh_host_check_keys", "ssh_jump_host", "ssh_jump_key", "ssh_jump2_host", "ssh_jump2_key", "ssh_jump2_hosts", "ssh_push_hosts"), name)
+            self.assertFalse(secret["required"], name)
         self.assertNotIn("ssh_apply_key", DRIFT_WORKFLOW.read_text())
 
     def test_the_drift_workflow_is_two_jobs_and_the_key_job_never_applies(self) -> None:
         self.assertEqual(set(DRIFT_JOBS), {"drift", "alert"})
-        self.assertNotIn("environment", json.dumps(DRIFT_JOBS))
-        self.assertNotIn("environment:", DRIFT_WORKFLOW.read_text())
+        # The check job runs in the environment the caller names; the alert job, which holds
+        # `issues: write` and no secret, runs in none.
+        self.assertEqual(DRIFT_JOBS["drift"]["environment"], "${{ inputs.environment }}")
+        self.assertNotIn("environment", DRIFT_JOBS["alert"])
+        self.assertEqual(DRIFT_WORKFLOW.read_text().count("    environment: "), 1)
         step = next(s for s in DRIFT_JOBS["drift"]["steps"] if s.get("uses") == ACTION_USES)
         self.assertEqual(
             step["with"],
@@ -1137,6 +1151,7 @@ def discover_env(**changes: str) -> dict[str, str]:
         "DEFAULT_BRANCH": "main",
         "IS_FORK": "false",
         "ENVIRONMENT": "production",
+        "PLAN_ENVIRONMENT": "ansible-plan",
         "WORKING_DIRECTORY": ".",
         "ANSIBLE_DIRECTORY": "ansible",
     }
@@ -1166,6 +1181,34 @@ class DiscoverTests(unittest.TestCase):
         for label, changes in cases.items():
             with self.subTest(case=label):
                 self.assertEqual(self.decide(**changes), "false")
+
+
+class PlanEnvironmentInputTests(unittest.TestCase):
+    """The plan-environment input, judged by the discover job before any other job starts."""
+
+    def decide(self, **changes: str) -> Result:
+        return Sandbox(self).run(find_step("discover", "context"), discover_env(**changes))
+
+    def test_the_input_is_required_and_a_string(self) -> None:
+        declared = DOC[True]["workflow_call"]["inputs"]["plan-environment"]
+        self.assertEqual((declared["type"], declared["required"]), ("string", True))
+
+    def test_a_plan_environment_of_a_plain_name_passes(self) -> None:
+        for name in ("ansible-plan", "a", "plan.1", "a" * 64):
+            with self.subTest(name=name):
+                self.assertEqual(self.decide(PLAN_ENVIRONMENT=name).code, 0)
+
+    def test_an_empty_or_malformed_plan_environment_is_refused(self) -> None:
+        for name in ("", "-plan", "ansible plan", "ansible-plan\nx", "a" * 65, "plan/one", "$(id)"):
+            with self.subTest(name=name):
+                result = self.decide(PLAN_ENVIRONMENT=name)
+                self.assertNotEqual(result.code, 0)
+                self.assertIn("plan-environment", result.log)
+
+    def test_a_plan_environment_equal_to_the_apply_environment_is_refused(self) -> None:
+        result = self.decide(PLAN_ENVIRONMENT="production")
+        self.assertNotEqual(result.code, 0)
+        self.assertIn("must not be the environment input", result.log)
 
 
 class SkipRerunDeclarationTests(unittest.TestCase):
@@ -1519,6 +1562,16 @@ class PlanGuardTests(unittest.TestCase):
         result = self.guard(ENVIRONMENT="")
         self.assertNotEqual(result.code, 0)
         self.assertIn("no approval", result.log)
+
+    def test_an_empty_plan_environment_is_refused_because_the_plan_would_hold_no_secrets(self) -> None:
+        result = self.guard(PLAN_ENVIRONMENT="")
+        self.assertNotEqual(result.code, 0)
+        self.assertIn("plan-environment", result.log)
+
+    def test_a_plan_environment_that_is_the_apply_environment_is_refused(self) -> None:
+        result = self.guard(PLAN_ENVIRONMENT="production")
+        self.assertNotEqual(result.code, 0)
+        self.assertIn("apply's environment", result.log)
 
     def test_a_dry_run_needs_its_stand_in(self) -> None:
         self.assertNotEqual(self.guard(DRY_RUN="true").code, 0)
@@ -5604,6 +5657,7 @@ def drift_guard_env(**changes: str) -> dict[str, str]:
         "DEFAULT_BRANCH": "main",
         "IS_FORK": "false",
         "SHA": SHA,
+        "ENVIRONMENT": "ansible-plan",
         "HOST_LABEL": "edge-1",
         "HOST_TIMEOUT": "65",
         "CHECK_TIMEOUT": "90",
@@ -5639,6 +5693,11 @@ class DriftGuardTests(unittest.TestCase):
             "short commit": {"SHA": "a" * 39},
             "upper-case commit": {"SHA": "A" * 40},
             "commit with a second line": {"SHA": SHA + "\n" + SHA},
+            "empty environment": {"ENVIRONMENT": ""},
+            "environment with a space": {"ENVIRONMENT": "ansible plan"},
+            "environment with a second line": {"ENVIRONMENT": "ansible-plan\nx"},
+            "environment of 65 characters": {"ENVIRONMENT": "a" * 65},
+            "environment starting with a dash": {"ENVIRONMENT": "-plan"},
             "empty label": {"HOST_LABEL": ""},
             "label with a space": {"HOST_LABEL": "edge 1"},
             "label with a second line": {"HOST_LABEL": "edge-1\nx"},
@@ -8180,12 +8239,12 @@ FROZEN_JOB_KEYS = {
         "discover": ["concurrency", "name", "outputs", "permissions", "runs-on", "timeout-minutes"],
         "lint": ["concurrency", "defaults", "if", "name", "needs", "runs-on", "timeout-minutes"],
         "shard": ["concurrency", "defaults", "env", "if", "name", "needs", "runs-on", "strategy", "timeout-minutes"],
-        "plan": ["concurrency", "if", "name", "needs", "outputs", "permissions", "runs-on", "timeout-minutes"],
+        "plan": ["concurrency", "environment", "if", "name", "needs", "outputs", "permissions", "runs-on", "timeout-minutes"],
         "apply": ["concurrency", "environment", "if", "name", "needs", "runs-on", "timeout-minutes"],
         "checks": ["if", "name", "needs", "runs-on", "timeout-minutes"],
     },
     "drift": {
-        "drift": ["concurrency", "name", "outputs", "permissions", "runs-on", "timeout-minutes"],
+        "drift": ["concurrency", "environment", "name", "outputs", "permissions", "runs-on", "timeout-minutes"],
         "alert": ["concurrency", "if", "name", "needs", "permissions", "runs-on", "timeout-minutes"],
     },
 }
