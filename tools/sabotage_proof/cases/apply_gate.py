@@ -37,14 +37,12 @@ CASES: list[Case] = [
                 indented(
                     r"""
                     timeout-minutes: ${{ inputs.apply-timeout-minutes }}
-                    environment: ${{ inputs.environment }}
-                    """,
+                    environment: ${{ inputs.environment }}""",
                     4,
                 ),
                 indented(
                     r"""
-                    timeout-minutes: ${{ inputs.apply-timeout-minutes }}
-                    """,
+                    timeout-minutes: ${{ inputs.apply-timeout-minutes }}""",
                     4,
                 ),
             ),
@@ -59,15 +57,13 @@ CASES: list[Case] = [
                 indented(
                     r"""
                     timeout-minutes: ${{ inputs.apply-timeout-minutes }}
-                    environment: ${{ inputs.environment }}
-                    """,
+                    environment: ${{ inputs.environment }}""",
                     4,
                 ),
                 indented(
                     r"""
                     timeout-minutes: ${{ inputs.apply-timeout-minutes }}
-                    environment: production
-                    """,
+                    environment: production""",
                     4,
                 ),
             ),
@@ -81,8 +77,7 @@ CASES: list[Case] = [
                 GATED_APPLY,
                 indented(
                     r"""
-                    && needs.plan.outputs.has_changes != 'false'
-                    """,
+                    && needs.plan.outputs.has_changes != 'false'""",
                     6,
                 ),
                 "",
@@ -97,8 +92,7 @@ CASES: list[Case] = [
                 GATED_APPLY,
                 indented(
                     r"""
-                    && inputs.environment != ''
-                    """,
+                    && inputs.environment != ''""",
                     6,
                 ),
                 "",
@@ -278,14 +272,12 @@ CASES: list[Case] = [
                 GATED_APPLY,
                 indented(
                     r"""
-                    && inputs.environment != ''
-                    """,
+                    && inputs.environment != ''""",
                     6,
                 ),
                 indented(
                     r"""
-                    || inputs.environment != ''
-                    """,
+                    || inputs.environment != ''""",
                     6,
                 ),
             ),
@@ -309,14 +301,12 @@ CASES: list[Case] = [
                     # (the default branch only) is what keeps them from a job on any other branch,
                     # which the guard step below cannot, because the environment is read before
                     # any step runs.
-                    environment: ${{ inputs.plan-environment }}
-                    """,
+                    environment: ${{ inputs.plan-environment }}""",
                     4,
                 ),
                 indented(
                     r"""
-                    timeout-minutes: ${{ inputs.plan-timeout-minutes }}
-                    """,
+                    timeout-minutes: ${{ inputs.plan-timeout-minutes }}""",
                     4,
                 ),
             ),

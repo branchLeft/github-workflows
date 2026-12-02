@@ -15,15 +15,13 @@ CASES: list[Case] = [
                 DRIFT_CHECK,
                 indented(
                     r"""
-                    fail-on-changes: 'true'
-                    """,
+                    fail-on-changes: 'true'""",
                     10,
                 ),
                 indented(
                     r"""
                     fail-on-changes: 'true'
-                    apply-key: ${{ secrets.ssh_apply_key }}
-                    """,
+                    apply-key: ${{ secrets.ssh_apply_key }}""",
                     10,
                 ),
             ),
@@ -45,14 +43,12 @@ CASES: list[Case] = [
                     # deployment-branch policy (the default branch only) is what keeps them from
                     # a job on any other branch, which the guard step below cannot, because the
                     # environment is read before any step runs.
-                    environment: ${{ inputs.environment }}
-                    """,
+                    environment: ${{ inputs.environment }}""",
                     4,
                 ),
                 indented(
                     r"""
-                    timeout-minutes: ${{ inputs.check-timeout-minutes }}
-                    """,
+                    timeout-minutes: ${{ inputs.check-timeout-minutes }}""",
                     4,
                 ),
             ),
@@ -71,15 +67,13 @@ CASES: list[Case] = [
                 DRIFT_CHECK,
                 indented(
                     r"""
-                    name: Open or update the drift issue
-                    """,
+                    name: Open or update the drift issue""",
                     4,
                 ),
                 indented(
                     r"""
                     name: Open or update the drift issue
-                    environment: production
-                    """,
+                    environment: production""",
                     4,
                 ),
             ),
@@ -92,10 +86,9 @@ CASES: list[Case] = [
             Edit(
                 DRIFT_CHECK,
                 indented(
-                    r"""
+                    r'''
                     [[ "$ENVIRONMENT" =~ $environment_re ]] \
-                      || fail "The environment input must name a deployment environment: letters, digits, dot, underscore and dash, at most 64 characters."
-                    """,
+                      || fail "The environment input must name a deployment environment: letters, digits, dot, underscore and dash, at most 64 characters."''',
                     10,
                 ),
                 "",
@@ -129,9 +122,8 @@ CASES: list[Case] = [
             Edit(
                 DRIFT_CHECK,
                 indented(
-                    r"""
-                    [ "$IS_FORK" = false ] || fail "The drift check runs only in the repository itself, never in a fork."
-                    """,
+                    r'''
+                    [ "$IS_FORK" = false ] || fail "The drift check runs only in the repository itself, never in a fork."''',
                     10,
                 ),
                 "",
@@ -148,16 +140,14 @@ CASES: list[Case] = [
                     r"""
                     permissions:
                       actions: read
-                      contents: read
-                    """,
+                      contents: read""",
                     4,
                 ),
                 indented(
                     r"""
                     permissions:
                       actions: read
-                      contents: write
-                    """,
+                      contents: write""",
                     4,
                 ),
             ),
@@ -171,8 +161,7 @@ CASES: list[Case] = [
                 DRIFT_CHECK,
                 indented(
                     r"""
-                    && needs.drift.outputs.guard_refused != 'true'
-                    """,
+                    && needs.drift.outputs.guard_refused != 'true'""",
                     6,
                 ),
                 "",
@@ -256,8 +245,7 @@ CASES: list[Case] = [
                 DRIFT_CHECK,
                 indented(
                     r"""
-                    total-timeout: ${{ steps.guard.outputs.budget }}
-                    """,
+                    total-timeout: ${{ steps.guard.outputs.budget }}""",
                     10,
                 ),
                 "",
@@ -272,14 +260,12 @@ CASES: list[Case] = [
                 DRIFT_CHECK,
                 indented(
                     r"""
-                    && (needs.drift.result == 'failure' || needs.drift.result == 'cancelled')
-                    """,
+                    && (needs.drift.result == 'failure' || needs.drift.result == 'cancelled')""",
                     6,
                 ),
                 indented(
                     r"""
-                    && needs.drift.result == 'failure'
-                    """,
+                    && needs.drift.result == 'failure'""",
                     6,
                 ),
             ),
@@ -297,14 +283,12 @@ CASES: list[Case] = [
                 DRIFT_CHECK,
                 indented(
                     r"""
-                    && needs.drift.outputs.guard_refused != 'true'
-                    """,
+                    && needs.drift.outputs.guard_refused != 'true'""",
                     6,
                 ),
                 indented(
                     r"""
-                    || needs.drift.outputs.guard_refused != 'true'
-                    """,
+                    || needs.drift.outputs.guard_refused != 'true'""",
                     6,
                 ),
             ),
@@ -322,8 +306,7 @@ CASES: list[Case] = [
                 DRIFT_CHECK,
                 indented(
                     r"""
-                    jump-key: ${{ secrets.ssh_jump_key }}
-                    """,
+                    jump-key: ${{ secrets.ssh_jump_key }}""",
                     10,
                 ),
                 "",
@@ -339,15 +322,13 @@ CASES: list[Case] = [
                 indented(
                     r"""
                       line goes in ssh_known_hosts.
-                    required: false
-                    """,
+                    required: false""",
                     8,
                 ),
                 indented(
                     r"""
                       line goes in ssh_known_hosts.
-                    required: true
-                    """,
+                    required: true""",
                     8,
                 ),
             ),
