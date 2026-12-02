@@ -10,7 +10,7 @@ from __future__ import annotations
 import argparse
 import re
 import sys
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -51,49 +51,67 @@ def _released(path: str, klass: str) -> Sample:
 
 
 SAMPLES: tuple[Sample, ...] = (
-    _owned(".github/workflows/docs-lint.yml", "class 1, shared line"),
-    _owned(".github/workflows/standards.yml", "class 1, shared line"),
-    _owned(".github/workflows/docs-lint-self.yml", "class 1, workflow"),
-    _owned(".github/workflows/opv-lint.yml", "class 1, reusable workflow"),
-    _owned(".github/workflows/image-scan.yml", "class 1, reusable workflow"),
-    _owned(".github/workflows/ansible-gated-apply.yml", "class 1, reusable workflow"),
-    _owned(".github/workflows/spend-gate-self.yml", "class 1, self-test workflow"),
-    _owned(".github/workflows/codeowners-self.yml", "class 1, self-test workflow"),
-    _owned(".github/workflows/image-scan-report.yml", "class 1, workflow"),
-    _owned(".github/actions/spend-gate/spend-gate.py", "class 1, action"),
-    _owned(".github/actions/verify-tag-signer/action.yml", "class 1, action"),
-    _owned(".github/dependabot.yml", "class 1, Dependabot settings"),
-    _owned(".github/CODEOWNERS", "class 1 and 2, shared line"),
-    _owned(".github/allowed_signers", "class 1 and 3"),
+    _owned(".github/workflows/docs-lint.yml", "criterion 3, shared line"),
+    _owned(".github/workflows/standards.yml", "criterion 3, shared line"),
+    _owned(".github/workflows/docs-lint-self.yml", "criterion 3, the required docs-lint check"),
+    _owned(".github/workflows/opv-lint.yml", "criterion 3, reusable gate"),
+    _owned(".github/workflows/image-scan.yml", "criterion 3, reusable gate"),
+    _owned(".github/workflows/ansible-gated-apply.yml", "criterion 3, deploy gate"),
+    _owned(".github/workflows/ansible-gated-step.yml", "criterion 3, deploy gate"),
+    _owned(".github/workflows/nightly-image-rescan.yml", "criterion 3, reusable SEC-6 gate"),
+    _owned(".github/actions/spend-gate/spend-gate.py", "criterion 3"),
+    _owned("sub/.github/actions/a/b.py", "criterion 3"),
+    _owned(".github/CODEOWNERS", "criterion 1, shared line"),
+    _released(".github/workflows/spend-gate-self.yml", "released: self-test, not required"),
+    _released(".github/workflows/opv-lint-self.yml", "released: self-test, not required"),
+    _released(".github/workflows/codeowners-self.yml", "released: self-test, not required"),
+    _owned(".github/workflows/ansible-drift-check.yml", "criterion 3, holds secrets and a write"),
+    _owned(".github/workflows/ansible-gated-apply-self.yml", "criterion 3, carries an environment"),
+    _owned(".github/workflows/assert-environment-gated-self.yml", "criterion 3, environment"),
+    _owned(".github/workflows/ssh-check-hosts-self.yml", "criterion 3, carries an environment"),
+    _released(".github/workflows/image-scan-report.yml", "released: manual report"),
     _released("sub/.github/workflows/a.yml", "released: a nested path is no workflow"),
-    _owned("x/CODEOWNERS", "class 2"),
-    _owned("x/ruleset.json", "class 2"),
-    _owned("x/branch-protection.json", "class 2"),
-    _owned("keys/allowed_signers", "class 3, trust root"),
-    _owned("ansible/trust/host.txt", "class 3, trust root"),
-    _owned(".pre-commit-hooks.yaml", "class 3, published hook definitions"),
-    _owned("LICENSE", "class 3"),
-    _owned(".opv-lintignore", "class 4"),
-    _owned(".docs-lintignore", "class 4"),
-    _owned(".standards.mode", "class 4"),
-    _owned(".standardsignore", "class 4"),
-    _owned(".standards-db-tooling", "class 4"),
-    _owned("README.md", "class 6, human-facing prose"),
-    _released("tools/docs-lint.sh", "dropped: lint tool, CI checks it"),
-    _released("tools/docs-lint.test.sh", "dropped: test"),
-    _released("tools/sabotage.py", "dropped: build script"),
-    _released("tools/resolve-pinned-ref.sh", "dropped: lint tool"),
-    _released("tools/test_ansible_gated_apply.py", "dropped: test"),
-    _released("tools/test_codeowners.py", "dropped: test"),
-    _released("tools/test_codeowners.md", "dropped: engineering doc"),
-    _released("tools/docs-lint-rules.md", "dropped: engineering doc"),
-    _released("tools/opv-lint-rules.md", "dropped: engineering doc"),
-    _released("tools/resolve-pinned-ref.md", "dropped: engineering doc"),
-    _released("RUNBOOK.md", "dropped: engineering doc"),
-    _released(".editorconfig", "dropped: format config"),
-    _released(".gitignore", "dropped: format config"),
+    _released(".github/dependabot.yml", "released: update settings"),
+    _owned("x/CODEOWNERS", "criterion 1"),
+    _owned("x/ruleset.json", "criterion 1"),
+    _owned("x/branch-protection.json", "criterion 1"),
+    _released("tools/docs-lint.test.sh", "dropped: lint tool, test or doc"),
+    _released("tools/docs-lint-workflow.test.sh", "dropped: lint tool, test or doc"),
+    _released("tools/docs-lint.sh", "dropped: lint tool, test or doc"),
+    _released("tools/sabotage.py", "dropped: lint tool, test or doc"),
+    _released("tools/resolve-pinned-ref.sh", "dropped: lint tool, test or doc"),
+    _released("tools/test_ansible_gated_apply.py", "dropped: lint tool, test or doc"),
+    _released("tools/test_codeowners.py", "dropped: lint tool, test or doc"),
+    _released("tools/test_codeowners.md", "dropped: lint tool, test or doc"),
+    _owned(".pre-commit-hooks.yaml", "criterion 1"),
+    _owned(".opv-lintignore", "criterion 1"),
+    _owned(".docs-lintignore", "criterion 1"),
+    _owned(".standards.mode", "criterion 1"),
+    _owned(".standardsignore", "criterion 1"),
+    _owned(".standards-db-tooling", "criterion 1"),
+    _owned("keys/allowed_signers", "criterion 2"),
+    _owned("ansible/trust/host.txt", "criterion 2"),
+    _released(".npmrc", "released: no guard"),
+    _released("Pulumi.prod.yaml", "released: no guard"),
+    _released("ansible/library/x.py", "released: no guard"),
+    _released("ansible/roles/r/module_utils/x.py", "released: no guard"),
+    _released("ansible/filter_plugins/x.py", "released: no guard"),
+    _released("etc/sudoers", "released: no guard"),
+    _released("etc/sudoers.d/x", "released: no guard"),
+    _released("home/.ssh/authorized_keys", "released: no guard"),
+    _released("mail/x.ts", "released: mail code"),
+    _owned("README.md", "human-facing doc"),
+    _owned("LICENSE", "human-facing doc"),
+    _released("tools/docs-lint-rules.md", "released gate prose"),
+    _released("tools/opv-lint-rules.md", "released gate prose"),
+    _released("tools/resolve-pinned-ref.md", "released gate prose"),
+    _released("RUNBOOK.md", "unowned prose"),
+    _released(".editorconfig", "unowned file"),
+    _released(".gitignore", "unowned file"),
     _released("scripts/run.sh", "dropped name-only line"),
     _released("x/deploy-notes.md", "dropped name-only line"),
+    _released("x/approval.py", "dropped name-only line"),
+    _released("x/guard.py", "dropped name-only line"),
 )
 
 
@@ -187,8 +205,55 @@ def sample_problems(lines: Sequence[str]) -> list[str]:
     return problems
 
 
+ROOT = Path(__file__).resolve().parent.parent
+
+
+def hold_reasons(text: str, is_action: bool) -> list[str]:
+    """Why a workflow or action file stays owned, read from its own text."""
+    out: list[str] = []
+    if (
+        re.search(r"(?<![\w-])secrets\.(?!GITHUB_TOKEN\b)[A-Za-z_]", text)
+        or re.search(r"(?<![\w-])secrets\[", text)
+        or re.search(r"secrets:\s*inherit", text)
+    ):
+        out.append("secrets")
+    if re.search(r"^\s+environment:", text, re.M):
+        out.append("environment")
+    if re.search(r"^\s+[a-z-]+:\s*write\s*(#.*)?$", text, re.M) or re.search(
+        r"permissions:\s*write-all", text
+    ):
+        out.append("write permission")
+    if re.search(r"workflow_call:", text) and re.search(r"^\s{4}secrets:\s*$", text, re.M):
+        out.append("workflow_call secrets")
+    if not is_action and not re.search(r"^permissions:", text, re.M):
+        start = re.search(r"^jobs:\s*$", text, re.M)
+        body = text[start.end():] if start else ""
+        pattern = r"^  (?=[A-Za-z0-9_.-]+:\s*(?:#.*)?$)"
+        jobs = re.split(pattern, body, flags=re.M)[1:]
+        if not jobs or any(not re.search(r"^    permissions:", job, re.M) for job in jobs):
+            out.append("no permissions block")
+    return out
+
+
+def automation_files(root: Path) -> list[Path]:
+    found = [*(root / ".github" / "workflows").glob("*.y*ml")]
+    found += [*(root / ".github" / "actions").glob("*/action.y*ml")]
+    return sorted(found)
+
+
+def workflow_problems(lines: Sequence[str], root: Path = ROOT) -> list[str]:
+    entries = parse(lines)
+    problems: list[str] = []
+    for file in automation_files(root):
+        rel = file.relative_to(root).as_posix()
+        reasons = hold_reasons(file.read_text(encoding="utf-8"), "/actions/" in rel)
+        if reasons and not owners_of(rel, entries):
+            problems.append(f"{rel} matches the hold rule ({', '.join(reasons)}) but is not owned")
+    return problems
+
+
 def problems_in(lines: Sequence[str]) -> list[str]:
-    return structural_problems(lines) + sample_problems(lines)
+    return structural_problems(lines) + sample_problems(lines) + workflow_problems(lines)
 
 
 def _index_of(lines: Sequence[str], pattern: str) -> int:
