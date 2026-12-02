@@ -11,7 +11,7 @@ import os
 import re
 import stat
 import sys
-from typing import NamedTuple
+from typing import Iterator, NamedTuple
 
 ROOT_STACK_TYPE = "pulumi:pulumi:Stack"
 STACK_REFERENCE_TYPE = "pulumi:pulumi:StackReference"
@@ -256,34 +256,60 @@ def _is_unknown(value: object) -> bool:
     return isinstance(value, str) and value == UNKNOWN_VALUE
 
 
-def _same_value(first: object, second: object, secrets: bool = False, grown: bool = False) -> bool:
-    """JSON equality by type and value: a boolean is never a number, a null never an absent
-    key. Numbers compare by value. With `secrets`, a plan secret facing a secret or the preview's placeholder is skipped;
-    a secret against a plain value, or a placeholder against one, differs. With `grown`, a key the
-    first side holds and the second lacks is ignored when the first side's value for it is the plan's
-    unknown sentinel: the preview adds provider-computed keys that state never held (an object
-    exported whole). A known value there, an unknown where the second side holds a value, and a key
-    on the second side only all still differ."""
-    pending = [(first, second)]
+ABSENT = object()
+
+
+def _is_empty(value: object) -> bool:
+    """A value that says nothing was set: null, an empty string, an empty list or an empty object."""
+    return value is None or (isinstance(value, (str, list, dict)) and not value)
+
+
+def _mismatches(first: object, second: object, secrets: bool = False, grown: bool = False) -> Iterator[tuple[tuple[str, ...], object, object]]:
+    """Every place `first` and `second` differ, as (path, first's value, second's value); a side that
+    lacks the key or element is `ABSENT`. The one comparison behind `_same_value` and the paths that
+    `_output_report` names. JSON equality by type and value: a boolean is never a number, a null never
+    an absent key, a key order or a number's spelling never a difference. With `secrets`, a plan secret
+    facing a secret or the preview's placeholder is skipped; a secret against a plain value, or a
+    placeholder against one, differs. `grown` reads `first` as the preview's new output of an object
+    exported whole, `second` as the old one, and skips what the preview cannot know of a resource it
+    plans no step for (nothing is applied to it; any real change is its own step, which is counted
+    elsewhere): a nested value that is the plan's unknown sentinel, whatever the old side holds, and a
+    key the old side holds as an empty value that the new side lacks (the preview omits a null, an
+    empty string or an empty list that state stores). A known value that differs, a key only the new
+    side holds with a known value, a key the new side lost that was not empty, and an unknown as the
+    whole value (path empty) all still differ."""
+    pending: list[tuple[tuple[str, ...], object, object]] = [((), first, second)]
     while pending:
-        a, b = pending.pop()
+        path, a, b = pending.pop()
         if secrets and _is_secret(a) and (b == SECRET_PLACEHOLDER or _is_secret(b)):
+            continue
+        if grown and path and _is_unknown(a):
             continue
         if isinstance(a, bool) or isinstance(b, bool):
             if not (isinstance(a, bool) and isinstance(b, bool) and a == b):
-                return False
+                yield path, a, b
         elif isinstance(a, dict) and isinstance(b, dict):
-            keys = {key for key in a if not (grown and key not in b and _is_unknown(a[key]))}
-            if keys != b.keys():
-                return False
-            pending.extend((a[key], b[key]) for key in keys)
+            for key in a.keys() | b.keys():
+                if key not in b:
+                    if not (grown and _is_unknown(a[key])):
+                        yield (*path, str(key)), a[key], ABSENT
+                elif key not in a:
+                    if not (grown and _is_empty(b[key])):
+                        yield (*path, str(key)), ABSENT, b[key]
+                else:
+                    pending.append(((*path, str(key)), a[key], b[key]))
         elif isinstance(a, list) and isinstance(b, list):
             if len(a) != len(b):
-                return False
-            pending.extend(zip(a, b))
+                yield path, a, b
+            else:
+                pending.extend(((*path, f"[{i}]"), x, y) for i, (x, y) in enumerate(zip(a, b)))
         elif isinstance(a, (dict, list)) or isinstance(b, (dict, list)) or a != b:
-            return False
-    return True
+            yield path, a, b
+
+
+def _same_value(first: object, second: object, secrets: bool = False, grown: bool = False) -> bool:
+    """Whether `_mismatches` finds nothing: deep value equality, with `secrets` and `grown` as it says."""
+    return next(_mismatches(first, second, secrets, grown), None) is None
 
 
 def _kind(value: object) -> str:
@@ -675,6 +701,14 @@ def _root_diff_size(diff: object, old_outputs: dict[str, object]) -> int:
     return total - ignored
 
 
+def _root_diff_keys(diff: object, old_outputs: dict[str, object]) -> set[str]:
+    """The names `_root_diff_size` counts: each added, deleted and really updated output of the root."""
+    entries = diff if isinstance(diff, dict) else {}
+    added, updated, deleted = entries.get("adds", {}), entries.get("updates", {}), entries.get("deletes", [])
+    names = {str(key) for key in added} | {str(key) for key in deleted}
+    return names | {str(key) for key, value in updated.items() if not _is_grown_update(key, value, old_outputs)}
+
+
 def _root_output_differences(state: object, old_outputs: dict[str, object]) -> list[str]:
     """Plain keys of the root's plan state that differ from the preview's old outputs, sorted.
 
@@ -686,6 +720,33 @@ def _root_output_differences(state: object, old_outputs: dict[str, object]) -> l
     return sorted(
         key for key in shared if not _same_value(new_outputs[key], old_outputs[key], secrets=True, grown=True)
     )
+
+
+MAX_PATHS = 3
+
+
+def _path_text(path: tuple[str, ...]) -> str:
+    """A path inside an output for a detail line: plain key names and list indexes, dot-joined."""
+    text = ""
+    for part in path:
+        if re.fullmatch(r"\[\d{1,6}\]", part):
+            text += part
+        else:
+            text += ("." if text else "") + _plain(part)
+    return text
+
+
+def _where_differs(new: object, old: object, secrets: bool) -> str:
+    """The first places inside a root output where its new value differs from its old one, by path and
+    kind, never value. A whole-value difference is already said by the output's own two kinds."""
+    found = sorted(
+        (_path_text(path), _kind(old_side) if old_side is not ABSENT else "absent", _kind(new_side) if new_side is not ABSENT else "absent")
+        for path, new_side, old_side in _mismatches(new, old, secrets=secrets, grown=True)
+        if path
+    )
+    shown = [f"{path} old={before} new={after}" for path, before, after in found[:MAX_PATHS]]
+    more = len(found) - len(shown)
+    return " at " + ", ".join(shown) + (f", and {more} more" if more else "") if shown else ""
 
 
 def _output_report(entries: list[tuple[Urn, dict[str, object]]], preview: Preview, state_keys: list[str], state: object) -> str:
@@ -707,13 +768,15 @@ def _output_report(entries: list[tuple[Urn, dict[str, object]]], preview: Previe
                 for key, value in sorted(values.items()) if isinstance(values, dict) else []:
                     if old is not None and section == "updates" and _is_grown_update(key, value, old):
                         continue
-                    seen ="" if old is None else f" old={_kind(old[key]) if key in old else 'absent'}"
-                    lines.append(f"{where} {section} {_plain(str(key))}{seen} new={_kind(value)}")
+                    seen = "" if old is None else f" old={_kind(old[key]) if key in old else 'absent'}"
+                    at = _where_differs(value, old[key], False) if old is not None and key in old else ""
+                    lines.append(f"{where} {section} {_plain(str(key))}{seen} new={_kind(value)}{at}")
             deletes = diff.get("deletes")
             lines.extend(f"{where} deletes {_plain(str(key))}" for key in (sorted(deletes) if isinstance(deletes, list) else []))
         new_outputs = state if isinstance(state, dict) else {}
         lines.extend(
             f"{_plain(_leaf_type(preview.root))} state {_plain(key)} old={_kind(preview.root_outputs[key])} new={_kind(new_outputs[key])}"
+            f"{_where_differs(new_outputs[key], preview.root_outputs[key], True)}"
             for key in state_keys
         )
     except (TypeError, AttributeError, KeyError):
@@ -743,6 +806,9 @@ def _plan_verdict(path: str, preview: Preview) -> Verdict:
         raise Unclear("plan-shape", "; ".join(f"{label}: {_names(names)}" for label, names in findings.items()))
     root_entry = plans[_urn_text(preview.root)]
     state_keys = _root_output_differences(root_entry.get("state"), preview.root_outputs)  # type: ignore[attr-defined]
+    # The output diff and the plan state both report the root's output: it is one output, counted once.
+    counted = _root_diff_keys(root_entry["goal"]["outputDiff"], preview.root_outputs)  # type: ignore[index]
+    state_keys = [key for key in state_keys if key not in counted]
     outputs = sum(out for out, _ in results) + len(state_keys)
     other = sum(rest for _, rest in results)
     if outputs:
