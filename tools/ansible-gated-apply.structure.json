@@ -452,7 +452,7 @@
           "cancel-in-progress": false,
           "group": "ansible-drift-alert-${{ github.repository }}-${{ inputs.host-label }}"
         },
-        "if": "always() && (needs.drift.result == 'failure' || needs.drift.result == 'cancelled') && needs.drift.outputs.guard_refused != 'true'",
+        "if": "always() && (needs.drift.result == 'failure' || needs.drift.result == 'cancelled') && needs.drift.outputs.guard_refused != 'true' && needs.drift.outputs.guard_passed == 'true'",
         "name": "Open or update the drift issue",
         "needs": [
           "drift"
@@ -486,6 +486,7 @@
         "name": "Check every host for drift (check mode)",
         "outputs": {
           "detail": "${{ steps.check.outputs.detail }}",
+          "guard_passed": "${{ steps.guard.outputs.passed }}",
           "guard_refused": "${{ steps.guard.outputs.refused }}",
           "outcome": "${{ steps.check.outputs.outcome }}"
         },
@@ -509,7 +510,7 @@
             },
             "id": "guard",
             "name": "Refuse outside a schedule or a manual run on the default branch",
-            "run-sha256": "2e746b85cc381a8bf1fa18697a830c5e0e0120515e4a39b98dc1e51571ed7d89"
+            "run-sha256": "49ac9ed3f2028d8ad8bc9a679af7861f0a61e0385aa1cd3b6b08026068a94df6"
           },
           {
             "env": {
@@ -835,7 +836,7 @@
             },
             "id": "context",
             "name": "Decide whether this run may reach a host",
-            "run-sha256": "bc15d16b11501a68bd4ed0b791d002c21c15c495d54d8b1684c286e3423b09e0"
+            "run-sha256": "c7e2640dd9bf613506d870fa78153d02813094428fa32ae25ec29ec7254d54fb"
           },
           {
             "env": {
@@ -1030,7 +1031,7 @@
             },
             "id": "guard",
             "name": "Refuse outside a push to the default branch, and check the inputs",
-            "run-sha256": "714b696bc131c511c92138caa36dd39950a4672ec300fe76776d3e026fe784c9"
+            "run-sha256": "093248619a78b3d6bccc919eaa87417b3395c72e500174cc5f38cbfee92f3e64"
           },
           {
             "env": {

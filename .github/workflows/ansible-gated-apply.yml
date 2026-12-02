@@ -385,7 +385,9 @@ jobs:
             echo "::error::The plan-environment input must name a deployment environment: letters, digits, dot, underscore and dash, at most 64 characters."
             exit 1
           fi
-          if [ "$PLAN_ENVIRONMENT" = "$ENVIRONMENT" ]; then
+          # GitHub reads an environment name without regard to case, so Production and
+          # production are one environment and are compared as one.
+          if [ "$(printf '%s' "$PLAN_ENVIRONMENT" | tr '[:upper:]' '[:lower:]')" = "$(printf '%s' "$ENVIRONMENT" | tr '[:upper:]' '[:lower:]')" ]; then
             echo "::error::The plan-environment input must not be the environment input: the apply's approval would then hold the plan, and its check key would sit in the approval's environment."
             exit 1
           fi
@@ -894,7 +896,7 @@ jobs:
           printf '%s' "$SHA" | grep -Eq '^[0-9a-f]{40}$' || fail "The commit is not 40 lowercase hex digits."
           [ -n "$ENVIRONMENT" ] || fail "The environment input is empty, so the apply would have no approval."
           [ -n "$PLAN_ENVIRONMENT" ] || fail "The plan-environment input is empty, so the plan would hold no environment secrets."
-          [ "$PLAN_ENVIRONMENT" != "$ENVIRONMENT" ] || fail "The plan-environment input is the apply's environment."
+          [ "$(printf '%s' "$PLAN_ENVIRONMENT" | tr '[:upper:]' '[:lower:]')" != "$(printf '%s' "$ENVIRONMENT" | tr '[:upper:]' '[:lower:]')" ] || fail "The plan-environment input is the apply's environment."
           if [ "$DRY_RUN" = true ]; then
             [ -n "$DRY_RUN_STUB" ] || fail "dry-run needs dry-run-stub."
           fi

@@ -384,7 +384,7 @@ Any failure stops the job before the key is read.
 | Input | Default | Meaning |
 | --- | --- | --- |
 | `environment` | required | The deployment environment the apply job runs in. Must not be empty. |
-| `plan-environment` | required | The deployment environment the plan job runs in. Must not be empty or the same as `environment`. It holds the check key, the host list and the known-hosts lines the plan reads, so they need not be repository secrets. Give it deployment branches limited to the default branch and no required reviewer: a plan runs unattended after every push, and the branch policy keeps the check key from a job on any other branch. A job that calls a reusable workflow cannot carry an `environment:` itself, which is why the environment is an input. |
+| `plan-environment` | required | The deployment environment the plan job runs in. Must not be empty or the same as `environment` (names are compared without regard to case, as GitHub reads them). It holds the check key, the host list and the known-hosts lines the plan reads, so they need not be repository secrets. Give it deployment branches limited to the default branch and no required reviewer: a plan runs unattended after every push, and the branch policy keeps the check key from a job on any other branch. A job that calls a reusable workflow cannot carry an `environment:` itself, which is why the environment is an input. |
 | `working-directory` | `.` | Directory holding the Ansible directory, `.ansible-lint` and `.yamllint`. |
 | `ansible-directory` | `ansible` | Directory, relative to `working-directory`, holding `requirements.txt` (the hash lock), `pyproject.toml` and, if there is one, a `requirements.yml` that holds only `collections: []`. |
 | `role-directories` | `roles/*` | Globs, one per line, relative to `ansible-directory`; each match must hold `molecule/default/molecule.yml`. A repository with patterns too lists `patterns/*`. |
@@ -1079,6 +1079,10 @@ hand is green.
   inside the job's time (see `check-timeout-minutes`), so a timeout is reached only
   if something outside the host calls hangs. The cost of covering it: a person who
   cancels the run by hand also gets an `unknown` comment on the issue.
+- **A run from another branch stops at the environment and opens no issue.** The
+  drift job's environment admits the default branch only, so a manual run from any
+  other branch is stopped before the first step, with no outputs. The alert runs
+  only after a job whose guard wrote `passed`, so that stop is not read as drift.
 - **A busy host is a refusal and is not retried.** The next night asks again.
 - **The check sees what check mode sees (ANS-10).** A task that skips silently in
   check mode hides its drift here as it does in the plan.

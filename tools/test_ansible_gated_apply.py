@@ -1102,6 +1102,7 @@ class StructureTests(unittest.TestCase):
             DRIFT_JOBS["drift"]["outputs"],
             {
                 "guard_refused": "${{ steps.guard.outputs.refused }}",
+                "guard_passed": "${{ steps.guard.outputs.passed }}",
                 "outcome": "${{ steps.check.outputs.outcome }}",
                 "detail": "${{ steps.check.outputs.detail }}",
             },
@@ -1137,11 +1138,34 @@ class StructureTests(unittest.TestCase):
             condition,
             "always() "
             "&& (needs.drift.result == 'failure' || needs.drift.result == 'cancelled') "
-            "&& needs.drift.outputs.guard_refused != 'true'",
+            "&& needs.drift.outputs.guard_refused != 'true' "
+            "&& needs.drift.outputs.guard_passed == 'true'",
         )
         self.assertFalse(job["concurrency"]["cancel-in-progress"])
         self.assertIn("inputs.host-label", job["concurrency"]["group"])
         self.assertEqual([s.get("if") for s in job["steps"]], [None])
+
+    def test_a_drift_job_stopped_at_its_environment_before_any_step_opens_no_issue(self) -> None:
+        # A run from a branch the environment does not admit stops before the guard
+        # step, so the job fails with no outputs at all. The alert reads that as a
+        # check that never started, which is the caller's branch and not drift.
+        condition = " ".join(str(DRIFT_JOBS["alert"]["if"]).split())
+        self.assertTrue(condition.startswith("always() && "))
+        expression = "${{ " + condition.removeprefix("always() && ") + " }}"
+
+        def alerts(result: str, **outputs: str) -> bool:
+            return bool(evaluate(expression, {"needs": {"drift": {"result": result, "outputs": outputs}}}))
+
+        stopped_at_the_environment: dict[str, str] = {}
+        self.assertFalse(alerts("failure", **stopped_at_the_environment))
+        self.assertFalse(alerts("cancelled", **stopped_at_the_environment))
+        refused = {"guard_refused": "true"}
+        self.assertFalse(alerts("failure", **refused))
+        # Past the guard, a failure and a timeout still alert, and a clean run does not.
+        passed = {"guard_refused": "false", "guard_passed": "true"}
+        self.assertTrue(alerts("failure", **passed))
+        self.assertTrue(alerts("cancelled", **passed))
+        self.assertFalse(alerts("success", **passed))
 
 
 def discover_env(**changes: str) -> dict[str, str]:
@@ -1209,6 +1233,14 @@ class PlanEnvironmentInputTests(unittest.TestCase):
         result = self.decide(PLAN_ENVIRONMENT="production")
         self.assertNotEqual(result.code, 0)
         self.assertIn("must not be the environment input", result.log)
+
+    def test_a_plan_environment_that_differs_from_the_apply_environment_only_in_case_is_refused(self) -> None:
+        # GitHub reads an environment name without regard to case, so these are one environment.
+        for name in ("Production", "PRODUCTION", "pRoDuCtIoN"):
+            with self.subTest(name=name):
+                result = self.decide(PLAN_ENVIRONMENT=name)
+                self.assertNotEqual(result.code, 0)
+                self.assertIn("must not be the environment input", result.log)
 
 
 class SkipRerunDeclarationTests(unittest.TestCase):
@@ -1572,6 +1604,13 @@ class PlanGuardTests(unittest.TestCase):
         result = self.guard(PLAN_ENVIRONMENT="production")
         self.assertNotEqual(result.code, 0)
         self.assertIn("apply's environment", result.log)
+
+    def test_a_plan_environment_that_differs_from_the_apply_environment_only_in_case_is_refused_by_the_guard(self) -> None:
+        for name in ("Production", "PRODUCTION"):
+            with self.subTest(name=name):
+                result = self.guard(PLAN_ENVIRONMENT=name)
+                self.assertNotEqual(result.code, 0)
+                self.assertIn("apply's environment", result.log)
 
     def test_a_dry_run_needs_its_stand_in(self) -> None:
         self.assertNotEqual(self.guard(DRY_RUN="true").code, 0)
@@ -5676,7 +5715,7 @@ class DriftGuardTests(unittest.TestCase):
                 with self.subTest(event=event, branch=branch):
                     result = self.guard(EVENT_NAME=event, DEFAULT_BRANCH=branch, REF=f"refs/heads/{branch}")
                     self.assertEqual(result.code, 0, result.log)
-                    self.assertEqual(result.outputs, {"refused": "false", "budget": "85"})
+                    self.assertEqual(result.outputs, {"refused": "false", "passed": "true", "budget": "85"})
 
     def test_every_other_event_branch_fork_commit_or_label_is_refused_and_flagged_as_a_refusal(self) -> None:
         cases = {

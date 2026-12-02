@@ -350,7 +350,7 @@ CASES: list[Case] = [
         [
             Edit(
                 GATED_APPLY,
-                '[ "$PLAN_ENVIRONMENT" != "$ENVIRONMENT" ] || fail "The plan-environment input is the apply\'s environment."',
+                '[ "$(printf \'%s\' "$PLAN_ENVIRONMENT" | tr \'[:upper:]\' \'[:lower:]\')" != "$(printf \'%s\' "$ENVIRONMENT" | tr \'[:upper:]\' \'[:lower:]\')" ] || fail "The plan-environment input is the apply\'s environment."',
                 ":",
             ),
         ],
@@ -372,10 +372,32 @@ CASES: list[Case] = [
         [
             Edit(
                 GATED_APPLY,
-                'if [ "$PLAN_ENVIRONMENT" = "$ENVIRONMENT" ]; then',
+                "if [ \"$(printf '%s' \"$PLAN_ENVIRONMENT\" | tr '[:upper:]' '[:lower:]')\" = \"$(printf '%s' \"$ENVIRONMENT\" | tr '[:upper:]' '[:lower:]')\" ]; then",
                 "if false; then",
             ),
         ],
         [PLAN_ENVIRONMENT("test_a_plan_environment_equal_to_the_apply_environment_is_refused")],
+    ),
+    Case(
+        "plan environment: equality compared with case in discover",
+        [
+            Edit(
+                GATED_APPLY,
+                "if [ \"$(printf '%s' \"$PLAN_ENVIRONMENT\" | tr '[:upper:]' '[:lower:]')\" = \"$(printf '%s' \"$ENVIRONMENT\" | tr '[:upper:]' '[:lower:]')\" ]; then",
+                'if [ "$PLAN_ENVIRONMENT" = "$ENVIRONMENT" ]; then',
+            ),
+        ],
+        [PLAN_ENVIRONMENT("test_a_plan_environment_that_differs_from_the_apply_environment_only_in_case_is_refused")],
+    ),
+    Case(
+        "plan environment: equality compared with case in the plan guard",
+        [
+            Edit(
+                GATED_APPLY,
+                '[ "$(printf \'%s\' "$PLAN_ENVIRONMENT" | tr \'[:upper:]\' \'[:lower:]\')" != "$(printf \'%s\' "$ENVIRONMENT" | tr \'[:upper:]\' \'[:lower:]\')" ]',
+                '[ "$PLAN_ENVIRONMENT" != "$ENVIRONMENT" ]',
+            ),
+        ],
+        [PLAN_GUARD("test_a_plan_environment_that_differs_from_the_apply_environment_only_in_case_is_refused_by_the_guard")],
     ),
 ]
