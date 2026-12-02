@@ -243,8 +243,8 @@ CASES: list[Case] = [
         [
             Edit(
                 DRIFT_CHECK,
-                'echo "budget=$((CHECK_TIMEOUT - 5))" >> "$GITHUB_OUTPUT"',
-                'echo "budget=$((CHECK_TIMEOUT))" >> "$GITHUB_OUTPUT"',
+                'echo "budget=$((CHECK_TIMEOUT - 5))"',
+                'echo "budget=$((CHECK_TIMEOUT))"',
             ),
         ],
         [DRIFT_GUARD("test_the_hosts_get_five_minutes_less_than_the_job_bound")],
