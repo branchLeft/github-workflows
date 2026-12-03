@@ -1,10 +1,6 @@
-"""The harness the ansible-gated test modules share: a run's result and a scratch directory.
+"""Shared harness for the ansible-gated test modules: a run's result, a scratch dir, a subprocess call.
 
-test_ansible_gated_apply.py and test_ansible_gated_step.py each keep their own stand-in
-commands and their own environment for a run, because those differ between the two gates.
-What is the same lives here: the result of a run, the scratch directory with the stand-in
-commands on PATH, and the subprocess call that runs a step's script with the runner's
-default umask.
+Each test module keeps its own stand-in commands and environment, since those differ between the gates.
 """
 
 from __future__ import annotations
@@ -37,8 +33,7 @@ class Result:
 class SandboxBase:
     """A scratch directory with stand-in commands on PATH and the files the runner provides.
 
-    `stub_commands` are (name, text) pairs written as executables into bin/. Subclasses build
-    the environment for `run_script` themselves, because each gate's environment differs.
+    Subclasses build the environment for `run_script`, since each gate's environment differs.
     """
 
     def __init__(self, test: unittest.TestCase, prefix: str, stub_commands: tuple[tuple[str, str], ...]) -> None:

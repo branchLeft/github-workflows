@@ -147,12 +147,8 @@ printf '%s\\n' "$GH_HEAD"
 """
 
 
-# Answers by the API path, as `gh api PATH [--jq EXPR]` does: the run record from
-# run.json (exit code in gh.exit), and a tag or a commit of the shared repository
-# from tag.* or commit.* (out, err, exit). On failure, like gh, it prints the
-# response body on stdout and the message on stderr. A tag read with no fixture
-# or an unknown path exits 98, so a test never passes on an answer it did not
-# set. A commit read with no fixture answers as a commit of that id.
+# Answers the API path as `gh api PATH [--jq EXPR]` does: run.json (gh.exit) for the run record, and tag.* or
+# commit.* (out, err, exit) for the shared repo. A tag with no fixture exits 98, so no test passes on an unset answer.
 RECORD_GH_STUB = """#!/usr/bin/env bash
 echo "$*" >> "$STUB_DIR/gh.log"
 [ "$1" = api ] || exit 98
@@ -1113,12 +1109,8 @@ class StructureTests(unittest.TestCase):
         job = DRIFT_JOBS["alert"]
         self.assertEqual(job["needs"], ["drift"])
         condition = " ".join(str(job["if"]).split())
-        # A job that hits timeout-minutes reports `cancelled` to the job that needs it
-        # (measured: https://github.com/branchLeft/github-workflows/actions/runs/39514617371),
-        # so the condition has to name both results or a timeout ends silently.
-        # The whole condition is compared, not each term: a term joined by || would
-        # pass a per-term assertIn, and an alert that fires after a refused guard
-        # is a control failing open.
+        # A job that hits timeout-minutes reports `cancelled` to the job that needs it (measured in run 39514617371),
+        # so the condition must name both results. The whole condition is compared, not each term.
         self.assertEqual(
             condition,
             "always() "
@@ -3714,11 +3706,8 @@ HOST_THREE = "deploy@host-three"
 TWO_HOP_CHAIN = f"{JUMP_ALIAS},{JUMP2_ALIAS}"
 JUMP2_FILES = ("id", "known_hosts", "jump_id", "jump_config", "jump2_id")
 
-# The stand-in for ssh that knows the network. A host behind the second gateway
-# (host-three) is reached only by the chain of both hops; every other host only by
-# the first hop alone, because the second gateway permits nothing else. Any other
-# chain exits 255, as ssh does when a gateway refuses the destination, and each
-# call that goes through the second gateway is written to gateway2.log.
+# The stand-in for ssh that knows the network: host-three is reached only through both hops, other hosts
+# only through the first. Any other chain exits 255, and each call through the second gateway is logged.
 TOPOLOGY = """
 chain=""
 for argument in "$@"; do
@@ -4347,11 +4336,8 @@ HOST_ONE_KEY = "-----BEGIN FAKE KEY-----\nFAKE_HOST_ONE_KEY_BODY_LINE_ONE_111111
 HOST_TWO_KEY = "-----BEGIN FAKE KEY-----\nFAKE_HOST_TWO_KEY_BODY_LINE_ONE_2222222222\nFAKE_HOST_TWO_KEY_BODY_LINE_TWO_2222222222\n-----END FAKE KEY-----"
 WRONG_KEY = "-----BEGIN FAKE KEY-----\nFAKE_WRONG_KEY_BODY_LINE_ONE_9999999999\n-----END FAKE KEY-----"
 
-# The stand-in for ssh that knows which key each host trusts: a call whose identity
-# file holds another key than the host's `<dest>.authorised` exits 255, as ssh does
-# when a host refuses the key. For every call it records the content of the identity
-# file it was given (`<dest>.key.<n>`), the file's name (`<dest>.identity.<n>`), how
-# many -i options the call had, and the mode of every key file the step has made.
+# The stand-in for ssh that knows which key each host trusts: another key exits 255, as a refusal does.
+# Each call records the identity file's content, name, count of -i options, and the key files' modes.
 HOSTKEY_SSH_STUB = """#!/usr/bin/env bash
 set -eu
 cat > /dev/null
@@ -5263,12 +5249,9 @@ class PinTests(unittest.TestCase):
         commit: GhReply | None = None,
         temp_dir: Path | None = None,
     ) -> tuple[Sandbox, Result]:
-        """Run a pin step against a run record that holds `record` as its referenced workflows.
+        """Run a pin step against a run record whose referenced workflows are `record`.
 
-        `tag` and `commit` are the answers of the tag read and the commit read. Unless a test sets
-        another, the id is no tag object and is a commit, whatever sha the run record names.
-        A `commit` of None answers as a commit of the id asked for.
-        """
+        `tag` and `commit` answer the tag and commit reads; by default the id is a commit, not a tag object."""
         sandbox = Sandbox(self, gh_stub=RECORD_GH_STUB)
         ws = self.workspace(sandbox)
         if existing == "directory":
@@ -5848,14 +5831,9 @@ class DriftReportTests(unittest.TestCase):
 
 
 class ReportLogTests(unittest.TestCase):
-    """The report step prints, for each host it asked, clean or not, one line with the reason (issue 73).
+    """The report step prints one line per host asked: `kind=ok` for a clean host, naming its playbook.
 
-    A clean host's line says `kind=ok` and names the playbook it answered for, because the apply
-    reaches a clean host too and the delivery's approver reads the hosts from those playbook lines.
-
-    The log is public and the diff is not: a line carries the label, the kind, a fixed note, the
-    NAMES of the scan hits and the playbook path, and never a host name or address, a diff line,
-    the text a pattern matched or anything a host wrote to standard error.
+    The log is public and the diff is not: a line never carries a host name, a diff line or host output.
     """
 
     HOST_LINE = re.compile(r"^::(error|notice)::host [0-9]+: ")
@@ -6323,9 +6301,7 @@ def alert_env(**changes: str) -> dict[str, str]:
 class LookResultsTests(unittest.TestCase):
     """The judge's look regex accepts every result the program can print, and no other (tools/look-results.json).
 
-    The list is derived by tools/look_results.py from shared-infra's pull_trigger.py at the sha the file names.
-    A run with LOOK_PROGRAM set to that file also checks the committed list against the program.
-    """
+    The list is derived by tools/look_results.py; LOOK_PROGRAM set to the program also checks it."""
 
     NAME = "pull-trigger-program-example"
     SAMPLES = {
@@ -6651,9 +6627,7 @@ class ShardDiscoveryTests(unittest.TestCase):
     def discover_with_links(self, links: dict[str, str], files: dict[str, str]) -> Result:
         """Run the step on a project with one role, `alpha`, and a tree `ext` beside the Ansible directory.
 
-        `files` maps a path under the sandbox to its text. `links` maps a path under the Ansible directory to a
-        target path under the sandbox, and each link is made after the files, so a link can point into `ext`.
-        """
+        `files` maps sandbox paths to text; `links` maps Ansible-directory paths to sandbox targets, made last."""
         sandbox = Sandbox(self)
         ansible = sandbox.dir / "ansible"
         scenario_dir = ansible / "roles" / "alpha" / "molecule" / "default"
@@ -7216,12 +7190,8 @@ class RunWorkflowStepsTests(unittest.TestCase):
         self.assertEqual(planned[2][2], {"ANSIBLE_DIRECTORY": "lint-fail"})
 
 
-# ---------------------------------------------------------------------------
-# The push route: a host that never opens a connection is sent a git bundle of
-# the commit by the runner, through the jump host, and answers with the line of
-# the push receiver. The receiver is built in shared-infra; these tests are the
-# sender's half of the one contract. README, "Pushed hosts".
-# ---------------------------------------------------------------------------
+# The push route: the runner sends a git bundle through the jump host and reads the push receiver's line.
+# The receiver is built in shared-infra; these tests are the sender's half. README, "Pushed hosts".
 
 PUSH_PLAYBOOK = "ansible/playbooks/pushed.yml"
 PUSH_RE = (
@@ -7797,12 +7767,8 @@ class PushApplyTests(unittest.TestCase):
                 self.assertEqual(sandbox.ssh_log(), [], name)
 
 
-# ---------------------------------------------------------------------------
-# The release tags in the bundle (T8 of shared-infra docs/pull-signer-trust.md).
-# A host told to require a release tag applies a commit only if an annotated tag of the shape release/YYYYMMDD.N, whose own
-# text names exactly that commit, is signed by a release key; the receiver reads
-# the tags from the bundle. The sender's half is that the bundle carries them.
-# ---------------------------------------------------------------------------
+# The release tags in the bundle (T8 of shared-infra docs/pull-signer-trust.md): an annotated release/YYYYMMDD.N
+# tag naming the commit, signed by a release key. The sender's half is that the bundle carries them.
 
 RELEASE_NAME = re.compile(r"release/[0-9]{8}\.[0-9]{1,4}")
 SSH_SIGNATURE_START = b"-----BEGIN SSH SIGNATURE-----"
@@ -7844,15 +7810,10 @@ def bundle_heads(bundle: bytes, scratch: Path) -> list[str]:
 
 
 class ReceiverAdmission:
-    """What the receiver does with the release tags of a bundle, written out from shared-infra's pull_trigger.
+    """Mirror of the receiver's release-tag rule (pull_trigger.py: release_tags_naming, ReleaseVerifier).
 
-    The receiver (`ansible/roles/pull_trigger/files/pull_trigger.py`, `release_tags_naming` and
-    `ReleaseVerifier`) fetches `+refs/tags/release/*` from the bundle into a private
-    namespace, keeps an annotated tag whose own `object` and `type` lines name exactly the commit and whose
-    own `tag` line has the release shape, and requires its SSH signature, made under the namespace `git`,
-    to be by a release key. This is that, so the sender is held to what the receiver reads. It is a mirror,
-    not the receiver: the receiver's own tests are the proof of its half.
-    """
+    An annotated release-shaped tag on the commit, signed by a release key, so the sender is held to what the
+    receiver reads. The receiver's own tests prove its half."""
 
     def __init__(self, test: unittest.TestCase, directory: Path, key: ReleaseKey) -> None:
         self.directory = directory
@@ -8025,12 +7986,8 @@ class PushReleaseTagTests(unittest.TestCase):
             self.assertEqual(self.receiver.verdict(stdin_of(sandbox, HOST_TWO, run), self.ws.head), "admitted", run)
 
 
-# ---------------------------------------------------------------------------
-# The tip of main in the bundle (shared-infra pull_trigger.py `require_ancestor_of_main`).
-# A host with no route to GitHub has no main of its own. Its receiver unpacks `refs/remotes/origin/main` from the
-# bundle and refuses a commit that is not an ancestor of it, and a bundle that carries none, as `not-on-main`.
-# The sender's half is that the bundle carries the tip.
-# ---------------------------------------------------------------------------
+# The tip of main in the bundle (pull_trigger.py `require_ancestor_of_main`): a host with no route to GitHub
+# has no main of its own; the receiver refuses a commit that is not an ancestor of the bundled tip.
 
 
 class MainWorkspace(Workspace):
@@ -8051,14 +8008,9 @@ class MainWorkspace(Workspace):
 
 
 class MainAdmission:
-    """What the receiver asks of the tip of main in a bundle, written out from shared-infra's pull_trigger.
+    """Mirror of the receiver's main-tip rule (pull_trigger.py: Quarantine, require_ancestor_of_main).
 
-    The receiver (`ansible/roles/pull_trigger/files/pull_trigger.py`, `Quarantine.carries_main`, `Quarantine.admit`
-    and `Repository.require_ancestor_of_main`) lists the bundle's heads for `refs/remotes/origin/main`, fetches it
-    into a private ref when it is there, and then refuses the commit if there is no such ref or the commit is not an
-    ancestor of it. This is that, so the sender is held to what the receiver reads. It is a mirror, not the
-    receiver: the receiver's own tests are the proof of its half.
-    """
+    The commit must be an ancestor of the bundle's origin/main; the receiver's own tests prove its half."""
 
     def __init__(self, directory: Path) -> None:
         self.directory = directory
@@ -8353,14 +8305,9 @@ class ConcurrencyTests(unittest.TestCase):
         self.assertEqual(JOBS["checks"]["if"], "always()")
 
 
-# --- What GitHub does with a job's concurrency group, evaluated rather than read as text -------------------
-#
-# GitHub keeps at most one running job and one pending job per group. A job that arrives while another runs
-# in its group is pending, and replaces (cancels) a job that was already pending. With cancel-in-progress
-# true it also cancels the running job. The tests below evaluate the group and cancel-in-progress of the
-# real jobs for a given run (in the expression language GitHub uses, for the few operators the workflow
-# writes) and feed them to a model of that rule, so "a push to main does not cancel a delivery in flight"
-# is shown by running the rule, not by pinning a spelling.
+# --- Concurrency groups: GitHub keeps one running and one pending job per group; a new arrival replaces the
+# pending one. The real jobs' group expressions are evaluated and fed to a model of that rule, so
+# "a push to main does not cancel a delivery in flight" is shown by running the rule.
 
 _TOKEN = re.compile(r"\s*(?:(?P<str>'(?:[^']|'')*')|(?P<num>\d+(?:\.\d+)?)|(?P<op>\|\||&&|==|!=|[!(),.])|(?P<name>[A-Za-z_][A-Za-z0-9_-]*))")
 

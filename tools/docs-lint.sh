@@ -43,11 +43,8 @@ LINT_FAILMSG="Failing: see tools/docs-lint-rules.md for each rule and how to fix
 lint_resolve_mode ".docs-lint.mode" "$MODE_OVERRIDE" || exit $?
 lint_classify_files
 
-# Test-only escape hatch: `DOCS_LINT_SOURCE_ONLY=1 source docs-lint.sh` runs
-# everything above (option parsing, lint-common's own function and pattern
-# definitions) and returns before any file is scanned, so docs-lint.test.sh
-# can call blank_spans directly against the real patterns and assert on its
-# output instead of only on a rule's final verdict.
+# Test-only: `DOCS_LINT_SOURCE_ONLY=1 source docs-lint.sh` returns before any file is scanned,
+# so docs-lint.test.sh can call blank_spans directly against the real patterns.
 CHECK_SOURCE_ONLY="${DOCS_LINT_SOURCE_ONLY:-0}"
 
 # ---------------------------------------------------------------------------
@@ -59,20 +56,13 @@ NAME_MATCH="\\bRob\\b|\\bRob's\\b|\\bRobert\\b"
 # robust, probably, problem.
 GATE_MATCH="\\bRob-(only|gated)\\b"
 
-# `S3` is deliberately exempt: in this corpus it is both an AWS service and a
-# real story id, and no pattern separates them. Missing the occasional story
-# S3 costs far less than 60 false positives teaching people to ignore the
-# linter. Story ids S7 upward are still caught. `Q1`-`Q4` get the same
-# exemption for the same reason: calendar quarters in roadmap and marketing
-# prose collide with the low end of the Q-item id space.
+# `S3` and `Q1`-`Q4` are exempt: each is an AWS service or calendar quarter as well as an id.
+# Missing an occasional story S3 costs far less than the false positives; ids S7 upward are still caught.
 DL009_MATCH="\\bS[0-9]{1,3}\\b|\\bB[0-9]{1,3}\\b|\\bQ[0-9]{1,3}\\b"
 DL009_EXCEPT="\\bS3\\b|S3-|\\bB[0-9]+(GB|MB|KB|Gi|Mi|B)\\b|\\bQ[1-4]\\b"
 
-# DL012 catches the *replacement* id shape for branchLeft's own items:
-# branchLeft/repo#N. Rationale, scope and known limitations: docs-lint-rules.md.
-# Scoped to the literal `branchLeft` owner, not any owner/repo#N: an upstream
-# reference to another project's issue is a workaround citation, not board
-# narration, and a generic owner/repo#N shape false-matches doc URL fragments.
+# DL012 catches the replacement id shape `branchLeft/repo#N` only: an upstream owner/repo#N is a citation,
+# and the generic shape false-matches doc URL fragments. Rationale: docs-lint-rules.md.
 DL012_MATCH="\\bbranchLeft/[A-Za-z0-9._-]+#[0-9]+\\b"
 
 if lint_source_only; then
@@ -121,10 +111,7 @@ run_rule DL008 "$CODE_FILES" \
 run_rule DL012 "$CODE_FILES" "$DL012_MATCH" "" code_scannable \
   "branchLeft/repo#N work-item reference in a comment; state the constraint, put the reference in the PR or a doc"
 
-# ---------------------------------------------------------------------------
-# DL010 — links must resolve inside the repo
-# ---------------------------------------------------------------------------
-# Findings are collected to a file rather than piped, so that `report` runs in
+# DL010 — links must resolve inside the repo. Findings go to a file, not a pipe, so `report` runs in
 # this shell and its counts reach the summary and the exit code.
 : > "$TMPDIR_LINT/dl010"
 while IFS= read -r file; do
@@ -182,13 +169,8 @@ while IFS=$'\t' read -r f ln len; do
   report DL011 "$f" "$ln" "$len-line comment block; if an operator would follow it as a procedure it is a runbook, not a comment" "" DL011
 done < "$TMPDIR_LINT/dl011"
 
-# ---------------------------------------------------------------------------
-# Structural markdown hygiene. npx is this script's only runtime dependency.
-# Markdown in scope means markdownlint is enabled, so a missing npx fails the
-# run instead of skipping the checks. That holds in every mode: warn mode
-# ratchets per-file findings, and a runner without npx is an environment
-# fault, not a finding. With no markdown in scope markdownlint is off.
-# ---------------------------------------------------------------------------
+# Structural markdown hygiene. Markdown in scope needs npx: a missing npx fails in every mode
+# (an environment fault, not a finding). With no markdown in scope markdownlint is off.
 if [ -s "$MD_FILES" ] && ! command -v npx >/dev/null 2>&1; then
   echo "docs-lint: npx is not on PATH, so markdownlint cannot run and the structural markdown checks were not performed. Put npx on the runner's PATH; this run fails rather than skip them."
   FAILED=1

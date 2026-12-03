@@ -98,9 +98,8 @@ def _check_summary(
 ) -> str | None:
     """Why the change summary cannot be squared with the listed steps, or None.
 
-    The summary may count fewer changes than are listed (a replace is several steps),
-    never more (a change that is not listed cannot be judged) and never none while
-    a changing step is listed. A `read` count is the clean reads, which are not changes."""
+    It may count fewer changes than are listed (a replace is several steps), never more, and never none
+    while a changing step is listed. A `read` count is the clean reads, which are not changes."""
     summary = shared._as_dict(doc.get("changeSummary"), "preview-shape")
     for value in summary.values():
         shared._require(shared._is_count(value), "preview-shape")

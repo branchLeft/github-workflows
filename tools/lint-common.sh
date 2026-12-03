@@ -13,12 +13,8 @@ lint_common_init() {
   cd "$REPO_ROOT" || return 2
 
   TMPDIR_LINT=$(mktemp -d) || return 2
-  # The EXIT trap is deliberately NOT set here: a trap on EXIT registered
-  # inside a function is torn down the moment that function returns in at
-  # least one shell this runs under, deleting TMPDIR_LINT before a single
-  # file has been scanned. The caller sets it, at its own top level,
-  # immediately after this call returns -- `trap ... EXIT` at a script's own
-  # top level is unambiguous everywhere.
+  # The EXIT trap is not set here: a trap registered inside a function can be torn down on return,
+  # deleting TMPDIR_LINT before a file is scanned. The caller sets `trap ... EXIT` at its top level.
   return 0
 }
 
@@ -27,11 +23,8 @@ lint_common_init() {
 # passed in (how pre-commit invokes a check) or the full tracked tree.
 # ---------------------------------------------------------------------------
 lint_all_files() { # file... (may be zero args)
-  # Bash 3.2 (macOS's shipped /bin/bash) treats "${arr[@]}" on a zero-element
-  # array as an unbound-variable reference under `set -u` -- the callers of
-  # this function guard the expansion with ${#FILES_FROM_ARGS[@]} before
-  # ever passing it here, so "$#" being 0 is the normal whole-tree case, not
-  # a broken call.
+  # Bash 3.2 treats "${arr[@]}" on an empty array as unbound under `set -u`; callers guard it,
+  # so "$#" of 0 is the normal whole-tree case.
   ALL_FILES="$TMPDIR_LINT/all"
   if [ "$#" -gt 0 ]; then
     printf '%s\n' "$@" > "$ALL_FILES"
@@ -94,12 +87,8 @@ lint_classify_files() {
   HTML_FILES="$TMPDIR_LINT/html"
 }
 
-# ---------------------------------------------------------------------------
-# Exemption tier 1: a path glob in an ignorefile.
-#   glob<TAB>RULE_IDS<TAB># reason
-# `*` matches across directory separators, so `templates/*` covers nested
-# paths. `ALL` exempts every rule for that path.
-# ---------------------------------------------------------------------------
+# Exemption tier 1: a path glob in an ignorefile (glob<TAB>RULE_IDS<TAB># reason).
+# `*` crosses directory separators; `ALL` exempts every rule for that path.
 is_exempt() { # ignorefile path rule -> 0 if exempt
   local ignorefile="$1" path="$2" rule="$3" glob rules line
   [ -f "$ignorefile" ] || return 1
@@ -121,11 +110,8 @@ is_exempt() { # ignorefile path rule -> 0 if exempt
   return 1
 }
 
-# ---------------------------------------------------------------------------
-# Exemption tier 2: inline suppression on the preceding line. The rule id and
-# a reason are both mandatory; a bare disable is itself reported by the
-# caller's own <PREFIX>000 rule (see check_malformed_suppression below).
-# ---------------------------------------------------------------------------
+# Exemption tier 2: inline suppression on the preceding line. Rule id and reason are both mandatory;
+# a bare disable is reported by the caller's <PREFIX>000 rule (check_malformed_suppression).
 is_disabled() { # prefix file line rule -> 0 if suppressed
   local prefix="$1" file="$2" ln="$3" rule="$4" prev
   [ "$ln" -gt 1 ] || return 1
@@ -152,11 +138,7 @@ check_malformed_suppression() { # zero-rule prefix rule-id-ere file-list
   done < "$list"
 }
 
-# ---------------------------------------------------------------------------
-# Scannable line extraction. Every extractor preserves the file's own line
-# numbers (blanking rather than deleting), so a report's line number always
-# points at the real source line.
-# ---------------------------------------------------------------------------
+# Scannable line extraction. Extractors blank rather than delete, so a report's line number is the real one.
 
 # Markdown with fenced code blocks blanked, so a rule never fires on a sample
 # command or an example of the thing it forbids.
@@ -182,15 +164,8 @@ raw_scannable() {
   cat "$1"
 }
 
-# The inverse of md_scannable: everything BLANKED except the content of a
-# fenced code block whose language is a shell/command dialect
-# (bash/sh/shell/console). For a rule about a copy-pasteable command -- an
-# unsubstituted placeholder -- prose and non-command fences are structurally
-# out of scope, the opposite of a concrete-value rule that must read
-# everything. Language detection takes the fence's first info-string word,
-# lowercased; an untagged fence is NOT a command fence here (unlike a reply
-# guard's own convention) because a runbook's copy-pasteable blocks are
-# consistently tagged in this estate's own measured corpus.
+# Inverse of md_scannable: everything blanked except fenced blocks tagged bash/sh/shell/console.
+# Untagged fences are not command fences: a runbook's copy-pasteable blocks are consistently tagged.
 command_fence_scannable() {
   awk '
     /^[[:space:]]*(```|~~~)/ {
@@ -240,14 +215,9 @@ report() { # rule file line message matched-text advisory(optional: non-empty = 
   fi
 }
 
-# Blank every span an ERE ($2) matches out of text ($1), replacing each with
-# spaces of the same length so match offsets earlier in the same line stay
-# valid. Blanking by position (not by searching for the matched text again)
-# matters: a text-search removal can strip the wrong occurrence of that text
-# (e.g. blanking "S3" must never eat the "S3" inside "S30"). LC_ALL=C is
-# forced so grep's byte offsets and bash's substring indexing agree on
-# multibyte content -- under a UTF-8 locale they diverge (grep counts bytes,
-# bash counts characters) and offsets silently misalign.
+# Blank every span an ERE ($2) matches out of text ($1), by position, to the same length.
+# Blanking by text can strip the wrong occurrence ("S3" must not eat the one in "S30").
+# LC_ALL=C is forced: under UTF-8, grep counts bytes and bash counts characters, and offsets misalign.
 blank_spans() { # text except ci(optional: "1" = case-insensitive) -> blanked text on stdout
   local text="$1" except="$2" ci="${3:-}" reduced off span len flags="-boE"
   export LC_ALL=C
@@ -261,11 +231,8 @@ blank_spans() { # text except ci(optional: "1" = case-insensitive) -> blanked te
   printf '%s' "$reduced"
 }
 
-# rule, file-list, match-ere, except-ere (or ""), extractor, message,
-# advisory ("1" = never fails, only a notice: mirrors docs-lint's DL011),
-# ci ("1" = case-insensitive match and except -- docs-lint's own rules stay
-# case-sensitive by design (see docs-lint.sh's DL001 comment), so this
-# defaults off rather than changing existing behavior).
+# rule, file-list, match-ere, except-ere (or ""), extractor, message, advisory ("1" = notice only, as DL011),
+# ci ("1" = case-insensitive; off by default, as docs-lint's own rules are case-sensitive).
 run_rule() {
   local rule="$1" list="$2" match="$3" except="$4" extractor="$5" msg="$6" advisory="${7:-}" ci="${8:-}"
   local file scan hits ln text reduced mflags="-nE" qflags="-qE"
@@ -329,11 +296,8 @@ lint_summary_and_exit() { # label
   exit 0
 }
 
-# Test-only escape hatch, mirroring docs-lint.sh's own: a caller can
-# `CHECK_SOURCE_ONLY=1 source <check>.sh` to load every function and pattern
-# constant without scanning a file, so a test file can call blank_spans (or
-# any other shared function) directly against the real production code
-# instead of a reimplementation that could drift from it.
+# Test-only escape hatch, as docs-lint.sh's: `CHECK_SOURCE_ONLY=1 source <check>.sh` loads every function
+# without scanning, so tests call the real production code rather than a copy that could drift.
 lint_source_only() {
   [ "${CHECK_SOURCE_ONLY:-0}" = "1" ]
 }

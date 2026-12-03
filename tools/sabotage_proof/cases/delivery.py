@@ -213,12 +213,8 @@ CASES: list[Case] = [
         [
             Edit(
                 GATED_APPLY,
-                """    needs: [discover]
-    if: >-
-      ${{ !cancelled()""",
-                """    needs: [discover, lint, shard]
-    if: >-
-      ${{ !cancelled()""",
+                "    needs: [discover]\n    if: >-\n      ${{ !cancelled()",
+                "    needs: [discover, lint, shard]\n    if: >-\n      ${{ !cancelled()",
             ),
         ],
         [STRUCTURE("test_the_plan_job_runs_only_for_delivery_and_starts_beside_lint_and_the_shards")],

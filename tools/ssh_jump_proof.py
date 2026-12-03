@@ -1,10 +1,6 @@
-"""Proof, on real sshd, that the ssh-check-hosts jump hop works and its lock holds.
-Gateway sshd on 127.0.0.2, target on 127.0.0.3, both port 22 (the action's inputs carry no port).
-The second hop adds a second gateway on 127.0.0.5 and a target behind it on 127.0.0.6, each with
-authorized_keys files of its own, as separate hosts have.
-Runs the action's validate, check and report steps as written, with real ssh, and asserts the logs.
-Needs root: re-runs itself under sudo, and removes every process, user and file it made on any exit.
-Exit: 0 every assertion held, 1 one failed, 2 setup failed. Run: python3 tools/ssh_jump_proof.py
+"""Proof, on real sshd, that the ssh-check-hosts jump hop works and its lock holds (two-hop topology in the code).
+Needs root (re-runs under sudo) and removes all it creates on exit. Run: python3 tools/ssh_jump_proof.py
+Exit: 0 every assertion held, 1 one failed, 2 setup failed.
 """
 
 from __future__ import annotations
@@ -307,9 +303,7 @@ def _mapping(value: object, what: str) -> dict[str, object]:
 def load_action(path: Path) -> tuple[dict[str, str], list[ActionStep]]:
     """Return the default of every input and the run steps of the action, as written in the file.
 
-    Raises:
-        ActionFormatError: the file is not the composite action shape this proof reads.
-    """
+    Raises ActionFormatError if the file is not the composite action shape this proof reads."""
     document = _mapping(yaml.safe_load(path.read_text(encoding="utf-8")), "the action")
     defaults = {
         name: str(_mapping(spec, f"input {name}").get("default", ""))
@@ -334,9 +328,7 @@ def load_action(path: Path) -> tuple[dict[str, str], list[ActionStep]]:
 def run_command(argv: Sequence[str], stdin_text: str = "", timeout_seconds: int = 120) -> CommandResult:
     """Run one command to its end and return what it printed.
 
-    Raises:
-        SetupError: the command did not end within the time.
-    """
+    Raises SetupError if the command does not end within the time."""
     try:
         completed = subprocess.run(
             list(argv), input=stdin_text, capture_output=True, text=True, timeout=timeout_seconds, check=False
@@ -349,9 +341,7 @@ def run_command(argv: Sequence[str], stdin_text: str = "", timeout_seconds: int 
 def run_checked(argv: Sequence[str]) -> str:
     """Run a setup command and return its standard output.
 
-    Raises:
-        SetupError: the command ended with a non-zero status.
-    """
+    Raises SetupError if the command ends with a non-zero status."""
     result = run_command(argv)
     if result.exit_status != 0:
         raise SetupError(f"{' '.join(argv[:2])} failed with status {result.exit_status}: {result.stderr.strip()}")
@@ -427,9 +417,7 @@ def start_server(
 ) -> Server:
     """Start one sshd in the foreground of a child process and wait until it accepts connections.
 
-    keys_directory holds the authorized_keys.<account> files this server reads; a server of its own host has
-    its own, so a key installed on one host is not accepted by another.
-    """
+    Each host reads its own keys_directory, so a key installed on one host is not accepted by another."""
     ensure_port_free(address)
     config_path = directory / f"sshd_{name}.conf"
     log_path = directory / f"sshd_{name}.log"
@@ -469,9 +457,7 @@ def write_gateway_accounts(directory: Path, fixture_keys: KeyPair) -> None:
 def proof_fixture() -> Iterator[Fixture]:
     """Build the whole proof environment, and tear it down on every way out.
 
-    Raises:
-        SetupError: a tool, a port, an account or a server is not as the proof needs it.
-    """
+    Raises SetupError if a tool, port, account or server is not as the proof needs it."""
     try:
         pwd.getpwnam("sshd")
     except KeyError as error:
@@ -569,9 +555,7 @@ def run_action(
 ) -> ActionRun:
     """Run the validate, check and report steps of the action, as written, against the servers.
 
-    hosts defaults to the one target. jump2 sets the second hop's host and key; jump2_hosts is the list sent
-    through it.
-    """
+    hosts defaults to the one target; jump2 sets the second hop's host and key, and jump2_hosts is sent through it."""
     defaults, steps = load_action(ACTION)
     runner_temp = fixture.directory / "runs" / name
     runner_temp.mkdir(parents=True)

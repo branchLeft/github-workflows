@@ -265,19 +265,9 @@ def _is_empty(value: object) -> bool:
 
 
 def _mismatches(first: object, second: object, secrets: bool = False, grown: bool = False) -> Iterator[tuple[tuple[str, ...], object, object]]:
-    """Every place `first` and `second` differ, as (path, first's value, second's value); a side that
-    lacks the key or element is `ABSENT`. The one comparison behind `_same_value` and the paths that
-    `_output_report` names. JSON equality by type and value: a boolean is never a number, a null never
-    an absent key, a key order or a number's spelling never a difference. With `secrets`, a plan secret
-    facing a secret or the preview's placeholder is skipped; a secret against a plain value, or a
-    placeholder against one, differs. `grown` reads `first` as the preview's new output of an object
-    exported whole, `second` as the old one, and skips what the preview cannot know of a resource it
-    plans no step for (nothing is applied to it; any real change is its own step, which is counted
-    elsewhere): a nested value that is the plan's unknown sentinel, whatever the old side holds, and a
-    key the old side holds as an empty value that the new side lacks (the preview omits a null, an
-    empty string or an empty list that state stores). A known value that differs, a key only the new
-    side holds with a known value, a key the new side lost that was not empty, and an unknown as the
-    whole value (path empty) all still differ."""
+    """Every place `first` and `second` differ, as (path, first's value, second's value); ABSENT if missing.
+    JSON equality by type and value. With `secrets`, a secret facing a placeholder is skipped. With
+    `grown`, the preview's unknown sentinels and omitted empty values are not differences."""
     pending: list[tuple[tuple[str, ...], object, object]] = [((), first, second)]
     while pending:
         path, a, b = pending.pop()
@@ -394,10 +384,8 @@ def _same_step_differs(urn: Urn, step: dict[str, object]) -> bool:
 def _is_clean_read(op: str, urn: Urn, step: dict[str, object]) -> bool:
     """Whether a step is the read of a StackReference, which changes nothing.
 
-    A StackReference is read on every run to resolve another stack's outputs: it creates,
-    updates and deletes nothing, in this stack or the other. Only that type, and only the
-    shape a real preview gives it, counts: any other `read`, or a StackReference step that
-    carries a diff, a flag, an odd key or a type that is not its URN's, is a change."""
+    A StackReference is read on every run and creates, updates or deletes nothing. Only that type, in
+    the shape a real preview gives it, counts; a step with a diff, a flag or an odd key is a change."""
     if op != READ or urn.type != STACK_REFERENCE_TYPE:
         return False
     _check_keys(step, STEP_KEYS, "preview-shape", "preview step")
@@ -617,10 +605,8 @@ def _structured_aliases_are_clean(goal: dict[str, object]) -> bool:
 def _goal_agrees_with_preview(goal: dict[str, object], state: dict[str, object]) -> bool:
     """Where the preview lists the resource, the goal says what its new state says.
 
-    The preview's old and new state already agree (a `same` step that differs is a
-    change), so a goal that matches the new state matches the old one: `protect` and
-    `dependencies` are held to the stored values here, which is the owner's
-    "unchanged" test for the keys the preview can show."""
+    The old and new state agree, so a goal matching the new state matches the old one; `protect` and
+    `dependencies` are held to the stored values (the owner's "unchanged" test)."""
     return (
         bool(goal.get("custom", False)) == bool(state.get("custom", False))
         and goal.get("parent") == state.get("parent")
@@ -712,8 +698,7 @@ def _root_diff_keys(diff: object, old_outputs: dict[str, object]) -> set[str]:
 def _root_output_differences(state: object, old_outputs: dict[str, object]) -> list[str]:
     """Plain keys of the root's plan state that differ from the preview's old outputs, sorted.
 
-    A secret is skipped (ciphertext in the plan, a placeholder in the preview); a key
-    on one side only is the output diff's to report; a nested key of unknown value that
+    A secret is skipped; a key on one side only is the output diff's to report; an unknown nested value
     the old output lacks is not a difference (`_same_value`, `grown`)."""
     new_outputs = state if isinstance(state, dict) else {}
     shared = new_outputs.keys() & old_outputs.keys()

@@ -406,11 +406,9 @@ def check_pair(jobs: dict[str, list[str]], plan: str, apply: str, verdict: str, 
 
 
 def parse_required_operands(raw: str) -> list[str]:
-    """The operands the input names, one per line, whitespace folded, blank lines
-    dropped. An empty value gives none, which switches the check off.
+    """The operands the input names, one per line; blank lines dropped. Empty gives none.
 
-    Raises:
-        Unreadable: a line holds a top-level `&&`, so it names two operands.
+    Raises Unreadable on a top-level `&&` (that line names two operands).
     """
     operands = []
     for line in raw.splitlines():

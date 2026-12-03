@@ -1,9 +1,6 @@
-"""Import an action's hyphenated script by path, for that action's tests.
+"""Import an action's hyphenated script by path, for its tests.
 
-Shared by the action tests under .github/actions/. A script's filename has hyphens, so
-it is not a legal module name for a plain import. When the named environment variable is
-set, the tests load the script at that path instead: that is how a sabotage test breaks a
-copy of the script and not the original.
+Hyphens make the filename an illegal module name. A named env var, when set, points at a sabotage copy.
 """
 
 from __future__ import annotations
@@ -23,9 +20,7 @@ def load_script(
     env_var: Optional[str] = None,
     register: bool = False,
 ) -> ModuleType:
-    """Load `script` from the directory `here` as module `module_name`.
-
-    `env_var`, when set and present in the environment, names the path to load instead.
+    """Load `script` from `here` as `module_name`; `env_var`, when set, names the path to load instead.
     `register` also puts the module in sys.modules, for tests that patch through it.
     """
     override = os.environ.get(env_var) if env_var else None

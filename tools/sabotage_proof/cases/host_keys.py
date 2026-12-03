@@ -1,8 +1,6 @@
-"""Per-host keys: the same break is made in the action (the plan side) and in the apply step, each with its own red test.
+"""Per-host keys: one break in the action (plan side), one in the apply step, each with its own red test.
 
-A table of near-identical cases is built here rather than written out twice. Each edit
-is a fragment found exactly once in its file, so a change to the text makes the case fail
-to apply, not pass.
+Edits are fragments found exactly once in their file, so a changed text fails to apply rather than pass.
 """
 
 from __future__ import annotations
