@@ -139,14 +139,14 @@ CASES: list[Case] = [
                     r"""
                     *" $i "*) ;;
                     *)
-                      printf 'Host %s: skipped""",
+                      # The plan's note for this host""",
                     14,
                 ),
                 indented(
                     r"""
                     *) ;;
                     *)
-                      printf 'Host %s: skipped""",
+                      # The plan's note for this host""",
                     14,
                 ),
             ),
