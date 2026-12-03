@@ -149,10 +149,7 @@ printf '%s\\n' "$GH_HEAD"
 
 # Answers by the API path, as `gh api PATH [--jq EXPR]` does: the run record from
 # run.json (exit code in gh.exit), and a tag or a commit of the shared repository
-# from tag.* or commit.* (out, err, exit). On failure, like gh, it prints the
-# response body on stdout and the message on stderr. A tag read with no fixture
-# or an unknown path exits 98, so a test never passes on an answer it did not
-# set. A commit read with no fixture answers as a commit of that id.
+# See test_ansible_gated_apply.comments.md, block 9.
 RECORD_GH_STUB = """#!/usr/bin/env bash
 echo "$*" >> "$STUB_DIR/gh.log"
 [ "$1" = api ] || exit 98
@@ -1116,9 +1113,7 @@ class StructureTests(unittest.TestCase):
         # A job that hits timeout-minutes reports `cancelled` to the job that needs it
         # (measured: https://github.com/branchLeft/github-workflows/actions/runs/39514617371),
         # so the condition has to name both results or a timeout ends silently.
-        # The whole condition is compared, not each term: a term joined by || would
-        # pass a per-term assertIn, and an alert that fires after a refused guard
-        # is a control failing open.
+        # See test_ansible_gated_apply.comments.md, block 10.
         self.assertEqual(
             condition,
             "always() "
@@ -3715,10 +3710,8 @@ TWO_HOP_CHAIN = f"{JUMP_ALIAS},{JUMP2_ALIAS}"
 JUMP2_FILES = ("id", "known_hosts", "jump_id", "jump_config", "jump2_id")
 
 # The stand-in for ssh that knows the network. A host behind the second gateway
-# (host-three) is reached only by the chain of both hops; every other host only by
-# the first hop alone, because the second gateway permits nothing else. Any other
-# chain exits 255, as ssh does when a gateway refuses the destination, and each
-# call that goes through the second gateway is written to gateway2.log.
+# (host-three) is reached only by the chain of both hops. See
+# test_ansible_gated_apply.comments.md, block 11.
 TOPOLOGY = """
 chain=""
 for argument in "$@"; do
@@ -4349,9 +4342,7 @@ WRONG_KEY = "-----BEGIN FAKE KEY-----\nFAKE_WRONG_KEY_BODY_LINE_ONE_9999999999\n
 
 # The stand-in for ssh that knows which key each host trusts: a call whose identity
 # file holds another key than the host's `<dest>.authorised` exits 255, as ssh does
-# when a host refuses the key. For every call it records the content of the identity
-# file it was given (`<dest>.key.<n>`), the file's name (`<dest>.identity.<n>`), how
-# many -i options the call had, and the mode of every key file the step has made.
+# when a host refuses the key. See test_ansible_gated_apply.comments.md, block 12.
 HOSTKEY_SSH_STUB = """#!/usr/bin/env bash
 set -eu
 cat > /dev/null
@@ -6316,8 +6307,7 @@ def alert_env(**changes: str) -> dict[str, str]:
 class LookResultsTests(unittest.TestCase):
     """The judge's look regex accepts every result the program can print, and no other (tools/look-results.json).
 
-    The list is derived by tools/look_results.py from shared-infra's pull_trigger.py at the sha the file names.
-    A run with LOOK_PROGRAM set to that file also checks the committed list against the program.
+    See test_ansible_gated_apply.comments.md, block 13.
     """
 
     NAME = "pull-trigger-program-example"
@@ -6644,8 +6634,7 @@ class ShardDiscoveryTests(unittest.TestCase):
     def discover_with_links(self, links: dict[str, str], files: dict[str, str]) -> Result:
         """Run the step on a project with one role, `alpha`, and a tree `ext` beside the Ansible directory.
 
-        `files` maps a path under the sandbox to its text. `links` maps a path under the Ansible directory to a
-        target path under the sandbox, and each link is made after the files, so a link can point into `ext`.
+        See test_ansible_gated_apply.comments.md, block 14.
         """
         sandbox = Sandbox(self)
         ansible = sandbox.dir / "ansible"

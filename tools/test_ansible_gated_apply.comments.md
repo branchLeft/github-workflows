@@ -99,3 +99,65 @@ The source keeps the first lines of each long comment block and points here.
 # writes) and feed them to a model of that rule, so "a push to main does not cancel a delivery in flight"
 # is shown by running the rule, not by pinning a spelling.
 ```
+
+## Block 9 (source lines 150-155)
+
+```text
+# Answers by the API path, as `gh api PATH [--jq EXPR]` does: the run record from
+# run.json (exit code in gh.exit), and a tag or a commit of the shared repository
+# from tag.* or commit.* (out, err, exit). On failure, like gh, it prints the
+# response body on stdout and the message on stderr. A tag read with no fixture
+# or an unknown path exits 98, so a test never passes on an answer it did not
+# set. A commit read with no fixture answers as a commit of that id.
+```
+
+## Block 10 (source lines 1113-1118)
+
+```text
+# A job that hits timeout-minutes reports `cancelled` to the job that needs it
+# (measured: https://github.com/branchLeft/github-workflows/actions/runs/39514617371),
+# so the condition has to name both results or a timeout ends silently.
+# The whole condition is compared, not each term: a term joined by || would
+# pass a per-term assertIn, and an alert that fires after a refused guard
+# is a control failing open.
+```
+
+## Block 12 (source lines 4343-4347)
+
+```text
+# The stand-in for ssh that knows which key each host trusts: a call whose identity
+# file holds another key than the host's `<dest>.authorised` exits 255, as ssh does
+# when a host refuses the key. For every call it records the content of the identity
+# file it was given (`<dest>.key.<n>`), the file's name (`<dest>.identity.<n>`), how
+# many -i options the call had, and the mode of every key file the step has made.
+```
+
+## Block 13 (source lines 6308-6312)
+
+```text
+    """The judge's look regex accepts every result the program can print, and no other (tools/look-results.json).
+
+    The list is derived by tools/look_results.py from shared-infra's pull_trigger.py at the sha the file names.
+    A run with LOOK_PROGRAM set to that file also checks the committed list against the program.
+    """
+```
+
+## Block 14 (source lines 6635-6639)
+
+```text
+    """Run the step on a project with one role, `alpha`, and a tree `ext` beside the Ansible directory.
+
+    `files` maps a path under the sandbox to its text. `links` maps a path under the Ansible directory to a
+    target path under the sandbox, and each link is made after the files, so a link can point into `ext`.
+    """
+```
+
+## Block 11 (source lines 3712-3716)
+
+```text
+# The stand-in for ssh that knows the network. A host behind the second gateway
+# (host-three) is reached only by the chain of both hops; every other host only by
+# the first hop alone, because the second gateway permits nothing else. Any other
+# chain exits 255, as ssh does when a gateway refuses the destination, and each
+# call that goes through the second gateway is written to gateway2.log.
+```
