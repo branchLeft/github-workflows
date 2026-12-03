@@ -234,7 +234,7 @@ class OutputOnlyTests(VerdictCase):
 
 
 class UnknownAddedOutputTests(VerdictCase):
-    """A stack that exports a resource object whole (the hosts stack's `app1`) is a no-op, not a
+    """A stack that exports a resource object whole (the hosts stack's `<app>`) is a no-op, not a
     change, when the preview only adds provider-computed keys as unknown: it adds them on every run,
     See test_plan_has_changes.comments.md, block 2.
     """

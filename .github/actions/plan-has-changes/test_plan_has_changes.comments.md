@@ -19,7 +19,7 @@ The source keeps the first lines of each long comment block and points here.
 ## Block 2 (source lines 237-241)
 
 ```text
-    """A stack that exports a resource object whole (the hosts stack's `app1`) is a no-op, not a
+    """A stack that exports a resource object whole (the hosts stack's `<app>`) is a no-op, not a
     change, when the preview only adds provider-computed keys as unknown: it adds them on every run,
     as state never holds them. Fixtures are the structure seen in the hosts apply preview (keys and
     kinds, every value a stand-in); the old script counts them as `output-changed` with count 2, the
