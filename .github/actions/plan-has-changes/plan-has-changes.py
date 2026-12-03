@@ -267,17 +267,8 @@ def _is_empty(value: object) -> bool:
 def _mismatches(first: object, second: object, secrets: bool = False, grown: bool = False) -> Iterator[tuple[tuple[str, ...], object, object]]:
     """Every place `first` and `second` differ, as (path, first's value, second's value); a side that
     lacks the key or element is `ABSENT`. The one comparison behind `_same_value` and the paths that
-    `_output_report` names. JSON equality by type and value: a boolean is never a number, a null never
-    an absent key, a key order or a number's spelling never a difference. With `secrets`, a plan secret
-    facing a secret or the preview's placeholder is skipped; a secret against a plain value, or a
-    placeholder against one, differs. `grown` reads `first` as the preview's new output of an object
-    exported whole, `second` as the old one, and skips what the preview cannot know of a resource it
-    plans no step for (nothing is applied to it; any real change is its own step, which is counted
-    elsewhere): a nested value that is the plan's unknown sentinel, whatever the old side holds, and a
-    key the old side holds as an empty value that the new side lacks (the preview omits a null, an
-    empty string or an empty list that state stores). A known value that differs, a key only the new
-    side holds with a known value, a key the new side lost that was not empty, and an unknown as the
-    whole value (path empty) all still differ."""
+    See plan-has-changes.comments.md, block 3.
+    """
     pending: list[tuple[tuple[str, ...], object, object]] = [((), first, second)]
     while pending:
         path, a, b = pending.pop()
@@ -708,9 +699,8 @@ def _root_diff_keys(diff: object, old_outputs: dict[str, object]) -> set[str]:
 def _root_output_differences(state: object, old_outputs: dict[str, object]) -> list[str]:
     """Plain keys of the root's plan state that differ from the preview's old outputs, sorted.
 
-    A secret is skipped (ciphertext in the plan, a placeholder in the preview); a key
-    on one side only is the output diff's to report; a nested key of unknown value that
-    the old output lacks is not a difference (`_same_value`, `grown`)."""
+    See plan-has-changes.comments.md, block 4.
+    """
     new_outputs = state if isinstance(state, dict) else {}
     shared = new_outputs.keys() & old_outputs.keys()
     return sorted(
