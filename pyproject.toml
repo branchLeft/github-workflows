@@ -1,0 +1,6 @@
+# Declares the minimum Python for the Python in this repo (PY-3). The scripts
+# run on the ubuntu-24.04 runner Python, which is 3.12.
+[project]
+name = "github-workflows-tools"
+version = "0.0.0"
+requires-python = ">=3.12"
