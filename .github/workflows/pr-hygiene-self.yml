@@ -23,5 +23,15 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Install the pinned type checker
+        run: |
+          set -euo pipefail
+          python3 -m venv "$RUNNER_TEMP/mypy-venv"
+          "$RUNNER_TEMP/mypy-venv/bin/pip" install --quiet --disable-pip-version-check mypy==1.13.0
+
+      - name: Type-check the checker and its tests
+        run: |
+          "$RUNNER_TEMP/mypy-venv/bin/mypy" --strict tools/pr_hygiene.py tools/test_pr_hygiene.py
+
       - name: Run the pr-hygiene unit tests
         run: python3 tools/test_pr_hygiene.py
