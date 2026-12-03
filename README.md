@@ -193,7 +193,9 @@ secrets, so it is refused the same way.
 The script is [`tools/pr_hygiene.py`](tools/pr_hygiene.py), stdlib only, typed
 and checked with `mypy --strict`, with its unit tests in
 [`tools/test_pr_hygiene.py`](tools/test_pr_hygiene.py), both run by
-`pr-hygiene-self.yml`. The checker is the revision the caller's base commit
+`pr-hygiene-self.yml`. The script reads `GH_TOKEN`, `ISSUES_READ_TOKEN` (optional, else `GH_TOKEN`),
+`GITHUB_REPOSITORY` and `GITHUB_EVENT_PATH`. It exits 0 on pass, 1 on fail and 2
+on refusal, and a refusal is never a pass. The checker is the revision the caller's base commit
 pins, so a pull request cannot choose it. The workflow reads only the caller's
 `.github/workflows` at the base commit, never the pull request's code, and never
 puts the title, body or labels into a shell; the script reads them from the API.

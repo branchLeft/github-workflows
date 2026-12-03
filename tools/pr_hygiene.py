@@ -1,32 +1,9 @@
 #!/usr/bin/env python3
-"""The two pull-request hygiene checks: the issue named, and no owner decision.
+"""Two pull-request hygiene checks: names-issue and owner-decision-label.
 
-    names-issue           the title or body names a branchLeft/workspace issue
-                          as a trailer (`Refs` or a closing word), and that
-                          issue exists and is not a pull request
-    owner-decision-label  the pull request carries no owner-decision label
-
-Both mirror the workspace's merge gates 9 and 7 in
-`.claude/hooks/programme_merge.py`, and the trailer parser is a port of
-`.claude/hooks/ties.py`. Where this file and those disagree, theirs is the
-rule and this file is the bug.
-
-The pull request is read live from the REST API, not from the event payload:
-a label added or removed after the run started must be seen, as the merge
-gate sees it. The title and body are data. They never reach a shell, and
-nothing here is evaluated.
-
-Environment:
-
-    GH_TOKEN            a token that reads the pull request (github.token)
-    ISSUES_READ_TOKEN   optional; a token that reads branchLeft/workspace
-                        issues. Falls back to GH_TOKEN, which reads the
-                        workspace only from inside it.
-    GITHUB_REPOSITORY   owner/repo of the pull request (set by the runner)
-    GITHUB_EVENT_PATH   the event payload, read for the pull request number
-
-Exit status: 0 pass, 1 the check failed, 2 refused: an input was missing or
-an answer could not be read. A refusal is never a pass.
+They mirror the workspace merge gates 9 and 7. The README's pr-hygiene section
+states the rules, the environment and the exit codes. Exit 0 passes, 1 fails,
+2 refuses; a refusal is never a pass.
 """
 
 from __future__ import annotations
