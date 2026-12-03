@@ -18,6 +18,16 @@ updates:
       - dependencies
       - github-actions
 
+  # The Python project declared by the root pyproject.toml (its requires-python).
+  - package-ecosystem: pip
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+    open-pull-requests-limit: 5
+    labels:
+      - dependencies
+
   # The hash lock of the Ansible tools the self-test fixture installs. The `uv`
   # ecosystem recompiles a `uv pip compile` lock from requirements.in; `pip`
   # would run pip-compile, which cannot write a universal lock.
