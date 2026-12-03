@@ -1,44 +1,9 @@
 name: pr-hygiene (reusable)
 
-# Two required checks on a pull request, callable from any branchLeft-owned
-# repo via `workflow_call`:
-#
-#   names-issue           the title or body names a branchLeft/workspace issue as
-#                         a trailer (Refs, or a closing word), and that issue
-#                         exists and is not a pull request
-#   owner-decision-label  the pull request carries no owner-decision label
-#                         (needs-rob-judgment, owner:decision)
-#
-# These mirror the workspace merge gates 9 and 7 (.claude/hooks/programme_merge.py)
-# and tools/pr_hygiene.py holds the one rule. A caller job whose id is
-# `pr-hygiene` reports the checks as `pr-hygiene / names-issue` and
-# `pr-hygiene / owner-decision-label`.
-#
-# Which checker runs is decided by the caller's base commit, never by the pull
-# request. Each job reads the caller's .github/workflows at the base commit to
-# find the one revision of this repository it pins, then checks that revision
-# out. Nothing from the pull request's checkout is read or run; the pull
-# request's title, body and labels are read live from the REST API by the
-# script; and no `${{ }}` expression from the pull request reaches a shell.
-# Safe under `pull_request_target`.
-#
-# Uses only actions/checkout plus `run:` steps, so it passes under
-# `allowed_actions: selected` without any per-repo allow-list change.
-#
-# Caller usage (in the target repo):
-#
-#   on:
-#     pull_request:
-#       types: [opened, edited, reopened, synchronize, labeled, unlabeled]
-#   jobs:
-#     pr-hygiene:
-#       uses: branchLeft/github-workflows/.github/workflows/pr-hygiene.yml@vX.Y.Z
-#       secrets:
-#         issues_read_token: ${{ secrets.ISSUES_READ_TOKEN }}   # see below
-#
-# `issues_read_token` is needed only where names-issue is run outside the
-# workspace: it must read branchLeft/workspace issues. Without it, a pull
-# request that names a workspace issue is refused, never passed.
+# Two required checks on a pull request: names-issue and owner-decision-label.
+# They mirror the workspace merge gates 9 and 7. Caller usage, the secret, and
+# the safety notes are in README.md (the pr-hygiene.yml section); the rule is in
+# tools/pr_hygiene.py. Safe under `pull_request_target`.
 
 on:
   workflow_call:
