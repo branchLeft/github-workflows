@@ -31,7 +31,10 @@ jobs:
 
       - name: Type-check the checker and its tests
         run: |
-          "$RUNNER_TEMP/mypy-venv/bin/mypy" --strict tools/pr_hygiene.py tools/test_pr_hygiene.py
+          "$RUNNER_TEMP/mypy-venv/bin/mypy" --strict tools/pr_hygiene.py tools/test_pr_hygiene.py tools/test_pr_hygiene_sabotage.py
 
       - name: Run the pr-hygiene unit tests
         run: python3 tools/test_pr_hygiene.py
+
+      - name: Prove each guard goes red when broken, and the intact gate is green
+        run: python3 tools/test_pr_hygiene_sabotage.py
