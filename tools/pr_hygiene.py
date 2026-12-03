@@ -14,7 +14,8 @@ import re
 import sys
 import urllib.request
 from dataclasses import dataclass
-from typing import Callable, Dict, List, Optional, Set, Tuple
+from email.message import Message
+from typing import IO, Callable, Dict, List, Optional, Set, Tuple
 
 CHECKS = ("names-issue", "owner-decision-label")
 API = "https://api.github.com"
@@ -156,16 +157,29 @@ def owner_decision_verdict(labels: List[str]) -> Verdict:
 
 # --- reads from GitHub ------------------------------------------------------
 
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    """A redirect is refused, never followed: urllib would resend the Authorization
+    header to whatever host the redirect names. The refusal surfaces as an HTTPError,
+    which fetch_json reads as None."""
+
+    def redirect_request(self, req: urllib.request.Request, fp: IO[bytes], code: int,
+                         msg: str, headers: Message, newurl: str) -> None:
+        return None
+
+
+_OPENER = urllib.request.build_opener(_NoRedirect())
+
+
 def fetch_json(url: str, token: str) -> Optional[object]:
-    """GET `url` as JSON with `token`. Any failure is None. The token is never
-    printed, and a failed read is never a pass."""
+    """GET `url` as JSON with `token`. Any failure is None, a redirect included. The
+    token is never printed, and a failed read is never a pass."""
     request = urllib.request.Request(url, headers={
         "Authorization": "Bearer " + token,
         "Accept": "application/vnd.github+json",
         "X-GitHub-Api-Version": "2022-11-28",
     })
     try:
-        with urllib.request.urlopen(request, timeout=20) as response:
+        with _OPENER.open(request, timeout=20) as response:
             parsed: object = json.loads(response.read().decode("utf-8"))
             return parsed
     except (OSError, ValueError):
