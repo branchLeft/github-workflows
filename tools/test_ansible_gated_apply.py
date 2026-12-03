@@ -461,8 +461,8 @@ class StructureTests(unittest.TestCase):
                     self.assertRegex(target, r"^[\w.-]+/[\w.-]+@[0-9a-f]{40}$")
                     self.assertRegex(rest, r"^\s+# v\d")
         self.assertTrue(found["gated"])
-        # The action's one use is the upload of the failed hosts' shown output, pinned like any other.
-        self.assertEqual(found["action"], ["actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9"])
+        # The action's uses are the uploads of the failed hosts' shown output and of the task record, pinned like any other.
+        self.assertEqual(found["action"], ["actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9"] * 2)
         self.assertEqual(found["drift"].count(ACTION_USES), 1)
         self.assertEqual(found["gated"].count(ACTION_USES), 1)
 
@@ -509,6 +509,8 @@ class StructureTests(unittest.TestCase):
                 "host-timeout": "${{ inputs.host-timeout-minutes }}",
                 "environment": "${{ inputs.environment }}",
                 "skip-failed-hosts": "${{ inputs.skip-failed-hosts }}",
+                "previous-task-record": "${{ steps.previous.outputs.path }}",
+                "task-record-name": "ansible-plan-task-record",
             },
         )
         self.assertNotIn("fail-on-changes", step["with"])
@@ -532,8 +534,10 @@ class StructureTests(unittest.TestCase):
                 "jump2_hosts_digest": "${{ steps.ssh.outputs.jump2-hosts-digest }}",
                 "apply_hosts": "${{ steps.ssh.outputs.apply-hosts }}",
                 "failed_hosts": "${{ steps.ssh.outputs.failed-hosts }}",
+                "failed_tasks": "${{ steps.ssh.outputs.failed-tasks }}",
             },
         )
+        self.assertEqual(ACTION_DOC["outputs"]["failed-tasks"]["value"], "${{ steps.report.outputs.failed_tasks }}")
         self.assertEqual(ACTION_DOC["outputs"]["apply-hosts"]["value"], "${{ steps.report.outputs.apply_hosts }}")
         self.assertEqual(ACTION_DOC["outputs"]["failed-hosts"]["value"], "${{ steps.report.outputs.failed_hosts }}")
         self.assertEqual(
@@ -822,6 +826,13 @@ class StructureTests(unittest.TestCase):
                 "PUSH_HOSTS": "${{ secrets.ssh_push_hosts }}",
                 "PUSH_PLAYBOOK": "${{ inputs.push-playbook }}",
                 "CONTINUE_PAST_FAILED_APPLY": "${{ inputs.continue-past-failed-apply }}",
+                "FAILED_TASKS": "${{ needs.plan.outputs.failed_tasks }}",
+            }),
+            ("plan", "Read the task record of the caller's previous run", {
+                "GH_TOKEN": "${{ github.token }}",
+                "REPO": "${{ github.repository }}",
+                "RUN_ID": "${{ github.run_id }}",
+                "TASK_RECORD_NAME": "ansible-plan-task-record",
             }),
             ("plan", "Decide whether any host is pushed to", {
                 "PUSH_HOSTS": "${{ secrets.ssh_push_hosts }}",
@@ -914,6 +925,7 @@ class StructureTests(unittest.TestCase):
                 "HOST_KEYS": "${{ inputs.host-check-keys }}",
                 "JUMP_HOST": "${{ inputs.jump-host }}",
                 "JUMP2_HOST": "${{ inputs.jump2-host }}",
+                "PREVIOUS_TASK_RECORD": "${{ inputs.previous-task-record }}",
             },
         }
         for step_id, expected in cases.items():
@@ -1034,14 +1046,14 @@ class StructureTests(unittest.TestCase):
         inputs = ACTION_DOC["inputs"]
         self.assertEqual(
             set(inputs),
-            {"hosts", "known-hosts", "check-key", "host-check-keys", "jump-host", "jump-key", "jump2-host", "jump2-key", "jump2-hosts", "push-hosts", "push-playbook", "push-dry-run-stub", "push-repo-private", "sha", "dry-run", "dry-run-stub", "working-directory", "host-timeout", "total-timeout", "environment", "fail-on-changes", "skip-failed-hosts"},
+            {"hosts", "known-hosts", "check-key", "host-check-keys", "jump-host", "jump-key", "jump2-host", "jump2-key", "jump2-hosts", "push-hosts", "push-playbook", "push-dry-run-stub", "push-repo-private", "sha", "dry-run", "dry-run-stub", "working-directory", "host-timeout", "total-timeout", "environment", "fail-on-changes", "skip-failed-hosts", "previous-task-record", "task-record-name"},
         )
         self.assertEqual(inputs["fail-on-changes"]["default"], "false")
         self.assertEqual(inputs["skip-failed-hosts"]["default"], "false")
         self.assertIs(inputs["skip-failed-hosts"]["required"], False)
         self.assertEqual(inputs["total-timeout"]["default"], "")
         self.assertEqual(inputs["dry-run"]["default"], "false")
-        self.assertEqual(set(ACTION_DOC["outputs"]), {"has-changes", "hosts-digest", "push-hosts-digest", "jump2-hosts-digest", "outcome", "detail", "apply-hosts", "failed-hosts", "failed-output-artifact-id", "failed-output-name"})
+        self.assertEqual(set(ACTION_DOC["outputs"]), {"has-changes", "hosts-digest", "push-hosts-digest", "jump2-hosts-digest", "outcome", "detail", "apply-hosts", "failed-hosts", "failed-tasks", "failed-output-artifact-id", "failed-output-name"})
         for name in ("push-hosts", "push-playbook", "push-dry-run-stub", "push-repo-private", "jump2-host", "jump2-key", "jump2-hosts", "host-check-keys"):
             self.assertEqual(inputs[name]["default"], "", name)
             self.assertIs(inputs[name]["required"], False, name)
@@ -1618,6 +1630,7 @@ def report_env(**changes: str) -> dict[str, str]:
         "HOST_KEYS": "",
         "JUMP_HOST": "",
         "JUMP2_HOST": "",
+        "PREVIOUS_TASK_RECORD": "",
     }
     values.update(changes)
     return values
@@ -2483,6 +2496,7 @@ def apply_env(**changes: str) -> dict[str, str]:
         "PUSH_HOSTS": "",
         "PUSH_PLAYBOOK": "",
         "CONTINUE_PAST_FAILED_APPLY": "false",
+        "FAILED_TASKS": "",
     }
     values.update(changes)
     if "APPLY_HOSTS" not in changes:
@@ -2973,6 +2987,212 @@ def gate_env(**changes: str) -> dict[str, str]:
     }
     values.update(changes)
     return values
+
+
+PLAN_FAILED_TASK = (
+    "PLAY [all]\n"
+    "TASK [Gather the facts] ****\n"
+    "ok: [host-two]\n"
+    "TASK [Install the package] ****\n"
+    'fatal: [host-two]: FAILED! => {"msg": "output-that-must-not-reach-the-log"}\n'
+)
+ADDRESS = ".".join(("10", "0", "0", "9"))
+REPEAT_NOTE = "(repeat: the previous run failed on this task too)"
+
+
+def task_record(hosts: dict[str, str]) -> str:
+    return json.dumps({"version": 1, "hosts": hosts})
+
+
+class RepeatFlagPlanTests(unittest.TestCase):
+    """The plan step names the failed task, keeps the record and flags a host that fails on the same task again."""
+
+    def plan(self, sandbox: Sandbox, previous: str | None, **changes: str) -> tuple[Result, Result]:
+        values: dict[str, str] = {}
+        if previous is not None:
+            path = sandbox.dir / "previous.json"
+            path.write_text(previous)
+            values["PREVIOUS_TASK_RECORD"] = str(path)
+        checked = sandbox.run(action_step("check"), check_env())
+        self.assertEqual(checked.code, 0, checked.log)
+        return checked, sandbox.run(action_step("report"), report_env(**{**values, **changes}))
+
+    def failing(self, stderr: str = PLAN_FAILED_TASK) -> Sandbox:
+        sandbox = Sandbox(self)
+        sandbox.host(HOST_ONE, 0, CLEAN)
+        sandbox.host(HOST_TWO, 30, summary_line("failed", 30, "check", "@SHA@", 0, "playbook-failed"), stderr)
+        return sandbox
+
+    def record(self, sandbox: Sandbox) -> dict[str, Any]:
+        loaded: dict[str, Any] = json.loads((sandbox.temp / "ssh-task-record" / "record.json").read_text())
+        return loaded
+
+    def test_the_same_task_as_the_previous_run_is_flagged_in_the_note_the_log_and_the_output(self) -> None:
+        sandbox = self.failing()
+        _, result = self.plan(sandbox, task_record({"host 2": "Install the package"}), SKIP_FAILED_HOSTS="true")
+        self.assertEqual(result.code, 0, result.log)
+        row = next(line for line in result.summary.splitlines() if line.startswith("| host 2 "))
+        self.assertIn(f"task Install the package {REPEAT_NOTE}", row)
+        self.assertIn(f"task Install the package {REPEAT_NOTE}; scan-hits=none", result.log)
+        self.assertEqual(json.loads(result.outputs["failed_tasks"]), {"2": f"task Install the package {REPEAT_NOTE}"})
+
+    def test_a_first_failure_is_named_and_not_flagged(self) -> None:
+        for label, previous in (("no input", None), ("empty record", task_record({})), ("another task", task_record({"host 2": "Start the service"})), ("another host", task_record({"host 1": "Install the package"}))):
+            with self.subTest(label):
+                sandbox = self.failing()
+                _, result = self.plan(sandbox, previous, SKIP_FAILED_HOSTS="true")
+                self.assertEqual(result.code, 0, result.log)
+                self.assertEqual(json.loads(result.outputs["failed_tasks"]), {"2": "task Install the package"})
+                self.assertNotIn("repeat", result.summary + result.log)
+
+    def test_a_previous_record_that_is_missing_or_unreadable_gives_no_flag_and_the_same_verdict(self) -> None:
+        for label, previous in (("garbage", "not json"), ("wrong version", json.dumps({"version": 9, "hosts": {"host 2": "Install the package"}})), ("a secret-looking task", task_record({"host 2": "Install $(x)"}))):
+            with self.subTest(label):
+                sandbox = self.failing()
+                _, result = self.plan(sandbox, previous, SKIP_FAILED_HOSTS="true")
+                self.assertEqual(result.code, 0, result.log)
+                self.assertEqual(result.outputs["failed_hosts"], "1")
+                self.assertNotIn("repeat", result.summary + result.log)
+        sandbox = self.failing()
+        _, result = self.plan(sandbox, None, SKIP_FAILED_HOSTS="true", PREVIOUS_TASK_RECORD=str(sandbox.dir / "nowhere.json"))
+        self.assertEqual(result.code, 0, result.log)
+        self.assertNotIn("repeat", result.summary + result.log)
+
+    def test_a_plan_that_fails_outright_still_flags_the_repeat_and_keeps_the_record(self) -> None:
+        sandbox = self.failing()
+        _, result = self.plan(sandbox, task_record({"host 2": "Install the package"}))
+        self.assertNotEqual(result.code, 0)
+        self.assertIn(f"task Install the package {REPEAT_NOTE}", result.summary)
+        self.assertEqual(self.record(sandbox)["hosts"], {"host 2": "Install the package"})
+        self.assertEqual(json.loads(result.outputs["failed_tasks"]), {"2": f"task Install the package {REPEAT_NOTE}"})
+
+    def test_the_record_holds_the_host_label_and_the_task_name_and_nothing_else(self) -> None:
+        sandbox = self.failing(PLAN_FAILED_TASK.replace("Install the package", "Install the package on deploy@host-two at " + ADDRESS + " for host-two"))
+        _, result = self.plan(sandbox, None, SKIP_FAILED_HOSTS="true")
+        text = (sandbox.temp / "ssh-task-record" / "record.json").read_text()
+        self.assertEqual(list(self.record(sandbox)), ["hosts", "version"])
+        self.assertEqual(list(self.record(sandbox)["hosts"]), ["host 2"])
+        # The summary's shown diff is the existing, scanned view of the host's output; the record, the
+        # output, the log and the note column are what the task record adds.
+        row = next(line for line in result.summary.splitlines() if line.startswith("| host 2 "))
+        for leaked in (HOST_TWO, "host-two", ADDRESS, "output-that-must-not-reach-the-log", "Gather the facts"):
+            self.assertNotIn(leaked, text + result.outputs["failed_tasks"] + row + result.log)
+        self.assertEqual([path.name for path in (sandbox.temp / "ssh-task-record").iterdir()], ["record.json"])
+
+    def test_a_run_with_no_failed_host_leaves_an_empty_record_so_the_next_run_has_nothing_to_repeat(self) -> None:
+        sandbox = Sandbox(self)
+        sandbox.host(HOST_ONE, 0, CLEAN)
+        sandbox.host(HOST_TWO, 0, CLEAN)
+        _, result = self.plan(sandbox, task_record({"host 2": "Install the package"}))
+        self.assertEqual(result.code, 0, result.log)
+        self.assertEqual(self.record(sandbox), {"version": 1, "hosts": {}})
+        self.assertEqual(result.outputs["failed_tasks"], "{}")
+
+    def test_a_failed_host_with_no_task_in_its_output_is_not_recorded(self) -> None:
+        sandbox = self.failing("fatal: a task failed\n")
+        _, result = self.plan(sandbox, task_record({"host 2": "Install the package"}), SKIP_FAILED_HOSTS="true")
+        self.assertEqual(result.code, 0, result.log)
+        self.assertEqual(self.record(sandbox)["hosts"], {})
+        self.assertEqual(result.outputs["failed_tasks"], "{}")
+
+    def test_a_withheld_host_names_no_task_and_is_not_recorded(self) -> None:
+        sandbox = self.failing("TASK [Write password=hunter2hunter2 to the file] ****\nfatal: [host-two]: FAILED!\n")
+        _, result = self.plan(sandbox, task_record({"host 2": "Write password=hunter2hunter2 to the file"}), SKIP_FAILED_HOSTS="true")
+        self.assertEqual(self.record(sandbox)["hosts"], {})
+        self.assertNotIn("hunter2", result.log + result.summary + result.outputs["failed_tasks"])
+
+    def test_the_drift_check_without_the_inputs_is_unchanged_and_names_the_task_without_a_flag(self) -> None:
+        sandbox = self.failing()
+        _, result = self.plan(sandbox, None, FAIL_ON_CHANGES="true")
+        self.assertNotEqual(result.code, 0)
+        self.assertIn("task Install the package", result.summary)
+        self.assertNotIn("repeat", result.summary)
+
+
+class SkippedHostNoteTests(unittest.TestCase):
+    """The apply summary's line for a host whose plan failed names the task the plan found."""
+
+    def apply(self, sandbox: Sandbox, **changes: str) -> Result:
+        return sandbox.run(find_step_named("apply", "Apply on each host"), apply_env(**changes), shared_actions_workspace(sandbox))
+
+    def one_applied(self) -> Sandbox:
+        sandbox = Sandbox(self)
+        sandbox.host(HOST_ONE, 10, APPLIED, second=(0, UNCHANGED, ""))
+        sandbox.host(HOST_TWO, 30, summary_line("failed", 30, "apply", "@SHA@", 0, "playbook-failed"))
+        return sandbox
+
+    def test_the_skipped_line_names_the_task_the_plan_failed_on(self) -> None:
+        sandbox = self.one_applied()
+        result = self.apply(sandbox, APPLY_HOSTS="1", FAILED_TASKS=json.dumps({"2": "task Install the package"}))
+        self.assertEqual(result.code, 0, result.log)
+        self.assertIn("Host 2: skipped, its plan failed, task Install the package.\n", result.summary)
+        self.assertEqual(sandbox.calls(HOST_TWO), 0)
+
+    def test_the_skipped_line_carries_the_repeat_flag(self) -> None:
+        result = self.apply(self.one_applied(), APPLY_HOSTS="1", FAILED_TASKS=json.dumps({"2": f"task Install the package {REPEAT_NOTE}"}))
+        self.assertIn(f"Host 2: skipped, its plan failed, task Install the package {REPEAT_NOTE}.\n", result.summary)
+
+    def test_a_host_the_plan_named_no_task_for_keeps_the_plain_line(self) -> None:
+        for tasks in ("", "{}", '{"1": "task Other"}', "not json", "[1]", '{"2": 5}'):
+            with self.subTest(tasks=tasks):
+                result = self.apply(self.one_applied(), APPLY_HOSTS="1", FAILED_TASKS=tasks)
+                self.assertEqual(result.code, 0, result.log)
+                self.assertIn("Host 2: skipped, its plan failed.\n", result.summary)
+
+    def test_a_host_name_in_the_plan_note_is_replaced_before_it_is_written(self) -> None:
+        result = self.apply(self.one_applied(), APPLY_HOSTS="1", FAILED_TASKS=json.dumps({"2": "task Install on deploy@host-two and host-two"}))
+        self.assertIn("task Install on a host name and a host name.", result.summary)
+        self.assertNotIn("host-two", result.log + result.summary)
+
+    def test_a_missing_script_leaves_the_plain_line_and_the_apply_goes_on(self) -> None:
+        sandbox = self.one_applied()
+        workspace = sandbox.dir / "bare-workspace"
+        (workspace / ".gw/.github/actions/ssh-check-hosts").mkdir(parents=True)
+        shutil.copy(ACTION.parent / "host_output_scan.py", workspace / ".gw/.github/actions/ssh-check-hosts/host_output_scan.py")
+        result = sandbox.run(find_step_named("apply", "Apply on each host"), apply_env(APPLY_HOSTS="1", FAILED_TASKS=json.dumps({"2": "task X"})), {"GITHUB_WORKSPACE": str(workspace)})
+        self.assertEqual(result.code, 0, result.log)
+        self.assertIn("Host 2: skipped, its plan failed.\n", result.summary)
+
+
+class RepeatFlagWiringTests(unittest.TestCase):
+    def test_the_plan_job_reads_the_previous_record_before_the_check_and_cannot_fail_on_it(self) -> None:
+        steps = JOBS["plan"]["steps"]
+        names = [step.get("name", "") for step in steps]
+        read = steps[names.index("Read the task record of the caller's previous run")]
+        self.assertLess(names.index("Check out the shared actions at that commit"), names.index(read["name"]))
+        self.assertLess(names.index(read["name"]), names.index("Check every host in check mode and write the plan"))
+        self.assertEqual(read["id"], "previous")
+        self.assertEqual(set(read["env"]), {"GH_TOKEN", "REPO", "RUN_ID", "TASK_RECORD_NAME"})
+        self.assertIn("ssh_task_record.py", read["run"])
+        # It must end in a status of 0 whatever the script does: no `set -e`, and the call is followed by `||`.
+        self.assertNotRegex(read["run"], r"set -[a-z]*e")
+        self.assertRegex(read["run"], r"ssh_task_record\.py\" previous[^|]*\|\| echo")
+        self.assertEqual(JOBS["plan"]["permissions"]["actions"], "read")
+
+    def test_the_name_the_record_is_read_by_is_the_name_it_is_kept_under(self) -> None:
+        read = find_step_named("plan", "Read the task record")
+        ssh = find_step("plan", "ssh")
+        self.assertEqual(read["env"]["TASK_RECORD_NAME"], ssh["with"]["task-record-name"])
+
+    def test_only_a_caller_that_names_the_record_keeps_one_and_the_upload_runs_when_the_plan_fails(self) -> None:
+        step = next(s for s in ACTION_STEPS if s.get("name") == "Keep the task record for the next run")
+        self.assertEqual(step["if"], "always() && inputs.task-record-name != ''")
+        self.assertEqual(step["with"]["name"], "${{ inputs.task-record-name }}")
+        self.assertEqual(step["with"]["path"], "${{ runner.temp }}/ssh-task-record")
+        self.assertIs(step["with"]["overwrite"], True)
+        self.assertEqual(ACTION_DOC["inputs"]["task-record-name"]["default"], "")
+        self.assertEqual(ACTION_DOC["inputs"]["previous-task-record"]["default"], "")
+
+    def test_the_drift_workflow_keeps_no_record_and_reads_none(self) -> None:
+        step = drift_step_named("drift", "Check every host")
+        self.assertNotIn("task-record-name", step["with"])
+        self.assertNotIn("previous-task-record", step["with"])
+
+    def test_the_apply_step_takes_the_plans_notes_and_the_action_holds_the_script(self) -> None:
+        self.assertEqual(find_step_named("apply", "Apply on each host")["env"]["FAILED_TASKS"], "${{ needs.plan.outputs.failed_tasks }}")
+        self.assertTrue((ACTION.parent / "ssh_task_record.py").is_file())
+        self.assertIn("ssh_task_record.py", ACTION.read_text())
+        self.assertIn("ssh_task_record.py", find_step_named("apply", "Apply on each host")["run"])
 
 
 class GateTests(unittest.TestCase):
@@ -8184,6 +8404,9 @@ class PushOffTests(unittest.TestCase):
                     added = {PUSH_DECISION, PUSH_CHECKOUT}
                     if label == "gated" and name == "discover":
                         added |= {PREPARE_STEP, RERUN_STEP}
+                    if label == "gated" and name == "plan":
+                        # The previous run's task record, read for the repeat flag.
+                        added |= {"Read the task record of the caller's previous run"}
                     if label == "gated" and name == "apply":
                         # The shared actions, checked out for the script that names a failed task.
                         added |= {"Take the commit of the shared actions the plan resolved", "Check out the shared actions at that commit", "Verify the checkout is that commit"}

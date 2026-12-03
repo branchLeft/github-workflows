@@ -71,6 +71,11 @@
         "description": "The known_hosts lines of the hosts. Pass it from a secret. Empty only in a dry run.",
         "required": false
       },
+      "previous-task-record": {
+        "default": "",
+        "description": "The path of the task record of the caller's previous run, a file that ssh_task_record.py wrote. A host that fails on the task the record names for it is flagged as a repeat. Empty (the default), missing or unreadable means no host is flagged; it is never a failure.",
+        "required": false
+      },
       "push-dry-run-stub": {
         "default": "",
         "description": "With dry-run and push-hosts, the executable, relative to working-directory, that stands in for the receiver. It receives the destination, the mode, the commit and the playbook, and the bundle on standard input.",
@@ -98,6 +103,11 @@
       "skip-failed-hosts": {
         "default": "false",
         "description": "false (the default) keeps the plan all-or-nothing: one host that fails its check fails the step. true lets the plan go on without the hosts that failed: the step still judges every host the same way, but fails only when no host passed, and apply-hosts names the hosts that did. Ignored when fail-on-changes is true, which is the drift check and judges every host as before.",
+        "required": false
+      },
+      "task-record-name": {
+        "default": "",
+        "description": "The name of the run artifact that keeps this run's task record (host label and task name of each failed host, nothing else), for the caller's next run to read. Empty (the default) keeps none.",
         "required": false
       },
       "total-timeout": {
@@ -132,6 +142,10 @@
       "failed-output-name": {
         "description": "The name of that run artifact: ssh-check-failed-output, the run attempt and eight random bytes. It holds no value from the hosts. Empty if the step stopped before it could judge.",
         "value": "${{ steps.report.outputs.failed-output-name }}"
+      },
+      "failed-tasks": {
+        "description": "One JSON object on one line: the place of each failed host in the hosts list (a number) and the note that names the task it failed on, with the repeat flag when it failed on that task in the previous run. {} when no failed host's task is known. Numbers and not names, because a host name is a secret.",
+        "value": "${{ steps.report.outputs.failed_tasks }}"
       },
       "has-changes": {
         "description": "false only when every host answered clean for this commit, or, with skip-failed-hosts, when every host that passed answered clean; true for every other outcome.",
@@ -217,13 +231,14 @@
             "HOST_KEYS": "${{ inputs.host-check-keys }}",
             "JUMP2_HOST": "${{ inputs.jump2-host }}",
             "JUMP_HOST": "${{ inputs.jump-host }}",
+            "PREVIOUS_TASK_RECORD": "${{ inputs.previous-task-record }}",
             "SHA": "${{ inputs.sha }}",
             "SKIP_FAILED_HOSTS": "${{ inputs.skip-failed-hosts }}",
             "SSH_KEY": "${{ inputs.check-key }}"
           },
           "id": "report",
           "name": "Judge the answers, scan the diff and write the result",
-          "run-sha256": "a185e28c33dd0e9e406fb9d0b8e1d70512aa135d0498da36a7db2c5f4776ba77",
+          "run-sha256": "61bb42be3e139c7dc7cf82a7b11f323dd3334f29f31b7212ffa24fa76c98649e",
           "shell": "bash"
         },
         {
@@ -235,6 +250,18 @@
             "if-no-files-found": "ignore",
             "name": "${{ steps.report.outputs.failed-output-name || 'ssh-check-failed-output' }}",
             "path": "${{ runner.temp }}/ssh-check-failed-output",
+            "retention-days": 30
+          }
+        },
+        {
+          "if": "always() && inputs.task-record-name != ''",
+          "name": "Keep the task record for the next run",
+          "uses": "actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9",
+          "with": {
+            "if-no-files-found": "ignore",
+            "name": "${{ inputs.task-record-name }}",
+            "overwrite": true,
+            "path": "${{ runner.temp }}/ssh-task-record",
             "retention-days": 30
           }
         }
@@ -739,6 +766,7 @@
             "env": {
               "APPLY_HOSTS": "${{ steps.guard.outputs.apply_hosts }}",
               "CONTINUE_PAST_FAILED_APPLY": "${{ inputs.continue-past-failed-apply }}",
+              "FAILED_TASKS": "${{ needs.plan.outputs.failed_tasks }}",
               "HOSTS": "${{ secrets.ssh_hosts }}",
               "HOST_KEYS": "${{ secrets.ssh_host_apply_keys }}",
               "HOST_TIMEOUT_MINUTES": "${{ inputs.host-timeout-minutes }}",
@@ -754,7 +782,7 @@
               "SSH_KEY": "${{ secrets.ssh_apply_key }}"
             },
             "name": "Apply on each host, then run it again to prove nothing is left to change",
-            "run-sha256": "40272f6f5f83a8f2b97fe8c804d54a3ff94114a43ccf3b72345100c94a664190"
+            "run-sha256": "522b67ea7ab748df2ceac4e770ebae9a0ddfc30c65a2c1f6cc3e7861d14d9f89"
           }
         ],
         "timeout-minutes": "${{ inputs.apply-timeout-minutes }}"
@@ -969,6 +997,7 @@
         "outputs": {
           "apply_hosts": "${{ steps.ssh.outputs.apply-hosts }}",
           "failed_hosts": "${{ steps.ssh.outputs.failed-hosts }}",
+          "failed_tasks": "${{ steps.ssh.outputs.failed-tasks }}",
           "has_changes": "${{ steps.ssh.outputs.has-changes }}",
           "hosts_digest": "${{ steps.ssh.outputs.hosts-digest }}",
           "jump2_hosts_digest": "${{ steps.ssh.outputs.jump2-hosts-digest }}",
@@ -1051,6 +1080,17 @@
             "run-sha256": "0925f1683a9852e14e42c4e4a80fee04aa9f0d3ff781361cabeae758f0cca9e6"
           },
           {
+            "env": {
+              "GH_TOKEN": "${{ github.token }}",
+              "REPO": "${{ github.repository }}",
+              "RUN_ID": "${{ github.run_id }}",
+              "TASK_RECORD_NAME": "ansible-plan-task-record"
+            },
+            "id": "previous",
+            "name": "Read the task record of the caller's previous run",
+            "run-sha256": "62391fa65fb9953a64aca88067efef6732416128fa1e43230babd78e5e4b1bec"
+          },
+          {
             "id": "ssh",
             "name": "Check every host in check mode and write the plan",
             "uses": "./.gw/.github/actions/ssh-check-hosts",
@@ -1068,12 +1108,14 @@
               "jump2-hosts": "${{ secrets.ssh_jump2_hosts }}",
               "jump2-key": "${{ secrets.ssh_jump2_key }}",
               "known-hosts": "${{ secrets.ssh_known_hosts }}",
+              "previous-task-record": "${{ steps.previous.outputs.path }}",
               "push-dry-run-stub": "${{ inputs.push-dry-run-stub }}",
               "push-hosts": "${{ secrets.ssh_push_hosts }}",
               "push-playbook": "${{ inputs.push-playbook }}",
               "push-repo-private": "${{ github.event.repository.private }}",
               "sha": "${{ steps.guard.outputs.sha }}",
               "skip-failed-hosts": "${{ inputs.skip-failed-hosts }}",
+              "task-record-name": "ansible-plan-task-record",
               "working-directory": "${{ inputs.working-directory }}"
             }
           }
@@ -1450,6 +1492,10 @@
           {
             "name": "Run the tests of the script that scans a host's output",
             "run-sha256": "616d72aec95dde46a63a864ab7470832b153ea2b6d67769cb14a2ec601ba05c7"
+          },
+          {
+            "name": "Run the tests of the script that keeps the failed tasks and flags a repeat",
+            "run-sha256": "ce3f571e533f0ac6d9af63ada86476005261f39ef0aecda4989947bf811a1a83"
           }
         ],
         "timeout-minutes": 10
@@ -1469,6 +1515,7 @@
           ".github/dependabot.yml",
           "tools/test_ansible_gated_apply.py",
           "tools/test_host_output_scan.py",
+          "tools/test_ssh_task_record.py",
           "tools/sabotage.py",
           "tools/sabotage_proof/**",
           "tools/run_workflow_steps.py",
@@ -1491,6 +1538,7 @@
           ".github/dependabot.yml",
           "tools/test_ansible_gated_apply.py",
           "tools/test_host_output_scan.py",
+          "tools/test_ssh_task_record.py",
           "tools/sabotage.py",
           "tools/sabotage_proof/**",
           "tools/run_workflow_steps.py",

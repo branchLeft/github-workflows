@@ -368,6 +368,34 @@ With `skip-failed-hosts: true`:
   applied one, so skipping a host never makes it move backwards.
 - The drift check (`fail-on-changes`) ignores the input and judges every host as before.
 
+#### The failed task and the repeat flag
+
+A host whose playbook failed in the plan is named in the plan summary's Note column with the
+task it failed on, and the apply summary's line for a host that was skipped says the same:
+`Host N: skipped, its plan failed, task <name>.` When the same host failed on the same task in the
+caller's previous run of this workflow, both lines add `(repeat: the previous run failed on this
+task too)`. A task name is cleaned first: a host name, an address and any character outside letters,
+digits, space and `_ . / : ; , ( ) = -` never reach a summary, a log line or the record.
+
+- **The record.** The plan job keeps one run artifact, `ansible-plan-task-record`, holding
+  `{"version":1,"hosts":{"host 2":"<task name>"}}`: the host label (its place in the host list) and
+  the task name of each failed host, and nothing else. A run with no failed host keeps an empty
+  record, so a later run has nothing to repeat. The artifact is kept 30 days.
+- **The comparison.** Before the check, the plan job asks the run record for this run's workflow
+  and branch and lists the latest earlier push runs of that workflow (at most ten). The first one
+  that kept a record is read, and a host is a repeat when that record names the same task for the
+  same host label. A run that kept no record (it never reached the plan, or its record expired) is
+  passed over; a record that is found but unreadable stops the search.
+- **Never a failure.** A missing, expired or unreadable previous record, or any error reading
+  it, means no host is flagged and changes no verdict. The plan job's step for it cannot fail the
+  job. The job needs the `actions: read` it already has.
+- **Where it lives.** `.github/actions/ssh-check-hosts/ssh_task_record.py` (typed, tested in
+  `tools/test_ssh_task_record.py`). The action's `previous-task-record` input takes the path of
+  the previous record and `task-record-name` names the artifact to keep; both are empty by
+  default, so the drift check reads and keeps none. The output `failed-tasks` is one JSON object
+  of host number to note, which the apply job reads. A host's number is its place in the host
+  list, so a record compares only runs with the same list.
+
 #### When one host fails its apply (`continue-past-failed-apply`)
 
 By default the apply step stops at the first host whose apply fails (the call, or the
@@ -1689,12 +1717,15 @@ job loads the host check"), and it takes the secrets as inputs.
 | `environment` | empty | The deployment environment named in the plan wording. Not read when `fail-on-changes` is `true`. |
 | `fail-on-changes` | `false` | `false` is the plan: a host that would change is a result, and the step fails only for a host that is not clean for another reason (it did not answer, refused, failed or had its diff withheld). `true` is the drift check: any answer that is not clean also fails the step, and the summary names the kind. |
 | `skip-failed-hosts` | `false` | `false` keeps the plan all-or-nothing. `true` lets the plan go on without the hosts that failed: every host is judged the same way, the step fails only when no host passed, and `apply-hosts` names the hosts that did. Ignored when `fail-on-changes` is `true`. See "When one host fails its plan" under `ansible-gated-apply.yml`. |
+| `previous-task-record` | empty | The path of the task record of the caller's previous run. A host that fails on the task it names for that host is flagged as a repeat. Empty, missing or unreadable flags nothing and is never a failure. |
+| `task-record-name` | empty | The name of the run artifact that keeps this run's task record, for the next run to read. Empty keeps none. |
 
 | Output | Meaning |
 | --- | --- |
 | `has-changes` | `false` only when every host answered clean for this commit (with `skip-failed-hosts`, every host that passed); `true` otherwise. |
 | `apply-hosts` | The places in the host list, from 1 and separated by a space, of the hosts whose answer was clean or would change. Numbers and not names, because a host name is a secret and a job output that holds one is dropped. |
 | `failed-hosts` | The number of hosts whose answer was a failure of any kind. Above 0 on a successful step only with `skip-failed-hosts`. |
+| `failed-tasks` | One JSON object on one line: a failed host's number in the host list and the note that names the task it failed on, with the repeat flag when it applies. `{}` when no task is known. See "The failed task and the repeat flag". |
 | `hosts-digest` | The SHA-256 of the validated host list. The apply job recomputes it from the same secret and refuses a list that differs. |
 | `push-hosts-digest` | The SHA-256 of the validated push list, which the apply job recomputes and compares. Empty when `push-hosts` is empty. |
 | `outcome` | `ok`, `drift`, `refused`, `unreachable`, `no-answer`, `failed`, `withheld`, or `mixed`. Empty if the step stopped before it could judge. |
