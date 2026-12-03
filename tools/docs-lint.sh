@@ -71,7 +71,7 @@ DL009_EXCEPT="\\bS3\\b|S3-|\\bB[0-9]+(GB|MB|KB|Gi|Mi|B)\\b|\\bQ[1-4]\\b"
 # DL012 catches the *replacement* id shape for branchLeft's own items:
 # branchLeft/repo#N. Rationale, scope and known limitations: docs-lint-rules.md.
 # Scoped to the literal `branchLeft` owner, not any owner/repo#N: an upstream
-# reference (`actions/runner#1327`) is a workaround citation, not board
+# reference to another project's issue is a workaround citation, not board
 # narration, and a generic owner/repo#N shape false-matches doc URL fragments.
 DL012_MATCH="\\bbranchLeft/[A-Za-z0-9._-]+#[0-9]+\\b"
 
