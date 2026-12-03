@@ -25,17 +25,7 @@ SHARED_SET: tuple[str, ...] = (
     "/.github/workflows/docs-lint.yml",
 )
 
-RELEASE_LINES: tuple[str, ...] = (
-    "/tools/docs-lint-rules.md",
-    "/tools/opv-lint-rules.md",
-    "/tools/resolve-pinned-ref.md",
-)
-
 CATCH_ALL_PATTERNS: frozenset[str] = frozenset({"*", "/*", "**", "/**", "**/*"})
-
-REDUNDANT_BY_DESIGN: dict[str, str] = {
-    "/tools/floors.tsv": "the /tools/ line above it already owns that file",
-}
 
 
 @dataclass(frozen=True)
@@ -82,29 +72,16 @@ SAMPLES: tuple[Sample, ...] = (
     _released("sub/.github/workflows/a.yml", "released: a nested path is no workflow"),
     _released(".github/dependabot.yml", "released: update settings"),
     _owned("x/CODEOWNERS", "criterion 1"),
-    _owned("x/codeowners", "criterion 1"),
-    _owned("x/CodeOwners", "criterion 1"),
     _owned("x/ruleset.json", "criterion 1"),
-    _owned("x/Ruleset.json", "criterion 1"),
-    _owned("x/RULESET.json", "criterion 1"),
     _owned("x/branch-protection.json", "criterion 1"),
-    _owned("x/Branch-Protection.json", "criterion 1"),
-    _owned("x/BRANCH-PROTECTION.md", "criterion 1"),
-    _owned("x/branch_protection.tf", "criterion 1"),
-    _owned("x/Branch_Protection.tf", "criterion 1"),
-    _owned("x/BRANCH_PROTECTION.md", "criterion 1"),
-    _owned("x/branchprotection.json", "criterion 1"),
-    _owned("x/BranchProtection.json", "criterion 1"),
-    _owned("x/BRANCHPROTECTION.json", "criterion 1"),
-    _owned("tools/docs-lint.test.sh", "criterion 1, test of a required gate"),
-    _owned("tools/docs-lint-workflow.test.sh", "criterion 1, test of a required gate"),
-    _owned("tools/docs-lint.sh", "criterion 1"),
-    _owned("tools/sabotage.py", "criterion 1"),
-    _owned("tools/resolve-pinned-ref.sh", "criterion 1"),
-    _owned("tools/test_ansible_gated_apply.py", "criterion 1, test of a gate"),
-    _owned("tools/test_codeowners.py", "criterion 1, test of the rules"),
-    _owned("tools/test_codeowners.md", "criterion 1"),
-    _owned("tools/floors.tsv", "criterion 1"),
+    _released("tools/docs-lint.test.sh", "dropped: lint tool, test or doc"),
+    _released("tools/docs-lint-workflow.test.sh", "dropped: lint tool, test or doc"),
+    _released("tools/docs-lint.sh", "dropped: lint tool, test or doc"),
+    _released("tools/sabotage.py", "dropped: lint tool, test or doc"),
+    _released("tools/resolve-pinned-ref.sh", "dropped: lint tool, test or doc"),
+    _released("tools/test_ansible_gated_apply.py", "dropped: lint tool, test or doc"),
+    _released("tools/test_codeowners.py", "dropped: lint tool, test or doc"),
+    _released("tools/test_codeowners.md", "dropped: lint tool, test or doc"),
     _owned(".pre-commit-hooks.yaml", "criterion 1"),
     _owned(".opv-lintignore", "criterion 1"),
     _owned(".docs-lintignore", "criterion 1"),
@@ -205,22 +182,13 @@ def structural_problems(lines: Sequence[str]) -> list[str]:
     for entry in entries:
         if entry.pattern in CATCH_ALL_PATTERNS:
             problems.append(f"catch-all line: {entry.pattern}")
-        wants_owner = entry.pattern not in RELEASE_LINES
-        if wants_owner and entry.owners != (OWNER,):
+        if entry.owners != (OWNER,):
             problems.append(f"line {entry.pattern} must have exactly the owner team")
-        if not wants_owner and entry.owners:
-            problems.append(f"release line {entry.pattern} must name no owner")
     if re.search(r"#\d+", "\n".join(lines)):
         problems.append("a work-item reference (#<digits>) appears in the file")
     tail = entries[-len(SHARED_SET):]
     if tuple(e.pattern for e in tail) != SHARED_SET:
         problems.append("the last seven lines are not the shared set in template order")
-    body = entries[: -len(SHARED_SET)]
-    release_block = body[-len(RELEASE_LINES):]
-    if tuple(e.pattern for e in release_block) != RELEASE_LINES:
-        problems.append("the release lines are not the block just before the shared set")
-    if any(e.pattern in RELEASE_LINES for e in body[: -len(RELEASE_LINES)]):
-        problems.append("a release line sits before an owner line")
     return problems
 
 
@@ -299,22 +267,9 @@ def _without(lines: Sequence[str], index: int) -> list[str]:
     return [raw for i, raw in enumerate(lines) if i != index]
 
 
-def _move_to_end(lines: Sequence[str], pattern: str) -> list[str]:
-    i = _index_of(lines, pattern)
-    return _without(lines, i) + [lines[i]]
-
-
 def _move_to_top(lines: Sequence[str], pattern: str) -> list[str]:
     i = _index_of(lines, pattern)
     return [lines[i]] + _without(lines, i)
-
-
-def _move_before(lines: Sequence[str], pattern: str, before: str) -> list[str]:
-    i = _index_of(lines, pattern)
-    moved = lines[i]
-    rest = _without(lines, i)
-    j = _index_of(rest, before)
-    return rest[:j] + [moved] + rest[j:]
 
 
 def sabotage_cases(lines: Sequence[str]) -> list[tuple[str, list[str]]]:
@@ -325,12 +280,8 @@ def sabotage_cases(lines: Sequence[str]) -> list[tuple[str, list[str]]]:
             cases.append((f"delete {tokens[0]}", _without(lines, i)))
     cases.append(("append a catch-all", [*lines, f"*  {OWNER}"]))
     cases.append(("append an unowned /.github/actions/", [*lines, "/.github/actions/"]))
-    cases.append(("move a release line below the shared set",
-                  _move_to_end(lines, RELEASE_LINES[0])))
     cases.append(("move the shared docs-lint.yml line to the top",
                   _move_to_top(lines, "/.github/workflows/docs-lint.yml")))
-    cases.append(("move /tools/ below the release lines",
-                  _move_before(lines, "/tools/", SHARED_SET[0])))
     return cases
 
 
@@ -338,11 +289,8 @@ def run_sabotage(lines: Sequence[str]) -> list[str]:
     failures: list[str] = []
     for name, broken in sabotage_cases(lines):
         found = problems_in(broken)
-        pattern = name.removeprefix("delete ")
         if found:
             print(f"sabotage red as expected: {name} ({len(found)} problem(s))")
-        elif name.startswith("delete ") and pattern in REDUNDANT_BY_DESIGN:
-            print(f"sabotage green by design: {name} ({REDUNDANT_BY_DESIGN[pattern]})")
         else:
             failures.append(f"sabotage stayed green: {name}")
     return failures

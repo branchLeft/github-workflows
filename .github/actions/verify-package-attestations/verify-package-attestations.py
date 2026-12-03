@@ -98,6 +98,13 @@ IDENTITIES: tuple[Identity, ...] = (
         ref_template="refs/tags/ring-controller-v{version}",
     ),
     Identity(
+        package="@branchleft/ghost-platform-provisioning-controller",
+        repo="branchLeft/ghost-platform",
+        workflow="provisioning-controller-bundle.yml",
+        ref_regex=r"refs/tags/provisioning-controller-v\d+\.\d+\.\d+",
+        ref_template="refs/tags/provisioning-controller-v{version}",
+    ),
+    Identity(
         package="@branchleft/hetzner-host",
         repo="branchLeft/shared-infra",
         workflow="publish-hetzner-host.yml",

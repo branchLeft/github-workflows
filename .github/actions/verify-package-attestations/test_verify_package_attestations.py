@@ -705,6 +705,7 @@ class TheTable(unittest.TestCase):
                     "@branchleft/components",
                     "@branchleft/eslint-config",
                     "@branchleft/ghost-platform-broker-api",
+                    "@branchleft/ghost-platform-provisioning-controller",
                     "@branchleft/ghost-platform-render-core",
                     "@branchleft/ghost-platform-ring-controller",
                     "@branchleft/ghost-platform-tenant",
@@ -715,6 +716,15 @@ class TheTable(unittest.TestCase):
                 ]
             ),
         )
+
+    def test_the_provisioning_controller_bundle_is_claimed_by_its_own_signer_and_tag(self) -> None:
+        row = M.table_row_for("branchLeft/ghost-platform", "provisioning-controller-bundle.yml", "refs/tags/provisioning-controller-v0.1.0", M.IDENTITIES)
+        self.assertEqual(row.package, "@branchleft/ghost-platform-provisioning-controller")
+        self.assertEqual(row.ref_template, "refs/tags/provisioning-controller-v{version}")
+        self.assertEqual(row.first_attested, M.UNSET)
+        self.assertEqual(row.grandfathered, ())
+        with self.assertRaises(M.Refusal):
+            M.table_row_for("branchLeft/ghost-platform", "provisioning-controller-bundle.yml", "refs/tags/ring-controller-v0.1.0", M.IDENTITIES)
 
     def test_the_real_table_lists_exactly_the_versions_pinned_before_attestation(self) -> None:
         listed = sorted((row.package, version) for row in M.IDENTITIES for version in row.grandfathered)

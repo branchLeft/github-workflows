@@ -1,0 +1,27 @@
+name: pr-hygiene
+
+# This repo tests the checker with its own working copy rather than by calling
+# the reusable workflow at a tag -- otherwise a pull request that changes the
+# rules would be checked by the previously tagged version of them.
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions: {}
+
+jobs:
+  pr-hygiene-self-test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Run the pr-hygiene unit tests
+        run: python3 tools/test_pr_hygiene.py

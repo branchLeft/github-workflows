@@ -1,0 +1,146 @@
+{
+  "steps": [
+    {
+      "op": "same",
+      "urn": "urn:pulumi:production::demohostprobe::pulumi:pulumi:Stack::demohostprobe-production",
+      "oldState": {
+        "urn": "urn:pulumi:production::demohostprobe::pulumi:pulumi:Stack::demohostprobe-production",
+        "custom": false,
+        "type": "pulumi:pulumi:Stack",
+        "sourcePosition": "project:///Pulumi.yaml#1",
+        "id": "ID",
+        "outputs": {
+          "demo1Location": "x",
+          "demo1PublicIpv4": "x",
+          "demo1PublicIpv6": "x",
+          "demosProjectVerified": true,
+          "firewall": {
+            "applyTos": [],
+            "id": "x",
+            "labels": {
+              "env": "x",
+              "managed-by": "x",
+              "role": "x"
+            },
+            "name": "x",
+            "rules": [
+              {
+                "description": "x",
+                "destinationIps": [],
+                "direction": "in",
+                "port": "22",
+                "protocol": "tcp",
+                "sourceIps": [
+                  "x"
+                ]
+              },
+              {
+                "description": "x",
+                "destinationIps": [],
+                "direction": "in",
+                "port": "443",
+                "protocol": "tcp",
+                "sourceIps": [
+                  "x",
+                  "x"
+                ]
+              }
+            ],
+            "urn": "x"
+          },
+          "primaryIpv4": {
+            "assigneeId": 1,
+            "assigneeType": "server",
+            "autoDelete": false,
+            "deleteProtection": true,
+            "id": "x",
+            "ipAddress": "x",
+            "labels": {
+              "env": "x",
+              "managed-by": "x",
+              "role": "x"
+            },
+            "location": "x",
+            "name": "x",
+            "type": "ipv4",
+            "urn": "x"
+          },
+          "primaryIpv6": {
+            "assigneeId": 1,
+            "assigneeType": "server",
+            "autoDelete": false,
+            "deleteProtection": true,
+            "id": "x",
+            "ipAddress": "x",
+            "ipNetwork": "x",
+            "labels": {
+              "env": "x",
+              "managed-by": "x",
+              "role": "x"
+            },
+            "location": "x",
+            "name": "x",
+            "type": "ipv6",
+            "urn": "x"
+          },
+          "server": {
+            "allowDeprecatedImages": null,
+            "backupWindow": "",
+            "backups": false,
+            "datacenter": null,
+            "deleteProtection": true,
+            "firewallIds": [
+              1
+            ],
+            "id": "x",
+            "ignoreRemoteFirewallIds": false,
+            "image": "x",
+            "ipv4Address": "x",
+            "ipv6Address": "x",
+            "ipv6Network": "x",
+            "iso": null,
+            "keepDisk": false,
+            "labels": {
+              "env": "x",
+              "managed-by": "x",
+              "role": "x"
+            },
+            "location": "x",
+            "name": "x",
+            "networks": [],
+            "placementGroupId": 0,
+            "primaryDiskSize": 40,
+            "publicNets": [
+              {
+                "ipv4": 1,
+                "ipv4Enabled": true,
+                "ipv6": 1,
+                "ipv6Enabled": true
+              }
+            ],
+            "rebuildProtection": true,
+            "rescue": null,
+            "serverType": "x",
+            "shutdownBeforeDeletion": false,
+            "sshKeys": [
+              "x"
+            ],
+            "status": "running",
+            "urn": "x",
+            "userData": "x"
+          }
+        }
+      },
+      "newState": {
+        "urn": "urn:pulumi:production::demohostprobe::pulumi:pulumi:Stack::demohostprobe-production",
+        "custom": false,
+        "type": "pulumi:pulumi:Stack",
+        "sourcePosition": "project:///Pulumi.yaml#9"
+      }
+    }
+  ],
+  "duration": 1,
+  "changeSummary": {
+    "same": 5
+  }
+}

@@ -99,6 +99,11 @@ too (the plan holds ciphertext with a fresh nonce each time); a secret against
 a plain value, or `[secret]` against one, is a difference. A key on one side
 only is the output diff's to report. A child's plan `state` is not compared (its `id` sits among the plain
 outputs, and a preview that hides the child has nothing to compare it with).
+A `state` of `null` is read as an absent one, on any entry (workspace issue 3873: run
+46457604126 refused an all-`same` hosts plan as `plan-shape: check: state`, which the
+`null` is the likely cause of, since Go writes a nil outputs map as `null`; the plan
+file itself was not retrievable, so this is inferred, and `fixtures/plan-real-shape-null-state.json`
+is the protected fixture with every state set to `null`). A list or a string is still refused.
 
 ## What makes a plan `false`
 
@@ -161,6 +166,19 @@ All of these hold:
   an object of the same type. Any other `read`, and any StackReference step that
   is not this shape, is `steps-changed` as before. A saved plan's entry for the
   reference has no goal to compare; its steps may be `same` or `read` and no other.
+- A `same` step of a `pulumi:pulumi:StackReference` is also not a change, when the
+  preview lists it that way for a run that already holds the reference (workspace
+  issue 3873, the plan job of run 46336938677 on the hosts stack: `{'same': 10}`
+  was refused as `plan-shape`, count 0). Not observed in a real preview; the shape
+  is the read's: old and new states equal (a `same` that differs is `steps-changed`
+  as before), the new state holds only the keys of a read, `type` is the reference's
+  and `custom` is true, and no flag is set. Such an entry may have no goal; where it
+  has one, its `inputDiff` and `outputDiff` must be empty, and its keys must be known.
+  Its steps may be `same` or `read` and no other. Any other `same` reference, and any
+  unknown key, stays a change or `plan-shape`.
+- A `plan-shape` or `plan-unreadable` verdict names the check that failed in its
+  detail (`check: <label>`, a label of the script, never a value from the input). An
+  `internal-error` names the exception's type only.
 - The change summary counts nothing but `same`: a zero count for another
   operation is allowed, and so is a `read` count no larger than the clean reads
   listed. The summary's `same` is at least the `same` steps listed.
@@ -226,6 +244,102 @@ a resource name or a secret: a name that is not plain
 (letters, digits and `_.:/$-`, up to 80 long, no `::`) prints as `<odd name>`,
 and more than twenty are cut with a count. That line is how the allowlists get
 widened from a real plan: the first run on a stack names exactly what to add.
+
+An `output-changed` verdict does the same, so a no-op that is counted as a change
+says which outputs it counted (workspace issue 3873: run 46501451850 on the hosts
+stack counted two, and neither the plan file nor the preview's output keys are
+published, so which two was not observable). Each is one entry of
+`output(s): <resource type> <collection> <key> [old=<kind>] new=<kind>`, where
+`<collection>` is the plan's `adds`, `updates` or `deletes` for that resource, `state` is
+a root stack output whose plan value differs from the preview's old one, and `old=` is
+printed only where the preview holds the old value (the root stack's). A kind is
+`null`, `bool`, `number`, `string`, `list`, `object`, or one of the engine's special
+values: `secret`, `asset`, `archive`, `resource-reference`, `output-value`,
+`special-<tag>`, `special-odd`; `unknown` is a plan's sentinel string for a value not
+yet known, `secret-placeholder` the preview's `[secret]`, `absent` a key the old outputs
+lack. Only a kind is printed, never a value, and the verdict and its count are
+unchanged. The engine writes a resource reference, an asset and a secret under the
+same signature key, which `_is_secret` accepts for all of them: the kinds tell them
+apart. What a plan's output diff holds is the new value only (`NewPlanDiff` keeps
+`Updates[k].New`), and a resource's output diff is set only when the program registers
+outputs for it (`step_executor.go`), the root stack's and a component's, so a custom
+resource's is always empty.
+
+## Unknown keys added to an exported object
+
+A program that exports a resource object whole (the hosts stack exports each `Host`
+component's `firewall`, `networkAttachment`, `primaryIpv4` and `primaryIpv6`) gets a
+non-empty plan on every run with nothing changed. Observed in the apply preview of run
+46501451850: the output of the first host shows as updated, and the only differences are
+keys added with the value `[unknown]` that state never held (`networkAttachment.subnetId`,
+`primaryIpv4.datacenter` and `.ipNetwork`, `primaryIpv6.datacenter`), after which
+`Resources: 10 unchanged`. The preview cannot know a provider-computed field, so it
+adds the key as unknown each time. The plan then counted the one output twice: its
+entry in the root's output diff and its entry in the root's plan state, which was the
+`output-changed count=2` of the plan job. The structure is
+`fixtures/preview-real-shape-unknown-added-output.json` and
+`fixtures/plan-real-shape-unknown-added-output.json` (keys and kinds from that
+preview, every value a stand-in).
+
+For the root stack only, an update of an output, and a plan state entry, that differs
+from the preview's old output only by such keys is no change. A key counts as such when
+the new object holds it, the old one lacks it, and its new value is the plan's unknown
+sentinel, at any depth in objects and lists. Everything else still differs: a known value
+added or changed, a key the new output lost, an update of an output the preview does not
+hold, an added or deleted output, a secret in an update, and any non-root resource's
+output diff. A shape not understood is still `true`. The cleaner fix is in the program:
+export the scalar fields consumers read, not whole resource objects, so no unknown is
+ever exported.
+
+## What the preview cannot know of an exported resource
+
+The demo host exports four resources whole (`firewall`, `primaryIpv4`, `primaryIpv6`,
+`server`) and read `output-changed count=8` on every plan with `changeSummary` of five
+`same` and no step (ghost-platform runs 46800047156 and 46810289589, the second after the
+first was applied). The apply job of the first prints Pulumi's own outputs of the preview
+and of the update: they differ only by keys the preview does not show, each a value that
+state holds as null, an empty string or an empty list (`firewall.applyTos`,
+`server.backupWindow`, `.networks`, `.iso`, `.rescue`, `.datacenter`,
+`.allowDeprecatedImages`). The plan holds such a key as the unknown sentinel or omits it,
+and holds a provider-computed field (`assigneeId`) as unknown where state holds its value.
+The structure is `fixtures/preview-real-shape-demo-host-outputs.json` and
+`fixtures/plan-real-shape-demo-host-outputs.json` (keys and kinds, every value a
+stand-in; the earlier script reads them as `output-changed count=8`, the same eight
+entries). The real preview and plan are not published, so the fixtures are built from the
+apply job's printed outputs: if a run still reads `true`, the `at <path> old=<kind>
+new=<kind>` of its output report names where.
+
+The preview is clean before the plan is read (every step is `same` or a clean read), so no
+resource is created, updated, replaced or deleted, and an unknown inside a resource's
+exported object says nothing about a change: a resource that really changes has its own
+step, and that is counted whatever its output holds. So, for the root stack's outputs
+only, an output compares equal to the old one when the two are deeply equal by type and
+value (a boolean is never a number, a null never an absent key, key order and number
+spelling never a difference) except that:
+
+- a nested value that is the plan's unknown sentinel equals whatever the old output holds
+  there, a known value or none (the unknown output as a whole does not: an unknown where
+  the old output was a known value is still a change);
+- a key the new output lacks equals an old value that is empty: null, `""`, `[]` or `{}`
+  (never `0` or `false`).
+
+Still a change: a known value that differs at any depth (a label, a number, a boolean, a
+list's length or element, a type), an empty old value that is now set, a key only the new
+output holds with a known value, a key the new output lost whose old value was not empty,
+a secret in an update, an update of an output the preview does not hold, an added or
+deleted output, any non-root resource's output diff, and any shape not understood.
+
+This has one cost, which is accepted: a program edit that changes only a transform of a
+provider-computed field inside an exported object (an `apply` on it) has no resource step
+and reads `false`, so its apply is skipped and the stack output stays stale for a
+StackReference consumer. No infrastructure changes. An output that is unknown as a whole,
+the usual shape of such an export, is still a change.
+
+An output is counted once. The plan reports a root output in its output diff and again in
+its plan state, so each name in both is one change, not two: a state difference counts
+only for a name the output diff has not counted. The report names, for an output changed
+inside, up to three paths with the kind on each side (`labels.role old=string new=string`),
+never a value; a path segment that is not a plain name is not echoed.
 
 ## Output paths
 

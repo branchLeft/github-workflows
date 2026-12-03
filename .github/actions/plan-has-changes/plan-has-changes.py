@@ -11,7 +11,7 @@ import os
 import re
 import stat
 import sys
-from typing import NamedTuple
+from typing import Iterator, NamedTuple
 
 ROOT_STACK_TYPE = "pulumi:pulumi:Stack"
 STACK_REFERENCE_TYPE = "pulumi:pulumi:StackReference"
@@ -71,6 +71,17 @@ FLAG_STATE_KEYS = ("taint", "pendingReplacement", "delete", "initErrors")
 # How a secret shows up: in a plan, an object holding the signature key; in the preview, the placeholder.
 SECRET_SIG_KEY = "4dabf18193072939515e22adb298388d"
 SECRET_PLACEHOLDER = "[secret]"
+# The type tags the engine writes under that same key, and the string a plan holds for an unknown value.
+# `_is_secret` accepts every one of them. They are used only to name a value's kind in a detail line.
+SPECIAL_VALUE_KINDS = {
+    "1b47061264138c4ac30d75fd1eb44270": "secret",
+    "c44067f5952c0a294b673a41bacd8c17": "asset",
+    "0def7320c3a5731c473e5ecbc4e6cf95": "archive",
+    "5cf8f73096256a8f31e1e2dc2d7fe4d5": "resource-reference",
+    "d0e6a833031e9bbcd3f4e8bde6ca49a4": "output-value",
+}
+UNKNOWN_VALUE = "04da6b54-80e4-46f7-96ec-b56ff0331ba9"
+TAG_PATTERN = re.compile(r"[0-9a-f]{32}\Z")
 # A key or type name is reported in the summary only if it is plain; at most this many are named.
 NAME_PATTERN = re.compile(r"[A-Za-z0-9_.:/$-]{1,80}\Z")
 MAX_NAMES = 20
@@ -103,6 +114,8 @@ class Preview(NamedTuple):
     new_states: dict[str, dict[str, object]]
     root_outputs: dict[str, object]
     reads: frozenset[str] = frozenset()
+    # StackReferences the preview lists as `same` in the clean shape (_is_clean_same_reference).
+    same_refs: frozenset[str] = frozenset()
 
 
 NO_CHANGES = Verdict(False, 0, "no-changes")
@@ -118,9 +131,11 @@ class Unclear(Exception):
         self.detail = detail
 
 
-def _require(condition: bool, reason: str) -> None:
+def _require(condition: bool, reason: str, check: str = "") -> None:
+    """Raise Unclear unless `condition`. `check` names the check that failed (a label in
+    this file, never a value from the input), so the fail-closed log says where it stopped."""
     if not condition:
-        raise Unclear(reason)
+        raise Unclear(reason, f"check: {check}" if check else "")
 
 
 def _names(values: set[str]) -> str:
@@ -237,29 +252,91 @@ def _is_secret(value: object) -> bool:
     return isinstance(value, dict) and SECRET_SIG_KEY in value
 
 
-def _same_value(first: object, second: object, secrets: bool = False) -> bool:
-    """JSON equality by type and value: a boolean is never a number, a null never an absent
-    key. Numbers compare by value. With `secrets`, a plan secret facing a secret or the preview's placeholder is skipped;
-    a secret against a plain value, or a placeholder against one, differs."""
-    pending = [(first, second)]
+def _is_unknown(value: object) -> bool:
+    return isinstance(value, str) and value == UNKNOWN_VALUE
+
+
+ABSENT = object()
+
+
+def _is_empty(value: object) -> bool:
+    """A value that says nothing was set: null, an empty string, an empty list or an empty object."""
+    return value is None or (isinstance(value, (str, list, dict)) and not value)
+
+
+def _mismatches(first: object, second: object, secrets: bool = False, grown: bool = False) -> Iterator[tuple[tuple[str, ...], object, object]]:
+    """Every place `first` and `second` differ, as (path, first's value, second's value); a side that
+    lacks the key or element is `ABSENT`. The one comparison behind `_same_value` and the paths that
+    `_output_report` names. JSON equality by type and value: a boolean is never a number, a null never
+    an absent key, a key order or a number's spelling never a difference. With `secrets`, a plan secret
+    facing a secret or the preview's placeholder is skipped; a secret against a plain value, or a
+    placeholder against one, differs. `grown` reads `first` as the preview's new output of an object
+    exported whole, `second` as the old one, and skips what the preview cannot know of a resource it
+    plans no step for (nothing is applied to it; any real change is its own step, which is counted
+    elsewhere): a nested value that is the plan's unknown sentinel, whatever the old side holds, and a
+    key the old side holds as an empty value that the new side lacks (the preview omits a null, an
+    empty string or an empty list that state stores). A known value that differs, a key only the new
+    side holds with a known value, a key the new side lost that was not empty, and an unknown as the
+    whole value (path empty) all still differ."""
+    pending: list[tuple[tuple[str, ...], object, object]] = [((), first, second)]
     while pending:
-        a, b = pending.pop()
+        path, a, b = pending.pop()
         if secrets and _is_secret(a) and (b == SECRET_PLACEHOLDER or _is_secret(b)):
+            continue
+        if grown and path and _is_unknown(a):
             continue
         if isinstance(a, bool) or isinstance(b, bool):
             if not (isinstance(a, bool) and isinstance(b, bool) and a == b):
-                return False
+                yield path, a, b
         elif isinstance(a, dict) and isinstance(b, dict):
-            if a.keys() != b.keys():
-                return False
-            pending.extend((a[key], b[key]) for key in a)
+            for key in a.keys() | b.keys():
+                if key not in b:
+                    if not (grown and _is_unknown(a[key])):
+                        yield (*path, str(key)), a[key], ABSENT
+                elif key not in a:
+                    if not (grown and _is_empty(b[key])):
+                        yield (*path, str(key)), ABSENT, b[key]
+                else:
+                    pending.append(((*path, str(key)), a[key], b[key]))
         elif isinstance(a, list) and isinstance(b, list):
             if len(a) != len(b):
-                return False
-            pending.extend(zip(a, b))
+                yield path, a, b
+            else:
+                pending.extend(((*path, f"[{i}]"), x, y) for i, (x, y) in enumerate(zip(a, b)))
         elif isinstance(a, (dict, list)) or isinstance(b, (dict, list)) or a != b:
-            return False
-    return True
+            yield path, a, b
+
+
+def _same_value(first: object, second: object, secrets: bool = False, grown: bool = False) -> bool:
+    """Whether `_mismatches` finds nothing: deep value equality, with `secrets` and `grown` as it says."""
+    return next(_mismatches(first, second, secrets, grown), None) is None
+
+
+def _kind(value: object) -> str:
+    """What sort of value this is, never the value: a JSON type, or the engine's special kind."""
+    if value is None:
+        return "null"
+    if isinstance(value, bool):
+        return "bool"
+    if isinstance(value, (int, float)):
+        return "number"
+    if isinstance(value, list):
+        return "list"
+    if isinstance(value, str):
+        return "unknown" if value == UNKNOWN_VALUE else "secret-placeholder" if value == SECRET_PLACEHOLDER else "string"
+    if isinstance(value, dict):
+        if SECRET_SIG_KEY not in value:
+            return "object"
+        tag = value[SECRET_SIG_KEY]
+        if isinstance(tag, str) and tag in SPECIAL_VALUE_KINDS:
+            return SPECIAL_VALUE_KINDS[tag]
+        return f"special-{tag}" if isinstance(tag, str) and TAG_PATTERN.match(tag) else "special-odd"
+    return "other"
+
+
+def _plain(name: str) -> str:
+    """A key or type name for a detail line: plain as `_names` requires, or not echoed."""
+    return name if NAME_PATTERN.match(name) and "::" not in name else "<odd name>"
 
 
 def _differing_state_keys(old: dict[str, object], new: dict[str, object]) -> set[str]:
@@ -332,6 +409,19 @@ def _is_clean_read(op: str, urn: Urn, step: dict[str, object]) -> bool:
     if new.get("type") != STACK_REFERENCE_TYPE or new.get("custom") is not True or new.get("external") is not True:
         return False
     return old is None or old.get("type") == STACK_REFERENCE_TYPE
+
+
+def _is_clean_same_reference(urn: Urn, step: dict[str, object]) -> bool:
+    """Whether a `same` step is a StackReference that a run already holds, in the shape its read
+    gives: the caller has checked that the old and new states agree. The new state holds only the
+    read's keys, is a custom StackReference and carries no flag. Not observed in a real run (see
+    plan-has-changes.md); anything else is not clean and stays a change."""
+    if urn.type != STACK_REFERENCE_TYPE:
+        return False
+    new = step.get("newState")
+    if not isinstance(new, dict) or set(new) - READ_STATE_KEYS or any(new.get(key) for key in FLAG_STATE_KEYS):
+        return False
+    return new.get("type") == STACK_REFERENCE_TYPE and new.get("custom") is True
 
 
 def _diagnostics_are_quiet(diagnostics: object) -> bool:
@@ -415,8 +505,9 @@ def _preview_verdict(path: str) -> tuple[Verdict | None, Preview | None]:
     root_old = next(entry["oldState"] for _, urn, entry in steps if urn == root)
     outputs = root_old.get("outputs", {})  # type: ignore[union-attr]
     _require(isinstance(outputs, dict), "preview-shape")
+    same_refs = frozenset(_urn_text(urn) for op, urn, step in steps if op == SAME and _is_clean_same_reference(urn, step))
     return _summary_verdict(doc, len(steps), len(reads)), Preview(
-        root, states, outputs, frozenset(str(entry["urn"]) for _, _, entry in reads)
+        root, states, outputs, frozenset(str(entry["urn"]) for _, _, entry in reads), same_refs
     )
 
 
@@ -436,8 +527,8 @@ def _diff_size(diff: object) -> int:
 def _planned_steps(entry: dict[str, object], quiet: frozenset[str] = frozenset({SAME})) -> int:
     """How many of an entry's planned steps are not `same` (or another quiet op); absent or empty is Unclear."""
     steps = entry.get("steps")
-    _require(isinstance(steps, list) and bool(steps), "plan-shape")
-    _require(all(isinstance(op, str) for op in steps), "plan-shape")  # type: ignore[union-attr]
+    _require(isinstance(steps, list) and bool(steps), "plan-shape", "steps")
+    _require(all(isinstance(op, str) for op in steps), "plan-shape", "steps")  # type: ignore[union-attr]
     return sum(1 for op in steps if op not in quiet)  # type: ignore[union-attr]
 
 
@@ -550,36 +641,145 @@ def _note(findings: dict[str, set[str]], label: str, names: set[str]) -> None:
         findings.setdefault(label, set()).update(names)
 
 
+def _reference_changes(entry: dict[str, object], findings: dict[str, set[str]]) -> tuple[int, int]:
+    """(output changes, other changes) for a StackReference the preview lists as a clean read or
+    a clean `same`. Its steps may be `same` or `read` and no other. A goal is optional (a read's
+    entry has none); where it is present, its diffs must be empty and its keys known."""
+    other = _planned_steps(entry, frozenset({SAME, READ}))
+    if "goal" not in entry:
+        return 0, other
+    goal = _as_dict(entry["goal"], "plan-shape")
+    _note(findings, "unrecognised goal key(s)", set(goal) - GOAL_KEYS)
+    outputs = _diff_size(goal["outputDiff"]) if "outputDiff" in goal else 0
+    inputs = _diff_size(goal["inputDiff"]) if "inputDiff" in goal else 0
+    return outputs, other + inputs
+
+
 def _entry_changes(
     urn: Urn, entry: dict[str, object], plan_urns: dict[str, object], preview: Preview, findings: dict[str, set[str]]
 ) -> tuple[int, int]:
     """(output changes, other changes) for one planned resource."""
     _note(findings, "unrecognised plan entry key(s)", set(entry) - ENTRY_KEYS)
-    if _urn_text(urn) in preview.reads:
-        # A StackReference the preview lists as a clean read: it has no goal to compare, and a
-        # step of it other than `same` or `read` is still a change.
-        return 0, _planned_steps(entry, frozenset({SAME, READ}))
+    if _urn_text(urn) in preview.reads or _urn_text(urn) in preview.same_refs:
+        # A StackReference the preview lists as clean (a read, or a `same` a run that holds it
+        # gives): it has no goal to compare, and a step of it beyond `same` or `read` is a change.
+        return _reference_changes(entry, findings)
     other = _planned_steps(entry)
-    _require("seed" not in entry or isinstance(entry["seed"], str), "plan-shape")
-    _require("state" not in entry or isinstance(entry["state"], dict), "plan-shape")
+    _require("seed" not in entry or isinstance(entry["seed"], str), "plan-shape", "seed")
+    # A null state is an absent one: Go writes a nil outputs map as null (run 46457604126).
+    _require(entry.get("state") is None or isinstance(entry["state"], dict), "plan-shape", "state")
     goal = _as_dict(entry.get("goal"), "plan-shape")
     _note(findings, "unrecognised goal key(s)", set(goal) - GOAL_KEYS)
-    _require("outputDiff" in goal and "inputDiff" in goal, "plan-shape")
-    _require(_goal_fields_are_clean(urn, goal, plan_urns), "plan-shape")
+    _require("outputDiff" in goal and "inputDiff" in goal, "plan-shape", "goal-diffs")
+    _require(_goal_fields_are_clean(urn, goal, plan_urns), "plan-shape", "goal-fields")
     listed = preview.new_states.get(_urn_text(urn))
-    _require(listed is None or _goal_agrees_with_preview(goal, listed), "plan-shape")
+    _require(listed is None or _goal_agrees_with_preview(goal, listed), "plan-shape", "goal-agrees-with-preview")
     other += _diff_size(goal["inputDiff"])
+    if urn == preview.root:
+        return _root_diff_size(goal["outputDiff"], preview.root_outputs), other
     return _diff_size(goal["outputDiff"]), other
 
 
-def _root_output_changes(state: object, old_outputs: dict[str, object]) -> int:
-    """Plain keys of the root's plan state that differ from the preview's old outputs.
+def _is_grown_update(key: str, new: object, old_outputs: dict[str, object]) -> bool:
+    """An update of a root output that only adds keys of unknown value to the old one: the preview
+    cannot know a provider-computed field of an object exported whole (a server's network
+    attachment, a primary IP's datacenter), so it adds the key as unknown on every run. Secrets
+    are not skipped here: a secret in an update is a change, as it always was."""
+    return key in old_outputs and _same_value(new, old_outputs[key], grown=True)
+
+
+def _root_diff_size(diff: object, old_outputs: dict[str, object]) -> int:
+    """`_diff_size` for the root stack: an update that is only unknown added keys is no change.
+    Adds and deletes count whole, and so does an update the preview does not hold the old value of."""
+    total = _diff_size(diff)
+    updates = diff.get("updates", {}) if isinstance(diff, dict) else {}
+    ignored = sum(1 for key, value in updates.items() if _is_grown_update(key, value, old_outputs))
+    return total - ignored
+
+
+def _root_diff_keys(diff: object, old_outputs: dict[str, object]) -> set[str]:
+    """The names `_root_diff_size` counts: each added, deleted and really updated output of the root."""
+    entries = diff if isinstance(diff, dict) else {}
+    added, updated, deleted = entries.get("adds", {}), entries.get("updates", {}), entries.get("deletes", [])
+    names = {str(key) for key in added} | {str(key) for key in deleted}
+    return names | {str(key) for key, value in updated.items() if not _is_grown_update(key, value, old_outputs)}
+
+
+def _root_output_differences(state: object, old_outputs: dict[str, object]) -> list[str]:
+    """Plain keys of the root's plan state that differ from the preview's old outputs, sorted.
 
     A secret is skipped (ciphertext in the plan, a placeholder in the preview); a key
-    on one side only is the output diff's to report."""
+    on one side only is the output diff's to report; a nested key of unknown value that
+    the old output lacks is not a difference (`_same_value`, `grown`)."""
     new_outputs = state if isinstance(state, dict) else {}
     shared = new_outputs.keys() & old_outputs.keys()
-    return sum(1 for key in shared if not _same_value(new_outputs[key], old_outputs[key], secrets=True))
+    return sorted(
+        key for key in shared if not _same_value(new_outputs[key], old_outputs[key], secrets=True, grown=True)
+    )
+
+
+MAX_PATHS = 3
+
+
+def _path_text(path: tuple[str, ...]) -> str:
+    """A path inside an output for a detail line: plain key names and list indexes, dot-joined."""
+    text = ""
+    for part in path:
+        if re.fullmatch(r"\[\d{1,6}\]", part):
+            text += part
+        else:
+            text += ("." if text else "") + _plain(part)
+    return text
+
+
+def _where_differs(new: object, old: object, secrets: bool) -> str:
+    """The first places inside a root output where its new value differs from its old one, by path and
+    kind, never value. A whole-value difference is already said by the output's own two kinds."""
+    found = sorted(
+        (_path_text(path), _kind(old_side) if old_side is not ABSENT else "absent", _kind(new_side) if new_side is not ABSENT else "absent")
+        for path, new_side, old_side in _mismatches(new, old, secrets=secrets, grown=True)
+        if path
+    )
+    shown = [f"{path} old={before} new={after}" for path, before, after in found[:MAX_PATHS]]
+    more = len(found) - len(shown)
+    return " at " + ", ".join(shown) + (f", and {more} more" if more else "") if shown else ""
+
+
+def _output_report(entries: list[tuple[Urn, dict[str, object]]], preview: Preview, state_keys: list[str], state: object) -> str:
+    """Where a counted output change sits: for each output the plan reports as changed, the
+    resource's type, the diff collection, the key and the kind of its new value (and of the
+    preview's old one where the preview holds it). Names and kinds only, never a value. It
+    describes the verdict and never decides it; a shape it cannot read reads as no report."""
+    lines = []
+    try:
+        for urn, entry in entries:
+            goal = entry.get("goal")
+            diff = goal.get("outputDiff") if isinstance(goal, dict) else None
+            if not isinstance(diff, dict):
+                continue
+            old = preview.root_outputs if urn == preview.root else None
+            where = _plain(_leaf_type(urn))
+            for section in ("adds", "updates"):
+                values = diff.get(section)
+                for key, value in sorted(values.items()) if isinstance(values, dict) else []:
+                    if old is not None and section == "updates" and _is_grown_update(key, value, old):
+                        continue
+                    seen = "" if old is None else f" old={_kind(old[key]) if key in old else 'absent'}"
+                    at = _where_differs(value, old[key], False) if old is not None and key in old else ""
+                    lines.append(f"{where} {section} {_plain(str(key))}{seen} new={_kind(value)}{at}")
+            deletes = diff.get("deletes")
+            lines.extend(f"{where} deletes {_plain(str(key))}" for key in (sorted(deletes) if isinstance(deletes, list) else []))
+        new_outputs = state if isinstance(state, dict) else {}
+        lines.extend(
+            f"{_plain(_leaf_type(preview.root))} state {_plain(key)} old={_kind(preview.root_outputs[key])} new={_kind(new_outputs[key])}"
+            f"{_where_differs(new_outputs[key], preview.root_outputs[key], True)}"
+            for key in state_keys
+        )
+    except (TypeError, AttributeError, KeyError):
+        return "output report unavailable"
+    shown = lines[:MAX_NAMES]
+    more = len(lines) - len(shown)
+    return "output(s): " + "; ".join(shown) + (f"; and {more} more" if more else "")
 
 
 def _plan_verdict(path: str, preview: Preview) -> Verdict:
@@ -601,10 +801,15 @@ def _plan_verdict(path: str, preview: Preview) -> Verdict:
     if findings:
         raise Unclear("plan-shape", "; ".join(f"{label}: {_names(names)}" for label, names in findings.items()))
     root_entry = plans[_urn_text(preview.root)]
-    outputs = sum(out for out, _ in results) + _root_output_changes(root_entry.get("state"), preview.root_outputs)  # type: ignore[attr-defined]
+    state_keys = _root_output_differences(root_entry.get("state"), preview.root_outputs)  # type: ignore[attr-defined]
+    # The output diff and the plan state both report the root's output: it is one output, counted once.
+    counted = _root_diff_keys(root_entry["goal"]["outputDiff"], preview.root_outputs)  # type: ignore[index]
+    state_keys = [key for key in state_keys if key not in counted]
+    outputs = sum(out for out, _ in results) + len(state_keys)
     other = sum(rest for _, rest in results)
     if outputs:
-        return Verdict(True, outputs, "output-changed")
+        report = _output_report(entries, preview, state_keys, root_entry.get("state"))  # type: ignore[attr-defined]
+        return Verdict(True, outputs, "output-changed", report)
     if other:
         return Verdict(True, other, "steps-changed")
     return NO_CHANGES
@@ -631,8 +836,9 @@ def evaluate(preview_path: str, plan_path: str) -> Verdict:
         return _plan_verdict(plan_path, clean_preview)  # type: ignore[arg-type]
     except Unclear as unclear:
         return Verdict(True, 0, unclear.reason, unclear.detail)
-    except Exception:  # noqa: BLE001 -- every failure must reach the gate
-        return Verdict(True, 0, "internal-error")
+    except Exception as error:  # noqa: BLE001 -- every failure must reach the gate
+        # The exception's type name only: a message can carry a value from the input.
+        return Verdict(True, 0, "internal-error", type(error).__name__)
 
 
 def headline(verdict: Verdict) -> str:
