@@ -41,6 +41,11 @@ name: Ansible gated apply
 # checked by the apply guard), and the checks job stays red while any host was
 # skipped. README: "When one host fails its plan".
 #
+# A failed host's task is named in the plan summary and in the apply summary's line for a
+# skipped host, and flagged as a repeat when the caller's previous run failed that host on the
+# same task. The plan job keeps a record of host labels and task names as a run artifact and reads
+# the previous one back; a missing record means no flag. README: "The repeat flag".
+#
 # CI never holds a root shell. The only host access is an SSH key whose
 # authorized_keys line on the host runs one forced command, and that command
 # takes one commit id and nothing else. The plan job holds the check key, as a
@@ -837,6 +842,7 @@ jobs:
       jump2_hosts_digest: ${{ steps.ssh.outputs.jump2-hosts-digest }}
       apply_hosts: ${{ steps.ssh.outputs.apply-hosts }}
       failed_hosts: ${{ steps.ssh.outputs.failed-hosts }}
+      failed_tasks: ${{ steps.ssh.outputs.failed-tasks }}
     steps:
       # Whether any host is pushed to. A step condition cannot read a secret, so
       # this step reads it and says so in an output. Everything else about the
@@ -993,6 +999,26 @@ jobs:
           [ -f "$GITHUB_WORKSPACE/.gw/.github/actions/ssh-check-hosts/action.yml" ] || fail "The checkout holds no ssh-check-hosts action."
           echo "The shared actions are at $head."
 
+      # The task record of the caller's previous run of this workflow, for the repeat flag: a host
+      # that fails on the same task as before is flagged in the plan and in the apply summary. The
+      # run record names this run's workflow, and the script reads the latest earlier push run of it
+      # that kept a record. Nothing here can fail the job: a record that is missing or unreadable
+      # means no flag. Needs actions: read.
+      - name: Read the task record of the caller's previous run
+        id: previous
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.run_id }}
+          TASK_RECORD_NAME: ansible-plan-task-record
+        run: |
+          set -uo pipefail
+          out="$RUNNER_TEMP/previous-task-record.json"
+          echo "path=$out" >> "$GITHUB_OUTPUT"
+          python3 "$GITHUB_WORKSPACE/.gw/.github/actions/ssh-check-hosts/ssh_task_record.py" previous \
+            --repo "$REPO" --run-id "$RUN_ID" --name "$TASK_RECORD_NAME" --out "$out" \
+            || echo "No task record was read, so no host is flagged as a repeat."
+
       - name: Check every host in check mode and write the plan
         id: ssh
         uses: ./.gw/.github/actions/ssh-check-hosts
@@ -1017,6 +1043,8 @@ jobs:
           host-timeout: ${{ inputs.host-timeout-minutes }}
           environment: ${{ inputs.environment }}
           skip-failed-hosts: ${{ inputs.skip-failed-hosts }}
+          previous-task-record: ${{ steps.previous.outputs.path }}
+          task-record-name: ansible-plan-task-record
 
   # The apply job. Its environment is the deployment gate: GitHub holds the job
   # until the environment's required reviewers approve it, and only then does it
@@ -1236,6 +1264,7 @@ jobs:
           PUSH_HOSTS: ${{ secrets.ssh_push_hosts }}
           PUSH_PLAYBOOK: ${{ inputs.push-playbook }}
           CONTINUE_PAST_FAILED_APPLY: ${{ inputs.continue-past-failed-apply }}
+          FAILED_TASKS: ${{ needs.plan.outputs.failed_tasks }}
         run: |
           set -euo pipefail
           fail() {
@@ -1515,6 +1544,7 @@ jobs:
           fi
 
           scan_script="$GITHUB_WORKSPACE/.gw/.github/actions/ssh-check-hosts/host_output_scan.py"
+          task_script="$GITHUB_WORKSPACE/.gw/.github/actions/ssh-check-hosts/ssh_task_record.py"
           # Only letters, digits, space and _ . / : ; , ( ) = - reach the log; any other
           # character becomes a question mark, as in the ssh-check-hosts action.
           plain() {
@@ -1679,7 +1709,12 @@ jobs:
             case " $APPLY_HOSTS " in
               *" $i "*) ;;
               *)
-                printf 'Host %s: skipped, its plan failed.\n' "$i" >> "$GITHUB_STEP_SUMMARY"
+                # The plan's note for this host: the task it failed on and, when the previous run
+                # failed on that task too, the repeat flag. Cleaned again here, and empty when the
+                # plan knew no task.
+                skip_note=$(python3 "$task_script" skipped --tasks "$FAILED_TASKS" --host "$i" \
+                  --hide="$dest" --hide="${dest#*@}" --hide="$JUMP_HOST" --hide="${JUMP_HOST#*@}" --hide="$JUMP2_HOST" --hide="${JUMP2_HOST#*@}" 2> /dev/null < /dev/null) || skip_note=""
+                printf 'Host %s: skipped, its plan failed%s.\n' "$i" "${skip_note:+, $skip_note}" >> "$GITHUB_STEP_SUMMARY"
                 continue
                 ;;
             esac
