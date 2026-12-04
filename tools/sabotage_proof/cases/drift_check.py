@@ -15,15 +15,13 @@ CASES: list[Case] = [
                 DRIFT_CHECK,
                 indented(
                     r"""
-                    fail-on-changes: 'true'
-                    """,
+                    fail-on-changes: 'true'""",
                     10,
                 ),
                 indented(
                     r"""
                     fail-on-changes: 'true'
-                    apply-key: ${{ secrets.ssh_apply_key }}
-                    """,
+                    apply-key: ${{ secrets.ssh_apply_key }}""",
                     10,
                 ),
             ),
@@ -34,26 +32,84 @@ CASES: list[Case] = [
         ],
     ),
     Case(
-        "environment on the drift job",
+        "environment key deleted from the drift job",
         [
             Edit(
                 DRIFT_CHECK,
                 indented(
                     r"""
                     timeout-minutes: ${{ inputs.check-timeout-minutes }}
-                    """,
+                    # The environment that holds the check key and the host list. Its
+                    # deployment-branch policy (the default branch only) is what keeps them from
+                    # a job on any other branch, which the guard step below cannot, because the
+                    # environment is read before any step runs.
+                    environment: ${{ inputs.environment }}""",
                     4,
                 ),
                 indented(
                     r"""
-                    timeout-minutes: ${{ inputs.check-timeout-minutes }}
-                    environment: production
-                    """,
+                    timeout-minutes: ${{ inputs.check-timeout-minutes }}""",
                     4,
                 ),
             ),
         ],
         [STRUCTURE("test_the_drift_workflow_is_two_jobs_and_the_key_job_never_applies")],
+    ),
+    Case(
+        "drift job hard-codes the apply environment",
+        [Edit(DRIFT_CHECK, "    environment: ${{ inputs.environment }}\n", "    environment: production\n")],
+        [STRUCTURE("test_the_drift_workflow_is_two_jobs_and_the_key_job_never_applies")],
+    ),
+    Case(
+        "environment on the drift alert job",
+        [
+            Edit(
+                DRIFT_CHECK,
+                indented(
+                    r"""
+                    name: Open or update the drift issue""",
+                    4,
+                ),
+                indented(
+                    r"""
+                    name: Open or update the drift issue
+                    environment: production""",
+                    4,
+                ),
+            ),
+        ],
+        [STRUCTURE("test_the_drift_workflow_is_two_jobs_and_the_key_job_never_applies")],
+    ),
+    Case(
+        "drift guard drops the environment name check",
+        [
+            Edit(
+                DRIFT_CHECK,
+                indented(
+                    r'''
+                    [[ "$ENVIRONMENT" =~ $environment_re ]] \
+                      || fail "The environment input must name a deployment environment: letters, digits, dot, underscore and dash, at most 64 characters."''',
+                    10,
+                ),
+                "",
+            ),
+        ],
+        [DRIFT_GUARD("test_every_other_event_branch_fork_commit_or_label_is_refused_and_flagged_as_a_refusal")],
+    ),
+    Case(
+        "a drift secret is required again",
+        [
+            Edit(
+                DRIFT_CHECK,
+                "The known_hosts lines of the hosts. Store it as a secret of the\n"
+                + indented("environment, or pass it from the caller. Empty, the check refuses.\n", 10)
+                + "        required: false\n",
+                "The known_hosts lines of the hosts. Store it as a secret of the\n"
+                + indented("environment, or pass it from the caller. Empty, the check refuses.\n", 10)
+                + "        required: true\n",
+            ),
+        ],
+        [STRUCTURE("test_the_drift_workflow_takes_the_declared_inputs_and_three_required_secrets_and_no_apply_key")],
     ),
     Case(
         "drift guard accepts every event",
@@ -66,9 +122,8 @@ CASES: list[Case] = [
             Edit(
                 DRIFT_CHECK,
                 indented(
-                    r"""
-                    [ "$IS_FORK" = false ] || fail "The drift check runs only in the repository itself, never in a fork."
-                    """,
+                    r'''
+                    [ "$IS_FORK" = false ] || fail "The drift check runs only in the repository itself, never in a fork."''',
                     10,
                 ),
                 "",
@@ -85,16 +140,14 @@ CASES: list[Case] = [
                     r"""
                     permissions:
                       actions: read
-                      contents: read
-                    """,
+                      contents: read""",
                     4,
                 ),
                 indented(
                     r"""
                     permissions:
                       actions: read
-                      contents: write
-                    """,
+                      contents: write""",
                     4,
                 ),
             ),
@@ -108,8 +161,7 @@ CASES: list[Case] = [
                 DRIFT_CHECK,
                 indented(
                     r"""
-                    && needs.drift.outputs.guard_refused != 'true'
-                    """,
+                    && needs.drift.outputs.guard_refused != 'true'""",
                     6,
                 ),
                 "",
@@ -180,8 +232,8 @@ CASES: list[Case] = [
         [
             Edit(
                 DRIFT_CHECK,
-                'echo "budget=$((CHECK_TIMEOUT - 5))" >> "$GITHUB_OUTPUT"',
-                'echo "budget=$((CHECK_TIMEOUT))" >> "$GITHUB_OUTPUT"',
+                'echo "budget=$((CHECK_TIMEOUT - 5))"',
+                'echo "budget=$((CHECK_TIMEOUT))"',
             ),
         ],
         [DRIFT_GUARD("test_the_hosts_get_five_minutes_less_than_the_job_bound")],
@@ -193,8 +245,7 @@ CASES: list[Case] = [
                 DRIFT_CHECK,
                 indented(
                     r"""
-                    total-timeout: ${{ steps.guard.outputs.budget }}
-                    """,
+                    total-timeout: ${{ steps.guard.outputs.budget }}""",
                     10,
                 ),
                 "",
@@ -209,14 +260,12 @@ CASES: list[Case] = [
                 DRIFT_CHECK,
                 indented(
                     r"""
-                    && (needs.drift.result == 'failure' || needs.drift.result == 'cancelled')
-                    """,
+                    && (needs.drift.result == 'failure' || needs.drift.result == 'cancelled')""",
                     6,
                 ),
                 indented(
                     r"""
-                    && needs.drift.result == 'failure'
-                    """,
+                    && needs.drift.result == 'failure'""",
                     6,
                 ),
             ),
@@ -234,14 +283,12 @@ CASES: list[Case] = [
                 DRIFT_CHECK,
                 indented(
                     r"""
-                    && needs.drift.outputs.guard_refused != 'true'
-                    """,
+                    && needs.drift.outputs.guard_refused != 'true'""",
                     6,
                 ),
                 indented(
                     r"""
-                    || needs.drift.outputs.guard_refused != 'true'
-                    """,
+                    || needs.drift.outputs.guard_refused != 'true'""",
                     6,
                 ),
             ),
@@ -259,8 +306,7 @@ CASES: list[Case] = [
                 DRIFT_CHECK,
                 indented(
                     r"""
-                    jump-key: ${{ secrets.ssh_jump_key }}
-                    """,
+                    jump-key: ${{ secrets.ssh_jump_key }}""",
                     10,
                 ),
                 "",
@@ -276,15 +322,13 @@ CASES: list[Case] = [
                 indented(
                     r"""
                       line goes in ssh_known_hosts.
-                    required: false
-                    """,
+                    required: false""",
                     8,
                 ),
                 indented(
                     r"""
                       line goes in ssh_known_hosts.
-                    required: true
-                    """,
+                    required: true""",
                     8,
                 ),
             ),
@@ -293,5 +337,26 @@ CASES: list[Case] = [
             STRUCTURE("test_both_workflows_declare_the_two_jump_secrets_as_optional_and_say_both_or_neither"),
             STRUCTURE("test_the_drift_workflow_takes_the_declared_inputs_and_three_required_secrets_and_no_apply_key"),
         ],
+    ),
+    Case(
+        "drift alert: passed-guard term dropped, so a run stopped at the environment opens an issue",
+        [
+            Edit(
+                DRIFT_CHECK,
+                "      && needs.drift.outputs.guard_passed == 'true'\n",
+                "",
+            ),
+        ],
+        [
+            STRUCTURE("test_a_drift_job_stopped_at_its_environment_before_any_step_opens_no_issue"),
+            STRUCTURE(
+                "test_the_alert_runs_after_a_failed_or_timed_out_check_that_passed_the_guard_and_serialises_per_host_set"
+            ),
+        ],
+    ),
+    Case(
+        "drift guard: passed output never written",
+        [Edit(DRIFT_CHECK, '            echo "passed=true"\n', "")],
+        [DRIFT_GUARD("test_a_schedule_and_a_manual_run_on_the_default_branch_pass_and_say_so")],
     ),
 ]

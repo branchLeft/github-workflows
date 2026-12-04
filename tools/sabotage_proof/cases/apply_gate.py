@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from ..files import ACTION, GATED_APPLY
 from ..model import Case, Edit
-from ..suites import APPLY, APPLY_GUARD, PLAN, PUSH_APPLY, STRUCTURE, VALIDATE_HOSTS
+from ..suites import APPLY, APPLY_GUARD, PLAN, PLAN_ENVIRONMENT, PLAN_GUARD, PUSH_APPLY, STRUCTURE, VALIDATE_HOSTS
 from ..text import indented
 
 CASES: list[Case] = [
@@ -37,14 +37,12 @@ CASES: list[Case] = [
                 indented(
                     r"""
                     timeout-minutes: ${{ inputs.apply-timeout-minutes }}
-                    environment: ${{ inputs.environment }}
-                    """,
+                    environment: ${{ inputs.environment }}""",
                     4,
                 ),
                 indented(
                     r"""
-                    timeout-minutes: ${{ inputs.apply-timeout-minutes }}
-                    """,
+                    timeout-minutes: ${{ inputs.apply-timeout-minutes }}""",
                     4,
                 ),
             ),
@@ -59,15 +57,13 @@ CASES: list[Case] = [
                 indented(
                     r"""
                     timeout-minutes: ${{ inputs.apply-timeout-minutes }}
-                    environment: ${{ inputs.environment }}
-                    """,
+                    environment: ${{ inputs.environment }}""",
                     4,
                 ),
                 indented(
                     r"""
                     timeout-minutes: ${{ inputs.apply-timeout-minutes }}
-                    environment: production
-                    """,
+                    environment: production""",
                     4,
                 ),
             ),
@@ -81,8 +77,7 @@ CASES: list[Case] = [
                 GATED_APPLY,
                 indented(
                     r"""
-                    && needs.plan.outputs.has_changes != 'false'
-                    """,
+                    && needs.plan.outputs.has_changes != 'false'""",
                     6,
                 ),
                 "",
@@ -97,8 +92,7 @@ CASES: list[Case] = [
                 GATED_APPLY,
                 indented(
                     r"""
-                    && inputs.environment != ''
-                    """,
+                    && inputs.environment != ''""",
                     6,
                 ),
                 "",
@@ -278,14 +272,12 @@ CASES: list[Case] = [
                 GATED_APPLY,
                 indented(
                     r"""
-                    && inputs.environment != ''
-                    """,
+                    && inputs.environment != ''""",
                     6,
                 ),
                 indented(
                     r"""
-                    || inputs.environment != ''
-                    """,
+                    || inputs.environment != ''""",
                     6,
                 ),
             ),
@@ -296,5 +288,106 @@ CASES: list[Case] = [
         "apply gate: empty known-hosts refusal no longer refused",
         [Edit(GATED_APPLY, '[ -n "$KNOWN_HOSTS" ] || fail "The ssh_known_hosts secret is empty."', ":")],
         [APPLY("test_the_known_hosts_secret_must_be_present")],
+    ),
+    Case(
+        "plan environment: key deleted from the plan job",
+        [
+            Edit(
+                GATED_APPLY,
+                indented(
+                    r"""
+                    timeout-minutes: ${{ inputs.plan-timeout-minutes }}
+                    # The environment that holds the plan's secrets. Its deployment-branch policy
+                    # (the default branch only) is what keeps them from a job on any other branch,
+                    # which the guard step below cannot, because the environment is read before
+                    # any step runs.
+                    environment: ${{ inputs.plan-environment }}""",
+                    4,
+                ),
+                indented(
+                    r"""
+                    timeout-minutes: ${{ inputs.plan-timeout-minutes }}""",
+                    4,
+                ),
+            ),
+        ],
+        [STRUCTURE("test_the_plan_job_runs_only_for_delivery_and_starts_beside_lint_and_the_shards")],
+    ),
+    Case(
+        "plan environment: the plan job runs in the apply's environment",
+        [
+            Edit(
+                GATED_APPLY,
+                "    environment: ${{ inputs.plan-environment }}\n",
+                "    environment: ${{ inputs.environment }}\n",
+            ),
+        ],
+        [STRUCTURE("test_the_plan_job_runs_only_for_delivery_and_starts_beside_lint_and_the_shards")],
+    ),
+    Case(
+        "plan environment: empty plan-environment backstop dropped from the plan guard",
+        [
+            Edit(
+                GATED_APPLY,
+                '[ -n "$PLAN_ENVIRONMENT" ] || fail "The plan-environment input is empty, so the plan would hold no environment secrets."',
+                ":",
+            ),
+        ],
+        [PLAN_GUARD("test_an_empty_plan_environment_is_refused_because_the_plan_would_hold_no_secrets")],
+    ),
+    Case(
+        "plan environment: equal-environment backstop dropped from the plan guard",
+        [
+            Edit(
+                GATED_APPLY,
+                '[ "$(printf \'%s\' "$PLAN_ENVIRONMENT" | tr \'[:upper:]\' \'[:lower:]\')" != "$(printf \'%s\' "$ENVIRONMENT" | tr \'[:upper:]\' \'[:lower:]\')" ] || fail "The plan-environment input is the apply\'s environment."',
+                ":",
+            ),
+        ],
+        [PLAN_GUARD("test_a_plan_environment_that_is_the_apply_environment_is_refused")],
+    ),
+    Case(
+        "plan environment: name shape check dropped from discover",
+        [
+            Edit(
+                GATED_APPLY,
+                "if ! [[ \"$PLAN_ENVIRONMENT\" =~ $plan_environment_re ]]; then",
+                "if false; then",
+            ),
+        ],
+        [PLAN_ENVIRONMENT("test_an_empty_or_malformed_plan_environment_is_refused")],
+    ),
+    Case(
+        "plan environment: equal-environment check dropped from discover",
+        [
+            Edit(
+                GATED_APPLY,
+                "if [ \"$(printf '%s' \"$PLAN_ENVIRONMENT\" | tr '[:upper:]' '[:lower:]')\" = \"$(printf '%s' \"$ENVIRONMENT\" | tr '[:upper:]' '[:lower:]')\" ]; then",
+                "if false; then",
+            ),
+        ],
+        [PLAN_ENVIRONMENT("test_a_plan_environment_equal_to_the_apply_environment_is_refused")],
+    ),
+    Case(
+        "plan environment: equality compared with case in discover",
+        [
+            Edit(
+                GATED_APPLY,
+                "if [ \"$(printf '%s' \"$PLAN_ENVIRONMENT\" | tr '[:upper:]' '[:lower:]')\" = \"$(printf '%s' \"$ENVIRONMENT\" | tr '[:upper:]' '[:lower:]')\" ]; then",
+                'if [ "$PLAN_ENVIRONMENT" = "$ENVIRONMENT" ]; then',
+            ),
+        ],
+        [PLAN_ENVIRONMENT("test_a_plan_environment_that_differs_from_the_apply_environment_only_in_case_is_refused")],
+    ),
+    Case(
+        "plan environment: equality compared with case in the plan guard",
+        [
+            Edit(
+                GATED_APPLY,
+                '[ "$(printf \'%s\' "$PLAN_ENVIRONMENT" | tr \'[:upper:]\' \'[:lower:]\')" != "$(printf \'%s\' "$ENVIRONMENT" | tr \'[:upper:]\' \'[:lower:]\')" ]',
+                '[ "$PLAN_ENVIRONMENT" != "$ENVIRONMENT" ]',
+            ),
+        ],
+        [PLAN_GUARD("test_a_plan_environment_that_differs_from_the_apply_environment_only_in_case_is_refused_by_the_guard")],
     ),
 ]

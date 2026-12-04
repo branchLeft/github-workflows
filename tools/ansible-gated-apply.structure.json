@@ -452,7 +452,7 @@
           "cancel-in-progress": false,
           "group": "ansible-drift-alert-${{ github.repository }}-${{ inputs.host-label }}"
         },
-        "if": "always() && (needs.drift.result == 'failure' || needs.drift.result == 'cancelled') && needs.drift.outputs.guard_refused != 'true'",
+        "if": "always() && (needs.drift.result == 'failure' || needs.drift.result == 'cancelled') && needs.drift.outputs.guard_refused != 'true' && needs.drift.outputs.guard_passed == 'true'",
         "name": "Open or update the drift issue",
         "needs": [
           "drift"
@@ -482,9 +482,11 @@
           "cancel-in-progress": false,
           "group": "ansible-plan-${{ github.repository }}"
         },
+        "environment": "${{ inputs.environment }}",
         "name": "Check every host for drift (check mode)",
         "outputs": {
           "detail": "${{ steps.check.outputs.detail }}",
+          "guard_passed": "${{ steps.guard.outputs.passed }}",
           "guard_refused": "${{ steps.guard.outputs.refused }}",
           "outcome": "${{ steps.check.outputs.outcome }}"
         },
@@ -498,6 +500,7 @@
             "env": {
               "CHECK_TIMEOUT": "${{ inputs.check-timeout-minutes }}",
               "DEFAULT_BRANCH": "${{ github.event.repository.default_branch }}",
+              "ENVIRONMENT": "${{ inputs.environment }}",
               "EVENT_NAME": "${{ github.event_name }}",
               "HOST_LABEL": "${{ inputs.host-label }}",
               "HOST_TIMEOUT": "${{ inputs.host-timeout-minutes }}",
@@ -507,7 +510,7 @@
             },
             "id": "guard",
             "name": "Refuse outside a schedule or a manual run on the default branch",
-            "run-sha256": "1e0f1130730ed619d56e653b95af4da42c4fe97edf43f855efb7d13e43eea5ba"
+            "run-sha256": "49ac9ed3f2028d8ad8bc9a679af7861f0a61e0385aa1cd3b6b08026068a94df6"
           },
           {
             "env": {
@@ -591,6 +594,11 @@
             "required": false,
             "type": "number"
           },
+          "environment": {
+            "description": "Name of the GitHub deployment environment the drift job runs in. It holds the check key and the host list, so they need not be repository secrets. Give it deployment branches limited to the default branch and no required reviewer: the check runs on a schedule, unattended, and the branch policy is what keeps the check key from a job on any other branch. It is the plan environment of the delivery workflow, never the environment whose approval gates an apply.",
+            "required": true,
+            "type": "string"
+          },
           "host-label": {
             "description": "A short name for this set of hosts, for the issue title and its label. Letters, digits, dot, underscore and dash, at most 32 characters. Not a host name: the hosts are secrets.",
             "required": true,
@@ -611,16 +619,16 @@
         },
         "secrets": {
           "ssh_check_key": {
-            "description": "The private key of the check route. On the host it is restricted to the forced command in check mode. Pass it from a repository secret.",
-            "required": true
+            "description": "The private key of the check route. On the host it is restricted to the forced command in check mode. Store it as a secret of the environment, or pass it from the caller. Empty, the check refuses.",
+            "required": false
           },
           "ssh_host_check_keys": {
             "description": "Optional: pass from a repository secret. One JSON object, {\"user@host\": \"<private key text>\"}, whose keys are exact lines of ssh_hosts. A host with an entry is checked with that key and no other. Every host with no entry keeps ssh_check_key. Pass the same value the delivery workflow gets, or a host that trusts only its own key fails the nightly check.",
             "required": false
           },
           "ssh_hosts": {
-            "description": "The hosts to check, one SSH destination per line in the form user@host. A secret, so the job log masks the names. Pass it from a repository secret.",
-            "required": true
+            "description": "The hosts to check, one SSH destination per line in the form user@host. A secret, so the job log masks the names. Store it as a secret of the environment, or pass it from the caller. Empty, the check refuses.",
+            "required": false
           },
           "ssh_jump2_host": {
             "description": "Optional: pass from a secret; all three of ssh_jump2_host, ssh_jump2_key and ssh_jump2_hosts, or none. A user@host, in the form ssh_hosts takes, that the hosts in ssh_jump2_hosts are reached through after ssh_jump_host (ssh ProxyJump, two hops). Needs ssh_jump_host and ssh_jump_key. Its host-key line goes in ssh_known_hosts.",
@@ -643,8 +651,8 @@
             "required": false
           },
           "ssh_known_hosts": {
-            "description": "The known_hosts lines of the hosts. Pass it from a repository secret.",
-            "required": true
+            "description": "The known_hosts lines of the hosts. Store it as a secret of the environment, or pass it from the caller. Empty, the check refuses.",
+            "required": false
           },
           "ssh_push_hosts": {
             "description": "Optional: pass from a secret. The hosts that never open a connection themselves, one user@host per line, a subset of ssh_hosts. Each is reached through ssh_jump_host, which is then required with ssh_jump_key, and is sent a git bundle of the commit on standard input with the command 'check <commit> <push-playbook>' instead of being asked to fetch it. Needs push-playbook and a public repository. Empty (the default) leaves every host on the pull route.",
@@ -822,12 +830,13 @@
               "ENVIRONMENT": "${{ inputs.environment }}",
               "EVENT_NAME": "${{ github.event_name }}",
               "IS_FORK": "${{ github.event.repository.fork }}",
+              "PLAN_ENVIRONMENT": "${{ inputs.plan-environment }}",
               "REF": "${{ github.ref }}",
               "WORKING_DIRECTORY": "${{ inputs.working-directory }}"
             },
             "id": "context",
             "name": "Decide whether this run may reach a host",
-            "run-sha256": "4dcefd4c3b12dc07da08d9e38a6356e227b56b9c332259a46a886c7ad0dfd92e"
+            "run-sha256": "c7e2640dd9bf613506d870fa78153d02813094428fa32ae25ec29ec7254d54fb"
           },
           {
             "env": {
@@ -961,6 +970,7 @@
           "cancel-in-progress": false,
           "group": "ansible-plan-${{ github.repository }}"
         },
+        "environment": "${{ inputs.plan-environment }}",
         "if": "${{ !cancelled() && needs.discover.result == 'success' && needs.discover.outputs.delivery == 'true' }}",
         "name": "Plan the apply (check mode on each host)",
         "needs": [
@@ -1015,12 +1025,13 @@
               "ENVIRONMENT": "${{ inputs.environment }}",
               "EVENT_NAME": "${{ github.event_name }}",
               "IS_FORK": "${{ github.event.repository.fork }}",
+              "PLAN_ENVIRONMENT": "${{ inputs.plan-environment }}",
               "REF": "${{ github.ref }}",
               "SHA": "${{ github.sha }}"
             },
             "id": "guard",
             "name": "Refuse outside a push to the default branch, and check the inputs",
-            "run-sha256": "d8dbdeba1864fabeeb31c44a8b2cca05b09f703d94a37c6c27e1e316f24dea3a"
+            "run-sha256": "093248619a78b3d6bccc919eaa87417b3395c72e500174cc5f38cbfee92f3e64"
           },
           {
             "env": {
@@ -1190,6 +1201,11 @@
             "required": false,
             "type": "string"
           },
+          "plan-environment": {
+            "description": "Name of the GitHub deployment environment the plan job runs in. It holds the check key and the host list the plan reads, so they need not be repository secrets. Give it deployment branches limited to the default branch and no required reviewer: a plan runs unattended after every push, and the branch policy is what keeps the check key from a job on any other branch. It must not be the environment input, whose approval gates the apply.",
+            "required": true,
+            "type": "string"
+          },
           "plan-timeout-minutes": {
             "default": 90,
             "description": "The plan job is stopped after this many minutes.",
@@ -1263,7 +1279,7 @@
             "required": false
           },
           "ssh_check_key": {
-            "description": "The private key of the plan job. On the host it is restricted to the forced command in check mode. Pass it from a repository secret.",
+            "description": "The private key of the plan job. On the host it is restricted to the forced command in check mode. Store it as a secret of the plan environment, or pass it from the caller.",
             "required": false
           },
           "ssh_host_apply_keys": {
@@ -1275,7 +1291,7 @@
             "required": false
           },
           "ssh_hosts": {
-            "description": "The hosts to plan and apply, one SSH destination per line in the form user@host. Each is reached only through the forced command. A secret, so the job log masks the names. Pass it from a repository secret.",
+            "description": "The hosts to plan and apply, one SSH destination per line in the form user@host. Each is reached only through the forced command. A secret, so the job log masks the names. Store it as a secret of the plan environment and of the deployment environment (the plan and the apply read it), or pass it from the caller.",
             "required": false
           },
           "ssh_jump2_host": {
@@ -1299,7 +1315,7 @@
             "required": false
           },
           "ssh_known_hosts": {
-            "description": "The known_hosts lines of the hosts. Pass it from a repository secret.",
+            "description": "The known_hosts lines of the hosts. Store it as a secret of the plan environment and of the deployment environment, or pass it from the caller.",
             "required": false
           },
           "ssh_push_hosts": {
@@ -1391,6 +1407,7 @@
           "dry-run": true,
           "dry-run-stub": "stub/host.sh",
           "environment": "ansible-self-test",
+          "plan-environment": "ansible-self-test-plan",
           "push-dry-run-stub": "stub/push-receiver.sh",
           "push-playbook": "ansible/playbooks/stub.yml",
           "working-directory": ".github/fixtures/ansible-gated-apply"

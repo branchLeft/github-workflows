@@ -43,9 +43,12 @@ name: Ansible gated apply
 #
 # CI never holds a root shell. The only host access is an SSH key whose
 # authorized_keys line on the host runs one forced command, and that command
-# takes one commit id and nothing else. The plan job holds the check key. The
-# apply job holds the apply key, which is an environment secret, so only a job
-# that has passed the environment's approval can read it.
+# takes one commit id and nothing else. The plan job holds the check key, as a
+# secret of its own environment (plan-environment: deployment branches limited
+# to the default branch, no reviewer, so a plan still runs unattended after
+# every push but never for a branch). The apply job holds the apply key, which
+# is an environment secret, so only a job that has passed the environment's
+# approval can read it.
 
 on:
   workflow_call:
@@ -55,6 +58,17 @@ on:
           Name of the GitHub deployment environment that holds the required
           reviewers and the apply key. The apply job runs in it, so the
           approval click is GitHub's, not this workflow's.
+        type: string
+        required: true
+      plan-environment:
+        description: >-
+          Name of the GitHub deployment environment the plan job runs in. It
+          holds the check key and the host list the plan reads, so they need not
+          be repository secrets. Give it deployment branches limited to the
+          default branch and no required reviewer: a plan runs unattended after
+          every push, and the branch policy is what keeps the check key from a
+          job on any other branch. It must not be the environment input, whose
+          approval gates the apply.
         type: string
         required: true
       working-directory:
@@ -221,7 +235,9 @@ on:
         description: >-
           The hosts to plan and apply, one SSH destination per line in the form
           user@host. Each is reached only through the forced command. A secret,
-          so the job log masks the names. Pass it from a repository secret.
+          so the job log masks the names. Store it as a secret of the plan
+          environment and of the deployment environment (the plan and the apply
+          read it), or pass it from the caller.
         required: false
       ssh_push_hosts:
         description: >-
@@ -236,7 +252,8 @@ on:
       ssh_check_key:
         description: >-
           The private key of the plan job. On the host it is restricted to the
-          forced command in check mode. Pass it from a repository secret.
+          forced command in check mode. Store it as a secret of the plan
+          environment, or pass it from the caller.
         required: false
       ssh_host_check_keys:
         description: >-
@@ -248,7 +265,10 @@ on:
           ssh_check_key and from the jump keys.
         required: false
       ssh_known_hosts:
-        description: The known_hosts lines of the hosts. Pass it from a repository secret.
+        description: >-
+          The known_hosts lines of the hosts. Store it as a secret of the plan
+          environment and of the deployment environment, or pass it from the
+          caller.
         required: false
       ssh_apply_key:
         description: >-
@@ -343,6 +363,7 @@ jobs:
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
           IS_FORK: ${{ github.event.repository.fork }}
           ENVIRONMENT: ${{ inputs.environment }}
+          PLAN_ENVIRONMENT: ${{ inputs.plan-environment }}
           WORKING_DIRECTORY: ${{ inputs.working-directory }}
           ANSIBLE_DIRECTORY: ${{ inputs.ansible-directory }}
         run: |
@@ -357,6 +378,17 @@ jobs:
           done
           if ! printf '%s' "$ENVIRONMENT" | grep -Eq '^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$'; then
             echo "::error::The environment input must name a deployment environment: letters, digits, dot, underscore and dash, at most 64 characters."
+            exit 1
+          fi
+          plan_environment_re='^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$'
+          if ! [[ "$PLAN_ENVIRONMENT" =~ $plan_environment_re ]]; then
+            echo "::error::The plan-environment input must name a deployment environment: letters, digits, dot, underscore and dash, at most 64 characters."
+            exit 1
+          fi
+          # GitHub reads an environment name without regard to case, so Production and
+          # production are one environment and are compared as one.
+          if [ "$(printf '%s' "$PLAN_ENVIRONMENT" | tr '[:upper:]' '[:lower:]')" = "$(printf '%s' "$ENVIRONMENT" | tr '[:upper:]' '[:lower:]')" ]; then
+            echo "::error::The plan-environment input must not be the environment input: the apply's approval would then hold the plan, and its check key would sit in the approval's environment."
             exit 1
           fi
           delivery=false
@@ -759,9 +791,10 @@ jobs:
             "$RUNNER_TEMP/ansible-venv/bin/molecule" check
           fi
 
-  # The plan job. It runs only for a push to the default branch. It holds the
-  # check key, which the host restricts to the forced command in check mode, and
-  # no other credential. The commit it plans is the commit this run is for. The
+  # The plan job. It runs only for a push to the default branch, in the plan
+  # environment (the plan-environment input), which holds the check key and the
+  # host list and has no reviewer. It holds the check key, which the host
+  # restricts to the forced command in check mode, and no other credential. The commit it plans is the commit this run is for. The
   # host check itself is the composite action ssh-check-hosts, which a reusable
   # workflow cannot name as a local path, so the job checks this repository out
   # at the commit it was called at and runs the action from there.
@@ -781,6 +814,11 @@ jobs:
       && needs.discover.outputs.delivery == 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: ${{ inputs.plan-timeout-minutes }}
+    # The environment that holds the plan's secrets. Its deployment-branch policy
+    # (the default branch only) is what keeps them from a job on any other branch,
+    # which the guard step below cannot, because the environment is read before
+    # any step runs.
+    environment: ${{ inputs.plan-environment }}
     # One plan at a time per repository, because the host refuses a second
     # check while one holds its lock (busy, exit 21). Not cancelled: a queued
     # plan replaces an older queued one, and a plan that has started runs out.
@@ -843,6 +881,7 @@ jobs:
           IS_FORK: ${{ github.event.repository.fork }}
           SHA: ${{ github.sha }}
           ENVIRONMENT: ${{ inputs.environment }}
+          PLAN_ENVIRONMENT: ${{ inputs.plan-environment }}
           DRY_RUN: ${{ inputs.dry-run }}
           DRY_RUN_STUB: ${{ inputs.dry-run-stub }}
         run: |
@@ -856,6 +895,8 @@ jobs:
           [ "$IS_FORK" != true ] || fail "The plan job never runs in a fork."
           printf '%s' "$SHA" | grep -Eq '^[0-9a-f]{40}$' || fail "The commit is not 40 lowercase hex digits."
           [ -n "$ENVIRONMENT" ] || fail "The environment input is empty, so the apply would have no approval."
+          [ -n "$PLAN_ENVIRONMENT" ] || fail "The plan-environment input is empty, so the plan would hold no environment secrets."
+          [ "$(printf '%s' "$PLAN_ENVIRONMENT" | tr '[:upper:]' '[:lower:]')" != "$(printf '%s' "$ENVIRONMENT" | tr '[:upper:]' '[:lower:]')" ] || fail "The plan-environment input is the apply's environment."
           if [ "$DRY_RUN" = true ]; then
             [ -n "$DRY_RUN_STUB" ] || fail "dry-run needs dry-run-stub."
           fi
