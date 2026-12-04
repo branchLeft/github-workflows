@@ -22,7 +22,8 @@
 # to a live image, the gated apply and the gated step); every action is gate code.
 # standards.yml and docs-lint.yml come from the shared lines at the end. The drift
 # check holds secrets and a write permission, and three self-tests carry an
-# environment, so those four stay owned. The other self-test workflows, the scan
+# environment, so those four stay owned. pr-hygiene.yml enforces two required
+# checks and declares a secret, so it is owned too. The other self-test workflows, the scan
 # report and Dependabot settings are released: nothing requires them and none
 # gates a deploy.
 /.github/workflows/ansible-drift-check.yml     @branchLeft/branchleft-admin
@@ -35,6 +36,7 @@
 /.github/workflows/nightly-image-rescan.yml     @branchLeft/branchleft-admin
 /.github/workflows/ansible-gated-apply.yml     @branchLeft/branchleft-admin
 /.github/workflows/ansible-gated-step.yml      @branchLeft/branchleft-admin
+/.github/workflows/pr-hygiene.yml              @branchLeft/branchleft-admin
 **/.github/actions/                            @branchLeft/branchleft-admin
 
 # CODEOWNERS wherever it lives, and ruleset or branch-protection payloads.

@@ -141,20 +141,22 @@ instances already there, fixed caller by caller rather than in bulk.
 
 ### `pr-hygiene.yml`
 
-Two checks on a pull request, both read from the event payload with no token
-and no write permission:
+Two required checks on a pull request. They mirror the workspace merge gates 9
+and 7 (`branchLeft/workspace`, `.claude/hooks/programme_merge.py`), and the rule
+lives in one place: [`tools/pr_hygiene.py`](tools/pr_hygiene.py).
 
-- **`names-issue`** passes when the body contains a line naming an issue as
-  `Refs`, `Closes`, `Fixes` or `Resolves` followed by `org/repo#N`. The keyword
-  is case-insensitive. A bare `#N` does not count, and neither does a reference
-  inside a fenced code block or an HTML comment. A byte order mark at the start
-  of the body is ignored.
-- **`owner-decision-label`** fails while any label in `owner-decision-labels` is
-  on the pull request. The default is `needs-rob-judgment,owner:decision`, the
-  two labels the merge gate treats as naming an owner decision. Label names are
-  compared case-insensitively.
+- **`names-issue`** passes when the title or body names a `branchLeft/workspace`
+  issue as a trailer (`Refs`, or `Closes`, `Fixes` or `Resolves`), and that issue
+  exists and is not a pull request. Only `workspace` counts: a reference to
+  another repo does not. A bare `#N` counts only inside the workspace. Fenced,
+  quoted, indented and HTML-comment text does not count. Dependabot pull requests
+  pass. A read that fails is a refusal, never a pass.
+- **`owner-decision-label`** fails while `needs-rob-judgment` or `owner:decision`
+  is on the pull request. The match is case-insensitive.
 
-Each check runs as its own job, so a caller sees two check runs.
+The pull request's title, body and labels are read live from the REST API, so a
+label change is seen on the re-run. Each check is its own job, so a caller sees
+two check runs.
 
 **Caller usage** — add to the target repo as
 `.github/workflows/pr-hygiene.yml`. The caller job id is `pr-hygiene`, which
@@ -174,18 +176,31 @@ jobs:
   pr-hygiene:
     permissions:
       contents: read
+      pull-requests: read
     uses: branchLeft/github-workflows/.github/workflows/pr-hygiene.yml@vX.Y.Z
+    secrets:
+      issues_read_token: ${{ secrets.ISSUES_READ_TOKEN }}
 ```
 
 The `labeled` and `unlabeled` types re-run the checks when an owner decision
 label is added or removed, so the second check goes green without a new push.
-A caller that wants a different label list passes `owner-decision-labels` in
-`with:` as a comma-separated string.
 
-The script is [`tools/pr-hygiene.py`](tools/pr-hygiene.py), stdlib only, with
-its unit tests in [`tools/test_pr_hygiene.py`](tools/test_pr_hygiene.py) run by
-`pr-hygiene-self.yml`. It reads the pull request body and labels only from
-environment variables set in the workflow, never from text the workflow builds.
+`issues_read_token` must read `branchLeft/workspace` issues. The workspace
+itself needs no secret, and a caller outside it that omits the secret has every
+pull request naming a workspace issue refused. A fork's pull request gets no
+secrets, so it is refused the same way.
+
+The script is [`tools/pr_hygiene.py`](tools/pr_hygiene.py), stdlib only, typed
+and checked with `mypy --strict`, with its unit tests in
+[`tools/test_pr_hygiene.py`](tools/test_pr_hygiene.py), both run by
+`pr-hygiene-self.yml`. [`tools/test_pr_hygiene_sabotage.py`](tools/test_pr_hygiene_sabotage.py)
+breaks each guard in a copy (the existence check, the refusal, the label set, the base-sha checkout,
+the exactly-one pin check) and requires its check red, then requires the intact tree green. The script reads `GH_TOKEN`, `ISSUES_READ_TOKEN` (optional, else `GH_TOKEN`),
+`GITHUB_REPOSITORY` and `GITHUB_EVENT_PATH`. It exits 0 on pass, 1 on fail and 2
+on refusal, and a refusal is never a pass. The checker is the revision the caller's base commit
+pins, so a pull request cannot choose it. The workflow reads only the caller's
+`.github/workflows` at the base commit, never the pull request's code, and never
+puts the title, body or labels into a shell; the script reads them from the API.
 
 ### `ansible-gated-apply.yml`
 
