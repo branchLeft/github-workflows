@@ -141,6 +141,7 @@ jobs:
     uses: ./.github/workflows/ansible-gated-apply.yml
     with:
       environment: ansible-self-test
+      plan-environment: ansible-self-test-plan
       working-directory: .github/fixtures/ansible-gated-apply
       dry-run: true
       dry-run-stub: stub/host.sh
