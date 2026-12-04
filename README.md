@@ -274,7 +274,8 @@ host's count.
 
 The apply job refuses unless all of these hold, and each is a step that fails the
 job, not only a condition: it is a push, to the default branch, not in a fork,
-not a dry run; the environment input is not empty; the commit is the one that was
+not a dry run; the environment input is not empty and the plan-environment input
+is neither empty nor the same; the commit is the one that was
 planned; and the hosts are the hosts that were planned (a digest of the list).
 The job does not compare the default branch head with the plan: an approved
 apply lands its planned commit even when main has moved on. The host is the
@@ -330,13 +331,14 @@ jobs:
     uses: branchLeft/github-workflows/.github/workflows/ansible-gated-apply.yml@vX.Y.Z
     with:
       environment: production
-    secrets:
-      ssh_hosts: ${{ secrets.ANSIBLE_HOSTS }}
-      ssh_known_hosts: ${{ secrets.ANSIBLE_KNOWN_HOSTS }}
-      ssh_check_key: ${{ secrets.ANSIBLE_CHECK_KEY }}
+      plan-environment: ansible-plan
 ```
 
-The caller does not pass the apply key. The required status check is the gate
+The caller passes no secret and no apply key: the plan job reads the host list,
+the known-hosts lines and the check key from the `plan-environment` environment,
+and the apply job reads its own from `environment`. (A caller may still pass any
+of them as a fallback, `ssh_hosts: ${{ secrets.ANSIBLE_HOSTS }}` and so on, but an
+environment secret of the same name wins over a passed one.) The required status check is the gate
 job, shown on the caller as `ansible / Ansible checks passed`. The caller grants
 `actions: read` because the plan job asks for it (see the next section); without
 the grant the whole call fails at startup, on a pull request too.
@@ -477,6 +479,7 @@ Any failure stops the job before the key is read.
 | Input | Default | Meaning |
 | --- | --- | --- |
 | `environment` | required | The deployment environment the apply job runs in. Must not be empty. |
+| `plan-environment` | required | The deployment environment the plan job runs in. Must not be empty or the same as `environment` (names are compared without regard to case, as GitHub reads them). It holds the check key, the host list and the known-hosts lines the plan reads, so they need not be repository secrets. Give it deployment branches limited to the default branch and no required reviewer: a plan runs unattended after every push, and the branch policy keeps the check key from a job on any other branch. A job that calls a reusable workflow cannot carry an `environment:` itself, which is why the environment is an input. |
 | `working-directory` | `.` | Directory holding the Ansible directory, `.ansible-lint` and `.yamllint`. |
 | `ansible-directory` | `ansible` | Directory, relative to `working-directory`, holding `requirements.txt` (the hash lock), `pyproject.toml` and, if there is one, a `requirements.yml` that holds only `collections: []`. |
 | `role-directories` | `roles/*` | Globs, one per line, relative to `ansible-directory`; each match must hold `molecule/default/molecule.yml`. A repository with patterns too lists `patterns/*`. |
@@ -496,10 +499,10 @@ Any failure stops the job before the key is read.
 
 | Secret | Passed by | Meaning |
 | --- | --- | --- |
-| `ssh_hosts` | the caller | One `user@host` per line. A secret so the job log masks the names; the job summary shows `host 1`, `host 2` in this order. |
+| `ssh_hosts` | the plan environment and the deployment environment (the apply reads it too), or the caller | One `user@host` per line. A secret so the job log masks the names; the job summary shows `host 1`, `host 2` in this order. |
 | `ssh_push_hosts` | the caller, optional | The hosts that are sent the commit instead of fetching it, one `user@host` per line, a subset of `ssh_hosts`. Needs `push-playbook`, the jump pair and a public repository. Empty leaves every host on the pull route. See "Pushed hosts". |
-| `ssh_known_hosts` | the caller | The hosts' public keys in `known_hosts` form. Host key checking is on and the global file is not read. |
-| `ssh_check_key` | the caller | Private key of the plan job. On the host it may run the forced command in check mode only. |
+| `ssh_known_hosts` | the plan environment and the deployment environment, or the caller | The hosts' public keys in `known_hosts` form. Host key checking is on and the global file is not read. |
+| `ssh_check_key` | the plan environment, or the caller | Private key of the plan job. On the host it may run the forced command in check mode only. |
 | `ssh_apply_key` | not passed: an environment secret | Private key of the apply job. It is read because the apply job runs in the environment, so a job that has not passed the approval cannot read it. |
 | `ssh_host_check_keys` | the caller, optional | One JSON object `{"user@host": "<private key text>"}`: the check key of each host that has one of its own. A host with no entry keeps `ssh_check_key`. See "Per-host keys". |
 | `ssh_host_apply_keys` | an environment secret, optional; the caller may also pass it | The same shape, for the apply key of each host that has one of its own. A host with no entry keeps `ssh_apply_key`. See "Per-host keys". |
@@ -762,9 +765,15 @@ runbook in `ghost-platform-docs`, not here.
 
 1. A deployment environment with the name the caller passes: required reviewers
    set to the owner, self-review not allowed, and deployment branches limited to
-   the default branch.
-2. The apply key as a secret of that environment, and the check key, the host
-   list and the known-hosts lines as repository secrets. For a host that has a key
+   the default branch. A second environment, the `plan-environment` the caller
+   passes, with deployment branches limited to the default branch and no
+   required reviewer.
+2. The apply key as a secret of the first environment, and the check key, the
+   host list and the known-hosts lines as secrets of the plan environment (the
+   host list and the known-hosts lines also in the first, which the apply job
+   reads). Secrets of an environment are named as the workflow's secret inputs,
+   without regard to case (`SSH_HOSTS`, `SSH_KNOWN_HOSTS`, `SSH_CHECK_KEY`).
+   For a host that has a key
    pair of its own (see "Per-host keys"), its apply key goes in
    `ssh_host_apply_keys` in the same environment and its check key in
    `ssh_host_check_keys` as a repository secret, built from the key files with the
@@ -925,7 +934,9 @@ The nightly check that each host still matches the commit it was last given
 (ANS-17). It asks each host, in check mode, what an apply of the default branch
 head would change. It is red when any host would change or cannot say, and it
 opens or updates one issue. **It applies nothing and cannot:** it holds the check
-key only, runs in no deployment environment and takes no apply key. The check key
+key only, takes no apply key, and runs in the one deployment environment the
+caller names (`environment`, the same as the delivery's `plan-environment`: deployment
+branches limited to the default branch, no required reviewer). The check key
 is restricted on the host to the forced command in check mode, so even a changed
 workflow could not apply with it.
 
@@ -968,21 +979,23 @@ jobs:
     uses: branchLeft/github-workflows/.github/workflows/ansible-drift-check.yml@vX.Y.Z
     with:
       host-label: edge
-    secrets:
-      ssh_hosts: ${{ secrets.ANSIBLE_HOSTS }}
-      ssh_known_hosts: ${{ secrets.ANSIBLE_KNOWN_HOSTS }}
-      ssh_check_key: ${{ secrets.ANSIBLE_CHECK_KEY }}
+      environment: ansible-plan
 ```
 
 | Input | Default | Meaning |
 | --- | --- | --- |
+| `environment` | required | The deployment environment the check job runs in: letters, digits, dot, underscore and dash, at most 64 characters. It holds the check key, the host list and the known-hosts lines, so they need not be repository secrets. Give it deployment branches limited to the default branch and no required reviewer; use the delivery's `plan-environment`. |
 | `host-label` | required | A short name for this set of hosts: letters, digits, dot, underscore and dash, at most 32 characters. It names the issue and its label. It is not a host name, because the hosts are secrets. |
 | `host-timeout-minutes` | 65 | One host call is stopped after this long. A whole number from 1. |
 | `push-playbook` | empty | With `ssh_push_hosts`, the playbook a pushed host's receiver is asked to check. See "Pushed hosts" under `ansible-gated-apply.yml`. |
 | `check-timeout-minutes` | 90 | Bound of the check job, from 10 to 350 (GitHub ends a job at 360). The hosts are asked one after another and share this time less five minutes: a call is stopped at the smaller of `host-timeout-minutes` and what is left, and a host reached after that is not asked and is judged `no-answer`. So a run of hung hosts ends red with an outcome and opens the issue; it does not wait for the job bound. |
 
-Three secrets are required and are the same secrets as the plan job's:
-`ssh_hosts`, `ssh_known_hosts` and `ssh_check_key`. Two more are optional, both or
+Three secrets are the same secrets as the plan job's: `ssh_hosts`,
+`ssh_known_hosts` and `ssh_check_key`. They are secrets of the `environment`
+(named `SSH_HOSTS`, `SSH_KNOWN_HOSTS` and `SSH_CHECK_KEY`) or are passed by the
+caller; none is declared required, and an empty one is refused by the check
+(`The ssh_hosts secret lists no host`, `The ssh_check_key secret is empty`,
+`The ssh_known_hosts secret is empty`). Two more are optional, both or
 neither: `ssh_jump_host` and `ssh_jump_key`, which reach hosts that have no public
 address through a gateway host (see "Reaching a private host through a jump host"
 under `ssh-check-hosts` below). Three more, all three or none, add a second hop:
@@ -1161,6 +1174,10 @@ hand is green.
   inside the job's time (see `check-timeout-minutes`), so a timeout is reached only
   if something outside the host calls hangs. The cost of covering it: a person who
   cancels the run by hand also gets an `unknown` comment on the issue.
+- **A run from another branch stops at the environment and opens no issue.** The
+  drift job's environment admits the default branch only, so a manual run from any
+  other branch is stopped before the first step, with no outputs. The alert runs
+  only after a job whose guard wrote `passed`, so that stop is not read as drift.
 - **A busy host is a refusal and is not retried.** The next night asks again.
 - **The check sees what check mode sees (ANS-10).** A task that skips silently in
   check mode hides its drift here as it does in the plan.
