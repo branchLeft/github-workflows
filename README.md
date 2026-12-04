@@ -202,6 +202,38 @@ pins, so a pull request cannot choose it. The workflow reads only the caller's
 `.github/workflows` at the base commit, never the pull request's code, and never
 puts the title, body or labels into a shell; the script reads them from the API.
 
+**Caller rules (owner-set, read before adopting).**
+
+- **The caller must be CODEOWNERS-owned.** The example above is `pull_request`, so
+  the caller file is taken from the pull request's merge ref. A same-repo pull
+  request could repoint `uses:` at an older tag whose `pr-hygiene.yml` predates
+  these checks, and the base-commit pin does not cover the reusable workflow YAML.
+  Put every caller's `.github/workflows/pr-hygiene.yml` under CODEOWNERS with the
+  owner or a team, or use `pull_request_target` with the same base-commit reads.
+- **`issues_read_token` is readable by any same-repo pull request author on
+  `pull_request`.** A pull request can edit the caller to print a secret. Make it a
+  fine-grained token with `Issues: read` on `branchLeft/workspace` only, and nothing else.
+- **Adopting the caller fails closed on the adoption pull request.** The base commit
+  has no caller, so the pin count is 0 and the check refuses. A pin-bump pull request
+  runs the checker at the old pin with the new workflow YAML. Both are expected; a
+  refusal there is not a fault to route around.
+- **Concurrency.** A slow older run can finish after a newer one and show a stale
+  pass. Add to the caller job, so a newer push cancels the older run:
+
+  ```yaml
+  concurrency:
+    group: pr-hygiene-${{ github.event.pull_request.number }}
+    cancel-in-progress: true
+  ```
+
+  The workspace merge gates remain the backstop without it.
+- **Why the pin is resolved in each job, not shared.** The pin must be read from the
+  base commit before any checker is fetched, so it cannot come from the checker it
+  selects, and `tools/resolve-pinned-ref.sh` is for consumers that already hold a
+  pinned checkout. Each job therefore repeats the step; the sabotage run covers both.
+- **`fetch_json` never follows a redirect.** The token would otherwise be resent to
+  whatever host the redirect names. A redirect is a failed read, so it is a refusal.
+
 ### `ansible-gated-apply.yml`
 
 The CI for a repository whose Ansible roles reach hosts by the gated pull
