@@ -25,7 +25,8 @@ repos:
   # files predate the standard and are not yet typed; a file moves into this
   # set by being fixed, never out of it. Keep the two `files:` patterns equal
   # to each other and to the ruff and mypy steps in
-  # .github/workflows/python-lint.yml.
+  # .github/workflows/lint-self.yml. The tools those steps install are the
+  # hash-pinned ones in tools/lint-requirements.txt.
   - repo: https://github.com/astral-sh/ruff-pre-commit
     rev: v0.17.6
     hooks:
