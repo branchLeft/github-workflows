@@ -1,0 +1,75 @@
+name: release-gate
+
+# The gate compares a change with its base: the pull request with its base
+# branch, and a push to main with the commit main pointed at before the push.
+# It uses this working copy of the tools, not a tagged version.
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+# One run per pull request: a newer push cancels the superseded run. A push to
+# main is its own group and is never cancelled.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions: {}
+
+jobs:
+  release-gate:
+    name: Release fragment gate
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # The gate diffs against the base branch, so it needs its history.
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Install the pinned type checker
+        run: |
+          set -euo pipefail
+          python3 -m venv "$RUNNER_TEMP/mypy-venv"
+          "$RUNNER_TEMP/mypy-venv/bin/pip" install --quiet --disable-pip-version-check mypy==1.13.0
+
+      - name: Type-check the release tools and their tests
+        run: |
+          "$RUNNER_TEMP/mypy-venv/bin/mypy" --strict \
+            tools/release_fragments.py tools/release_gate.py tools/release_next.py \
+            tools/test_release_gate.py tools/test_release_gate_sabotage.py \
+            tools/test_release_workflow.py
+
+      - name: Run the release tools' unit tests
+        run: python3 tools/test_release_gate.py
+
+      - name: Prove each guard goes red when broken, and the intact tools are green
+        run: python3 tools/test_release_gate_sabotage.py
+
+      - name: Check the release workflow's App wiring, and that each break is reported
+        run: python3 tools/test_release_workflow.py
+
+      # A new branch or a history rewrite leaves no usable "before" commit; the
+      # gate then skips with a notice rather than comparing against nothing.
+      - name: Require a release fragment for a released path
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE_REF: ${{ github.base_ref }}
+          BEFORE: ${{ github.event.before }}
+        run: |
+          set -euo pipefail
+          if [ "$EVENT" = "pull_request" ]; then
+            base="origin/$BASE_REF"
+          else
+            base="$BEFORE"
+          fi
+          if [ -z "${base//0/}" ] || ! git rev-parse -q --verify "$base^{commit}" > /dev/null; then
+            echo "::notice::No usable base commit ($base); the release gate was skipped."
+            exit 0
+          fi
+          python3 tools/release_gate.py --base "$base"

@@ -37,6 +37,13 @@
 /.github/workflows/ansible-gated-apply.yml     @branchLeft/branchleft-admin
 /.github/workflows/ansible-gated-step.yml      @branchLeft/branchleft-admin
 /.github/workflows/pr-hygiene.yml              @branchLeft/branchleft-admin
+# The release workflow opens the release pull request with a write permission, and
+# the self-test workflow runs the fragment gate.
+/.github/workflows/release.yml                 @branchLeft/branchleft-admin
+/.github/workflows/release-gate-self.yml       @branchLeft/branchleft-admin
+# Only a release pull request changes the changelog (a change pull request adds a
+# release fragment instead), so owning it makes the release an owner merge.
+/CHANGELOG.md                                  @branchLeft/branchleft-admin
 **/.github/actions/                            @branchLeft/branchleft-admin
 
 # CODEOWNERS wherever it lives, and ruleset or branch-protection payloads.
