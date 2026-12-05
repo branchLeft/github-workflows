@@ -4,7 +4,8 @@ name: Lint
 # Each pre-commit tool runs through its own hook id, so the hook set in
 # .pre-commit-config.yaml stays the one place its scope and pins live; ruff and
 # mypy run here over the same typed Python set as their hooks, and that set is
-# the one list to keep in step.
+# the one list to keep in step. gitleaks and the node tools are installed from
+# fixed versions with verified checksums or lockfile hashes.
 
 on:
   pull_request:
@@ -27,6 +28,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Install the lint tools from the hash-pinned requirements
         run: |
@@ -58,5 +61,53 @@ jobs:
       - name: eslint
         run: pre-commit run eslint --all-files
 
-      - name: gitleaks
-        run: pre-commit run gitleaks --all-files
+      # Not `pre-commit run gitleaks`: that hook scans the staged changes of a
+      # commit, and a CI checkout stages nothing, so it passes having read
+      # nothing. This scans the files themselves, with a release binary at a
+      # fixed version whose sha256 is written here, so a moved release or a
+      # swapped download cannot change what runs.
+      - name: Install gitleaks at a fixed version, verified by checksum
+        env:
+          GITLEAKS_VERSION: 8.30.1
+          GITLEAKS_SHA256: 551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb
+        run: |
+          set -euo pipefail
+          archive="$RUNNER_TEMP/gitleaks.tar.gz"
+          curl --fail --silent --show-error --location --output "$archive" \
+            "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz"
+          echo "${GITLEAKS_SHA256}  ${archive}" | sha256sum --check --strict
+          mkdir "$RUNNER_TEMP/gitleaks-bin"
+          tar --extract --gzip --file "$archive" --directory "$RUNNER_TEMP/gitleaks-bin" gitleaks
+          echo "$RUNNER_TEMP/gitleaks-bin" >> "$GITHUB_PATH"
+
+      # The control proved by sabotage on every run: a token planted in a
+      # scratch directory must fail the scan, or this job fails.
+      - name: gitleaks fails on a planted token
+        run: |
+          set -euo pipefail
+          probe=$(mktemp -d)
+          printf 'value = "ghp_%s"\n' "$(head -c 400 /dev/urandom | tr -dc 'A-Za-z0-9' | head -c 36)" > "$probe/planted.txt"
+          if gitleaks dir "$probe" --redact --no-banner; then
+            echo "gitleaks passed a planted token, so its scan reads nothing" >&2
+            exit 1
+          fi
+
+      # Every tracked file except the four that hold deliberate fake secrets:
+      # the tests of the secret-withholding code plant api tokens, a JWT and
+      # private-key blocks as inputs, and one script holds Pulumi's public
+      # plan-signature constant. Those 29 findings are the owner's decision
+      # (an allowlist, or fixtures built at run time); until then the four are
+      # the one stated scope exclusion and everything else is scanned.
+      - name: gitleaks over the tracked files
+        run: |
+          set -euo pipefail
+          tree="$RUNNER_TEMP/gitleaks-tree"
+          mkdir "$tree"
+          git ls-files -z -- . \
+            ':(exclude).github/actions/plan-has-changes/plan-has-changes.py' \
+            ':(exclude)tools/test_ansible_gated_apply.py' \
+            ':(exclude)tools/test_ansible_gated_step.py' \
+            ':(exclude)tools/test_host_output_scan.py' \
+            | tar --null --files-from - --create \
+            | tar --extract --directory "$tree"
+          gitleaks dir "$tree" --redact --no-banner
