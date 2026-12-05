@@ -1,0 +1,54 @@
+name: kics-self
+
+# Runs KICS (Checkmarx, Apache-2.0) over this repo's own workflows, composite
+# actions and any ansible/ tree, and fails the job on any Critical or High
+# finding. The scanner is a container image pinned by the digest of its
+# multi-arch index, so the tag below is a label and the digest is what runs.
+# To move it, read the new digest from the registry with
+# `docker buildx imagetools inspect checkmarx/kics:<version>` and change both.
+#
+# There is no exclude file and no skip rule: a finding is fixed or filed.
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+# One run per pull request: a newer push cancels the superseded run. A push
+# or manual run is its own group and is never cancelled.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  kics:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      KICS_IMAGE: checkmarx/kics:v2.2.1@sha256:49ccc54b6ae7f5d5fc95e96f8f95c18c57f3bba047ab611a03d80792bdff6757
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Scan workflows, actions and ansible with KICS
+        run: |
+          paths=/path/.github
+          if [ -d ansible ]; then
+            paths="$paths,/path/ansible"
+          fi
+          mkdir -p "$RUNNER_TEMP/kics"
+          docker run --rm \
+            --volume "$GITHUB_WORKSPACE:/path:ro" \
+            --volume "$RUNNER_TEMP/kics:/out" \
+            "$KICS_IMAGE" scan \
+            --path "$paths" \
+            --fail-on critical,high \
+            --no-progress \
+            --report-formats json \
+            --output-path /out \
+            --output-name results
