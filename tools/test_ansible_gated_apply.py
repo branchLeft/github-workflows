@@ -1995,7 +1995,7 @@ class PlanTests(unittest.TestCase):
     def test_a_secret_looking_string_in_the_diff_is_withheld_and_fails_the_job(self) -> None:
         samples = {
             "credential-assignment": "+api_token = 0123456789abcdef\n",
-            "private-key": "+-----BEGIN OPENSSH PRIVATE KEY-----\n",
+            "private-key": "+-----BEGIN " + "OPENSSH PRIVATE KEY-----\n",
             "aws-access-key": "+id: " + "AKIA" + "ABCDEFGHIJKLMNOP\n",
             "github-token": "+x: ghp_abcdefghijklmnopqrstuvwxyz0123456789\n",
             "jwt": "+x: eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.\n",
@@ -6168,7 +6168,7 @@ class ReportLogTests(unittest.TestCase):
     )
     PLAYBOOK = "ansible/playbooks/host.yml"
     SECRET_LINES = {
-        "private-key": "-----BEGIN OPENSSH PRIVATE KEY-----",
+        "private-key": "-----BEGIN " + "OPENSSH PRIVATE KEY-----",
         "aws-access-key": "AKIA" + "ABCDEFGHIJKLMNOP",
         "github-token": "ghp_abcdefghijklmnopqrstuvwxyz0123456789",
         "slack-token": "xoxb-0123456789-abcdefghij",

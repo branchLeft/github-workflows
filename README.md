@@ -568,7 +568,7 @@ whose keys are exact lines of `ssh_hosts` and whose values are the private key
 text:
 
 ```json
-{"deploy@host-two": "-----BEGIN OPENSSH PRIVATE KEY-----\n...\n-----END OPENSSH PRIVATE KEY-----"}
+{"deploy@host-two": "<the whole private key file, its line breaks written as \n>"}
 ```
 
 - `ssh_host_check_keys` is a repository secret the caller passes, and is read by
