@@ -8,6 +8,7 @@ Exit 0 passes, 1 fails. A fragment with `bump: none` is the opt-out.
 from __future__ import annotations
 
 import argparse
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -19,7 +20,10 @@ from release_fragments import (
     parse_fragment,
 )
 
-_REUSABLE = "^[[:space:]]*workflow_call:"
+_CANDIDATE = "workflow_call"
+# `workflow_call:` as a block key, or inside `on: workflow_call` / `on: [push, workflow_call]`,
+# on a line that is not a comment.
+_DECLARES = re.compile(r"(?<![\w-])workflow_call(?![\w-])\s*(?::|,|\]|\}|$)")
 
 
 def problems(
@@ -47,6 +51,11 @@ def problems(
     return found
 
 
+def declares_workflow_call(text: str) -> bool:
+    """Whether a workflow file declares the `workflow_call` trigger, in any YAML spelling."""
+    return any(_DECLARES.search(line.split("#", 1)[0]) for line in text.splitlines())
+
+
 def _git(args: list[str], root: Path, ok_codes: tuple[int, ...] = (0,)) -> list[str]:
     result = subprocess.run(
         ["git", *args], cwd=root, capture_output=True, text=True, check=False
@@ -57,13 +66,18 @@ def _git(args: list[str], root: Path, ok_codes: tuple[int, ...] = (0,)) -> list[
 
 
 def reusable_workflows_at(rev: str, root: Path) -> frozenset[str]:
-    """Workflow files at `rev` that declare `workflow_call`, so callers can use them."""
+    """Workflow files (`.yml` or `.yaml`) at `rev` that declare `workflow_call`."""
     lines = _git(
-        ["grep", "-l", "-E", _REUSABLE, rev, "--", ".github/workflows/*.yml"],
+        ["grep", "-l", "-E", _CANDIDATE, rev, "--", ".github/workflows/*.yml", ".github/workflows/*.yaml"],
         root,
         ok_codes=(0, 1),
     )
-    return frozenset(line.removeprefix(f"{rev}:") for line in lines)
+    found: set[str] = set()
+    for line in lines:
+        path = line.removeprefix(f"{rev}:")
+        if declares_workflow_call("\n".join(_git(["show", f"{rev}:{path}"], root))):
+            found.add(path)
+    return frozenset(found)
 
 
 def run_in(root: Path, argv: list[str]) -> int:
@@ -71,8 +85,8 @@ def run_in(root: Path, argv: list[str]) -> int:
     parser.add_argument("--base", default="origin/main")
     args = parser.parse_args(argv)
     span = f"{args.base}...HEAD"
-    changed = _git(["diff", "--name-only", span], root)
-    added = _git(["diff", "--name-only", "--diff-filter=A", span], root)
+    changed = _git(["diff", "--name-only", "--no-renames", span], root)
+    added = _git(["diff", "--name-only", "--no-renames", "--diff-filter=A", span], root)
     fragments = {
         path: (root / path).read_text(encoding="utf-8")
         for path in added

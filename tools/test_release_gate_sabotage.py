@@ -58,9 +58,23 @@ CASES = [
     Case(
         "an edited fragment counts as added",
         "release_gate.py",
-        '["diff", "--name-only", "--diff-filter=A", span]',
+        '["diff", "--name-only", "--no-renames", "--diff-filter=A", span]',
         '["diff", "--name-only", f"{args.base}"]',
         "test_editing_a_fragment_that_already_exists_on_base_does_not_count",
+    ),
+    Case(
+        "a rename hides the old path",
+        "release_gate.py",
+        'changed = _git(["diff", "--name-only", "--no-renames", span], root)',
+        'changed = _git(["diff", "--name-only", span], root)',
+        "test_renaming_a_released_file_out_of_the_released_set_is_red",
+    ),
+    Case(
+        "only block-style workflow_call is seen",
+        "release_gate.py",
+        "(?<![\\w-])workflow_call(?![\\w-])\\s*(?::|,|\\]|\\}|$)",
+        "(?<![\\w-])workflow_call(?![\\w-])\\s*:",
+        "test_new_reusable_workflow_in_flow_style_or_yaml_extension_is_red",
     ),
     Case(
         "self-test workflows counted as released",

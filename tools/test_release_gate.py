@@ -264,6 +264,35 @@ class GateCommandTest(unittest.TestCase):
         self.commit("edit")
         self.assertEqual(self.run_gate(), 1)
 
+    def test_renaming_a_released_file_out_of_the_released_set_is_red(self) -> None:
+        (self.root / "tools").mkdir()
+        (self.root / "tools/loaded.py").write_text("print('x')\n" * 20, encoding="utf-8")
+        self.commit("tool")
+        sh(self.root, "checkout", "-q", "main")
+        sh(self.root, "merge", "-q", "pr")
+        sh(self.root, "checkout", "-q", "-b", "pr-rename")
+        sh(self.root, "mv", "tools/loaded.py", "tools/test_loaded.py")
+        self.commit("rename")
+        self.assertEqual(self.run_gate(), 1)
+
+    def test_new_reusable_workflow_in_flow_style_or_yaml_extension_is_red(self) -> None:
+        for name, body in (
+            ("flow.yml", "on: [push, workflow_call]\n"),
+            ("scalar.yml", "on: workflow_call\n"),
+            ("braces.yml", "on: {workflow_call: {}}\n"),
+            ("ext.yaml", "on:\n  workflow_call:\n"),
+        ):
+            with self.subTest(name):
+                sh(self.root, "checkout", "-q", "-B", f"pr-{name}", "pr")
+                (self.root / ".github/workflows" / name).write_text(body, encoding="utf-8")
+                self.commit("add")
+                self.assertEqual(self.run_gate(), 1)
+
+    def test_a_comment_or_self_test_mentioning_workflow_call_is_not_reusable(self) -> None:
+        self.assertFalse(gate.declares_workflow_call("# it has no workflow_call trigger\non:\n  push:\n"))
+        self.assertFalse(gate.declares_workflow_call("on:\n  push:\n# `workflow_call:` is not used\n"))
+        self.assertTrue(gate.declares_workflow_call("on:\n  workflow_call:  # callers\n"))
+
 
 if __name__ == "__main__":
     unittest.main()
