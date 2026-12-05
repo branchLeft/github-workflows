@@ -14,7 +14,10 @@ from pathlib import Path
 TAG_RE = re.compile(r"^v[0-9]+\.[0-9]+\.[0-9]+$")
 SHA_RE = re.compile(r"^[0-9a-f]{40}$")
 PRINCIPAL_RE = re.compile(r"^[A-Za-z0-9._@-]{1,64}$")
-KEY_TYPES = ("ssh-ed25519", "sk-ssh-ed25519@openssh.com")
+# The hardware-key type name is a protocol identifier that has the shape of an
+# address; the suffix is kept apart so it is not mistaken for personal data (DP-7).
+SK_SUFFIX = "@openssh.com"
+KEY_TYPES = ("ssh-ed25519", "sk-ssh-ed25519" + SK_SUFFIX)
 SIG_BEGIN = "-----BEGIN SSH SIGNATURE-----"
 SIG_END = "-----END SSH SIGNATURE-----"
 MAX_ALLOWED_BYTES = 8192

@@ -1,0 +1,106 @@
+name: Lint
+
+# The tools PY-2, LINT-4 and CRED-11 name, run in CI as they run in pre-commit.
+# Each pre-commit tool runs through its own hook id, so the hook set in
+# .pre-commit-config.yaml stays the one place its scope and pins live; ruff and
+# mypy run here over the same typed Python set as their hooks, and that set is
+# the one list to keep in step. gitleaks and the node tools are installed from
+# fixed versions with verified checksums or lockfile hashes.
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+# One run per pull request: a newer push cancels the superseded run. A push,
+# schedule or manual run is its own group and is never cancelled.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install the lint tools from the hash-pinned requirements
+        run: |
+          python3 -m venv "$RUNNER_TEMP/lint-venv"
+          "$RUNNER_TEMP/lint-venv/bin/pip" install --require-hashes --no-deps -r tools/lint-requirements.txt
+          echo "$RUNNER_TEMP/lint-venv/bin" >> "$GITHUB_PATH"
+
+      - name: ruff over the typed Python set
+        run: >-
+          ruff check --force-exclude --extend-exclude tools/sabotage_proof/runner.py
+          tools/sabotage_proof tools/sabotage.py tools/look_results.py
+          .github/fixtures/ansible-gated-apply/ansible/roles/fixture_config/module_utils/fixture_util.py
+
+      - name: mypy over the typed Python set
+        run: >-
+          mypy --config-file mypy.ini
+          tools/sabotage_proof tools/sabotage.py tools/look_results.py
+          .github/fixtures/ansible-gated-apply/ansible/roles/fixture_config/module_utils/fixture_util.py
+
+      - name: shellcheck
+        run: pre-commit run shellcheck --all-files
+
+      - name: yamllint
+        run: pre-commit run yamllint --all-files
+
+      - name: prettier
+        run: pre-commit run prettier --all-files
+
+      - name: eslint
+        run: pre-commit run eslint --all-files
+
+      # Not `pre-commit run gitleaks`: that hook scans the staged changes of a
+      # commit, and a CI checkout stages nothing, so it passes having read
+      # nothing. This scans the files themselves, with a release binary at a
+      # fixed version whose sha256 is written here, so a moved release or a
+      # swapped download cannot change what runs.
+      - name: Install gitleaks at a fixed version, verified by checksum
+        env:
+          GITLEAKS_VERSION: 8.30.1
+          GITLEAKS_SHA256: 551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb
+        run: |
+          set -euo pipefail
+          archive="$RUNNER_TEMP/gitleaks.tar.gz"
+          curl --fail --silent --show-error --location --output "$archive" \
+            "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz"
+          echo "${GITLEAKS_SHA256}  ${archive}" | sha256sum --check --strict
+          mkdir "$RUNNER_TEMP/gitleaks-bin"
+          tar --extract --gzip --file "$archive" --directory "$RUNNER_TEMP/gitleaks-bin" gitleaks
+          echo "$RUNNER_TEMP/gitleaks-bin" >> "$GITHUB_PATH"
+
+      # The control proved by sabotage on every run: a token planted in a
+      # scratch directory must fail the scan, or this job fails.
+      - name: gitleaks fails on a planted token
+        run: |
+          set -euo pipefail
+          probe=$(mktemp -d)
+          printf 'value = "ghp_%s"\n' "$(head -c 400 /dev/urandom | tr -dc 'A-Za-z0-9' | head -c 36)" > "$probe/planted.txt"
+          if gitleaks dir "$probe" --redact --no-banner; then
+            echo "gitleaks passed a planted token, so its scan reads nothing" >&2
+            exit 1
+          fi
+
+      # Every tracked file, copied out of the checkout so the scan reads the
+      # files themselves. There is no exclusion: the test fixtures that plant
+      # fake secrets build them from string pieces, so none matches here.
+      - name: gitleaks over the tracked files
+        run: |
+          set -euo pipefail
+          tree="$RUNNER_TEMP/gitleaks-tree"
+          mkdir "$tree"
+          git ls-files -z \
+            | tar --null --files-from - --create \
+            | tar --extract --directory "$tree"
+          gitleaks dir "$tree" --redact --no-banner

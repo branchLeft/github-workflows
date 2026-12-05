@@ -4,7 +4,14 @@ from __future__ import annotations
 
 from ..files import ACTION, DRIFT_CHECK, GATED_APPLY
 from ..model import Case, Edit
-from ..suites import APPLY_JUMP, APPLY_JUMP_2, JUMP_2_APPLY_GUARD, JUMP_PARITY, SSH_JUMP_2, STRUCTURE
+from ..suites import (
+    APPLY_JUMP,
+    APPLY_JUMP_2,
+    JUMP_2_APPLY_GUARD,
+    JUMP_PARITY,
+    SSH_JUMP_2,
+    STRUCTURE,
+)
 from ..text import indented
 
 CASES: list[Case] = [

@@ -39,3 +39,24 @@ updates:
     open-pull-requests-limit: 5
     labels:
       - dependencies
+
+  # The hash-pinned lint tools CI and pre-commit install (ruff, mypy, yamllint,
+  # pre-commit), compiled with `uv pip compile` from lint-requirements.in.
+  - package-ecosystem: uv
+    directory: /tools
+    schedule:
+      interval: weekly
+      day: monday
+    open-pull-requests-limit: 5
+    labels:
+      - dependencies
+
+  # The node lint tools (prettier, eslint), installed from the lockfile there.
+  - package-ecosystem: npm
+    directory: /tools/lint-node
+    schedule:
+      interval: weekly
+      day: monday
+    open-pull-requests-limit: 5
+    labels:
+      - dependencies
