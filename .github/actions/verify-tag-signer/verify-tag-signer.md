@@ -42,7 +42,7 @@ every tag, if it:
 - holds an entry without `namespaces="git"`, so a key cannot be trusted for
   anything but git signatures;
 - holds a `cert-authority` entry, which would trust every key the authority signs;
-- holds a key type other than `ssh-ed25519` or `sk-ssh-ed25519@openssh.com`, a
+- holds a key type other than `ssh-ed25519` or its hardware-key form, a
   malformed key, or a principal outside letters, digits, dot, at, underscore, hyphen;
 - holds private key material, or is larger than 8192 bytes.
 

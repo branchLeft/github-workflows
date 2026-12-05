@@ -21,8 +21,11 @@ moving-`@v1`-forward convention — every change, including fixes, ships as a
 new patch/minor tag:
 
 ```bash
-git tag -s v1.0.3 -m "v1.0.3: <what changed>" <commit>
-git push origin v1.0.3
+read -r VERSION  # the new tag, for example v1.0.3
+read -r CHANGE   # what changed, in a few words
+read -r COMMIT   # the commit the tag goes on
+git tag -s "$VERSION" -m "$VERSION: $CHANGE" "$COMMIT"
+git push origin "$VERSION"
 ```
 
 The tag ruleset requires signatures, so `-s` rather than `-a`.

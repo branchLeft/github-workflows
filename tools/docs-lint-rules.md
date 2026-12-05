@@ -43,7 +43,7 @@ Scope is `md` (markdown, fenced code blocks excluded), `code` (comment lines onl
 
 ### Why DL001 is case-sensitive
 
-`\bRob\b` with no `-i`. This is what lets `rob@branchleft.co.uk` through, which the standard exempts as an operational value a runbook legitimately carries, and the word boundary rejects `Roboto`, `robots`, `robust`, `probably`, `problem`.
+`\bRob\b` with no `-i`. This is what lets `rob@example.com` through, which the standard exempts as an operational value a runbook legitimately carries, and the word boundary rejects `Roboto`, `robots`, `robust`, `probably`, `problem`.
 
 ### Known limitation: `S3`
 

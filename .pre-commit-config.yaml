@@ -1,0 +1,83 @@
+# The shared hooks (the pinned set every repo runs) first, then this repo's own:
+# ruff and mypy, shellcheck, yamllint, prettier for the JSON a person edits, and
+# gitleaks. Each version is pinned because a hook set that changes under you
+# rewrites files in a commit nobody reviewed.
+
+repos:
+  - repo: https://github.com/pre-commit/pre-commit-hooks
+    rev: v4.5.0
+    hooks:
+      # Fixtures are recorded inputs, some deliberately truncated or malformed:
+      # their bytes are the test, so these two hooks never rewrite them.
+      - id: trailing-whitespace
+        exclude: /fixtures/
+      - id: end-of-file-fixer
+        exclude: /fixtures/
+      - id: check-yaml
+      # Stated rather than inherited: the hook's own default has moved before,
+      # and this threshold is meant to be the same number in every repo.
+      - id: check-added-large-files
+        args: ['--maxkb=500']
+      - id: check-merge-conflict
+
+  # Python. ruff and mypy run over the typed set: every file listed in
+  # `files:` below passes both with the shared strict config. The other Python
+  # files predate the standard and are not yet typed; a file moves into this
+  # set by being fixed, never out of it. Keep the two `files:` patterns equal
+  # to each other and to the ruff and mypy steps in
+  # .github/workflows/lint-self.yml. The tools those steps install are the
+  # hash-pinned ones in tools/lint-requirements.txt.
+  - repo: https://github.com/astral-sh/ruff-pre-commit
+    rev: v0.17.6
+    hooks:
+      - id: ruff-check
+        files: &typed-python ^(tools/sabotage_proof/(__init__|cli|files|model|suites|text)|tools/sabotage_proof/cases/.*|tools/sabotage|tools/look_results|\.github/fixtures/ansible-gated-apply/ansible/roles/fixture_config/module_utils/fixture_util)\.py$
+  - repo: https://github.com/pre-commit/mirrors-mypy
+    rev: v2.4.1
+    hooks:
+      - id: mypy
+        args: ['--config-file=mypy.ini']
+        files: *typed-python
+
+  - repo: https://github.com/shellcheck-py/shellcheck-py
+    rev: v0.11.0.1
+    hooks:
+      - id: shellcheck
+        args: ['-x', '--severity=warning']
+
+  - repo: https://github.com/adrienverge/yamllint
+    rev: v1.38.0
+    hooks:
+      - id: yamllint
+        args: ['-c', '.yamllint.yml']
+
+  # Test fixtures are recorded inputs, some deliberately malformed, and the two
+  # tools/ files below are written by a generator, so none of their bytes are
+  # ours to reformat.
+  - repo: local
+    hooks:
+      - id: prettier
+        name: prettier (json)
+        entry: tools/lint-node/run.sh prettier --check
+        language: system
+        files: \.json$
+        exclude: ^(.*/fixtures/.*|tools/look-results\.json|tools/ansible-gated-apply\.structure\.json|tools/lint-node/package-lock\.json)$
+
+  # The one JavaScript file is a node:test file with no dependencies, so eslint
+  # runs with its rules named here rather than from a config file. Both node
+  # tools are installed from tools/lint-node/package-lock.json.
+  - repo: local
+    hooks:
+      - id: eslint
+        name: eslint (js)
+        entry: >-
+          tools/lint-node/run.sh eslint --no-config-lookup --max-warnings 0
+          --rule '{"no-unused-vars":"error","no-var":"error","prefer-const":"error","eqeqeq":"error"}'
+        language: system
+        files: \.js$
+        exclude: /fixtures/
+
+  - repo: https://github.com/gitleaks/gitleaks
+    rev: v8.30.1
+    hooks:
+      - id: gitleaks
