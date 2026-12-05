@@ -342,7 +342,7 @@ case_sh "OPV004: TOKEN (camelCase) is flagged" \
   OPV004 yes 1
 
 case_sh "OPV004: PRIVATE_KEY (upper snake_case) is flagged" \
-  "export SSH_PRIVATE_KEY='-----BEGIN RSA PRIVATE KEY-----not-real-----'" \
+  "export SSH_PRIVATE_KEY='not-a-real-key'" \
   OPV004 yes 1
 
 case_sh "OPV004: PRIVATE_KEY (lower snake_case) is flagged" \
