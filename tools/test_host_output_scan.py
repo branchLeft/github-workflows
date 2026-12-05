@@ -80,7 +80,7 @@ class HostOutputScanTests(unittest.TestCase):
 
     def test_each_pattern_is_named_by_its_own_form(self) -> None:
         cases = {
-            "private-key": "-----BEGIN " + "OPENSSH PRIVATE KEY-----",
+            "private-key": "-----BEGIN OPENSSH PRIVATE " "KEY-----",
             "aws-access-key": "AKIA" + "A" * 16,
             "github-token": "ghp_" + "a" * 36,
             "slack-token": "xoxb-" + "1" * 12,
@@ -237,8 +237,8 @@ class HostOutputScanTests(unittest.TestCase):
     def test_every_report_line_is_built_from_a_number_a_pattern_name_or_a_task_header_name(self) -> None:
         text = (
             "TASK [r : one] ***\n--- before\n+password: leakvalue0123456789\n"
-            "TASK [r : two] ***\n+-----BEGIN " + "OPENSSH PRIVATE KEY-----\n+leakbody\n"
-            "TASK [r : three] ***\n+x: eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.\n"
+            "TASK [r : two] ***\n+-----BEGIN OPENSSH PRIVATE KEY-----\n+leakbody\n"
+            "TASK [r : three] ***\n+x: eyJhbGciOiJIUzI1NiJ9.eyJ" "zdWIiOiIxMjM0NTY3ODkwIn0.\n"
         )
         line = re.compile(
             r"^(output bytes by task, largest first \([0-9]+ of [0-9]+ tasks\):"

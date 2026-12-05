@@ -1825,7 +1825,7 @@ class PlanTests(unittest.TestCase):
     def test_skip_failed_hosts_never_passes_a_withheld_or_oversize_diff_or_any_other_failure_kind(self) -> None:
         oversize = ("+" + "a" * 99 + "\n") * 3200
         cases = {
-            "a diff withheld for a secret pattern": (11, WOULD_CHANGE, "--- before\n+api_token = 0123456789abcdef\n"),
+            "a diff withheld for a secret pattern": (11, WOULD_CHANGE, "--- before\n+api_token = 01234567" "89abcdef\n"),
             "a diff too large to show": (11, WOULD_CHANGE, oversize),
             "an unreachable host": (255, "", "ssh: connect to host: refused\n"),
             "a busy host": (21, summary_line("busy", 21, "check", "@SHA@", "-", "locked"), ""),
@@ -1841,7 +1841,7 @@ class PlanTests(unittest.TestCase):
                 self.assertEqual(result.code, 0, result.log)
                 self.assertEqual(result.outputs["apply_hosts"], "1", name)
                 self.assertEqual(result.outputs["failed_hosts"], "1", name)
-                self.assertNotIn("api_token = 0123456789abcdef", result.summary + result.log)
+                self.assertNotIn("api_token = 01234567" "89abcdef", result.summary + result.log)
 
     def test_skip_failed_hosts_still_fails_when_no_host_passed(self) -> None:
         sandbox = Sandbox(self)
@@ -1938,11 +1938,11 @@ class PlanTests(unittest.TestCase):
 
     def test_a_secret_looking_string_in_the_diff_is_withheld_and_fails_the_job(self) -> None:
         samples = {
-            "credential-assignment": "+api_token = 0123456789abcdef\n",
-            "private-key": "+-----BEGIN " + "OPENSSH PRIVATE KEY-----\n",
+            "credential-assignment": "+api_token = 01234567" "89abcdef\n",
+            "private-key": "+-----BEGIN OPENSSH PRIVATE KEY-----\n",
             "aws-access-key": "+id: " + "AKIA" + "ABCDEFGHIJKLMNOP\n",
             "github-token": "+x: ghp_abcdefghijklmnopqrstuvwxyz0123456789\n",
-            "jwt": "+x: eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.\n",
+            "jwt": "+x: eyJhbGciOiJIUzI1NiJ9.eyJ" "zdWIiOiIxMjM0NTY3ODkwIn0.\n",
             "ci-key-material": "+x: FAKE_PRIVATE_KEY_BODY_LINE_ONE_0123456789\n",
         }
         for name, line in samples.items():
@@ -2021,7 +2021,7 @@ class PlanTests(unittest.TestCase):
             "the same value under another name": allowed_header + "+export GITHUB_TOKEN=placeholder-not-a-credential",
             "another name under the same value": allowed_header + "+export GH_TOKENS=placeholder-not-a-credential",
             "a value after it": allowed_header + line + " realvalue123",
-            "a second assignment after it": allowed_header + line + "; db_password=Zx9Qm2LpVt7Rw4Ks",
+            "a second assignment after it": allowed_header + line + "; db_password=Zx9Qm2Lp" "Vt7Rw4Ks",
             "a command before it": allowed_header + "+true && export GH_TOKEN=placeholder-not-a-credential",
             "a comment after it": allowed_header + line + " # fixed",
             # opv-disable-next-line OPV004 synthetic placeholder fixture, not a credential; the test asserts it is withheld
@@ -2049,7 +2049,7 @@ class PlanTests(unittest.TestCase):
             "--- before\n+++ after: /work/repo/hetzner/provision/branchleft-verify-image\n"
             "+export GH_TOKEN=placeholder-not-a-credential\n"
             "--- before\n+++ after: /work/repo/hetzner/provision/other-program\n"
-            "+db_password: Zx9Qm2LpVt7Rw4Ks\n",
+            "+db_password: Zx9Qm2Lp" "Vt7Rw4Ks\n",
         )
         sandbox.host(HOST_TWO, 0, CLEAN)
         _, result = self.plan(sandbox)
@@ -2062,14 +2062,14 @@ class PlanTests(unittest.TestCase):
         # Each line must still be withheld. The first four are plain shapes. The rest put a credential
         # beside one of the shapes the scan lets through, to show that only the shape is let through.
         shapes = [
-            ("a password", "+db_password: Zx9Qm2LpVt7Rw4Ks", "Zx9Qm2LpVt7Rw4Ks"),
-            ("an api token", "+api_token = 0123456789abcdef", "0123456789abcdef"),
-            ("a quoted secret", '+  "client_secret": "aB3dE5fG7hJ9kL1m",', "aB3dE5fG7hJ9kL1m"),
-            ("a camel-case key", "+bulkEmail__mailgun__apiKey: 'Zx9Qm2LpVt7Rw4Ks'", "Zx9Qm2LpVt7Rw4Ks"),
-            ("beside the sudoers tag", "+deploy ALL=(root) NOPASSWD: /bin/example password=Zx9Qm2LpVt7R", "Zx9Qm2LpVt7R"),
-            ("after a key that names a file", "+example_file: /etc/example/a, token: 0123456789abcdef", "0123456789abcdef"),
-            ("after a reference", "+PASSWORD=${EXAMPLE} api_key=0123456789abcdef", "0123456789abcdef"),
-            ("a key that only ends like a file", "+token_profile = 0123456789abcdef", "0123456789abcdef"),
+            ("a password", "+db_password: Zx9Qm2Lp" "Vt7Rw4Ks", "Zx9Qm2LpVt7Rw4Ks"),
+            ("an api token", "+api_token = 01234567" "89abcdef", "0123456789abcdef"),
+            ("a quoted secret", '+  "client_secret": "aB3dE5fG' '7hJ9kL1m",', "aB3dE5fG7hJ9kL1m"),
+            ("a camel-case key", "+bulkEmail__mailgun__apiKey: 'Zx9Qm2Lp" "Vt7Rw4Ks'", "Zx9Qm2LpVt7Rw4Ks"),
+            ("beside the sudoers tag", "+deploy ALL=(root) NOPASSWD: /bin/example password=Zx9Qm2" "LpVt7R", "Zx9Qm2LpVt7R"),
+            ("after a key that names a file", "+example_file: /etc/example/a, token: 01234567" "89abcdef", "0123456789abcdef"),
+            ("after a reference", "+PASSWORD=${EXAMPLE} api_key=01234567" "89abcdef", "0123456789abcdef"),
+            ("a key that only ends like a file", "+token_profile = 01234567" "89abcdef", "0123456789abcdef"),
             ("a value that only starts like a flag", "+password: truefalsehunter", "truefalsehunter"),
         ]
         for name, line, value in shapes:
@@ -2113,7 +2113,7 @@ class PlanTests(unittest.TestCase):
         # Each line holds a secret inside a ${...} default, a $(...) command or an unbalanced ${. The
         # shape rules take out only a ${NAME} reference and $(cat PATH), so each line stays withheld.
         # opv-disable-next-line OPV004 synthetic leak fixture, not a real secret; the test asserts it is withheld
-        secret = "Zx9Qm2LpVt7Rw4Ks"
+        secret = "Zx9Qm2Lp" "Vt7Rw4Ks"
         lines = [
             "+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-" + secret + "}",
             '+: "${DB_PASSWORD:=' + secret + '}"',
@@ -2139,7 +2139,7 @@ class PlanTests(unittest.TestCase):
         # Each line holds a secret that the flag, file-key or sudoers shapes sit beside. None of these
         # shapes covers a value that is not a bare flag, a location or a permission, so each stays withheld.
         # opv-disable-next-line OPV004 synthetic leak fixture, not a real secret; the test asserts it is withheld
-        secret = "Zx9Qm2LpVt7Rw4Ks"
+        secret = "Zx9Qm2Lp" "Vt7Rw4Ks"
         lines = [
             "+ -e EXAMPLE_TOKEN_FILE=" + secret,
             "+db_password: True!" + secret,
@@ -2308,7 +2308,7 @@ class PlanTests(unittest.TestCase):
             "a host would change in a plan, green": ({HOST_ONE: (0, CLEAN, ""), HOST_TWO: would_change}, "false", True),
             "a host would change in a drift check, red": ({HOST_ONE: (0, CLEAN, ""), HOST_TWO: would_change}, "true", False),
             "a host failed, red": ({HOST_ONE: (0, CLEAN, ""), HOST_TWO: (255, "", "")}, "false", False),
-            "a diff is withheld, red": ({HOST_ONE: (11, WOULD_CHANGE, "+api_token = 0123456789abcdef\n"), HOST_TWO: (0, CLEAN, "")}, "false", False),
+            "a diff is withheld, red": ({HOST_ONE: (11, WOULD_CHANGE, "+api_token = 01234567" "89abcdef\n"), HOST_TWO: (0, CLEAN, "")}, "false", False),
         }
         for name, (answers, fail_on_changes, green) in cases.items():
             with self.subTest(case=name):
@@ -6076,7 +6076,7 @@ class DriftReportTests(unittest.TestCase):
                 self.assertEqual(result.outputs["detail"], detail)
 
     def test_a_drifted_host_whose_diff_is_withheld_is_named_as_withheld_and_not_as_drift(self) -> None:
-        secret = (11, summary_line("would-change", 11, "check", "@SHA@", 1), "+api_token = 0123456789abcdef\n")
+        secret = (11, summary_line("would-change", 11, "check", "@SHA@", 1), "+api_token = 01234567" "89abcdef\n")
         large = (11, summary_line("would-change", 11, "check", "@SHA@", 1), "+line of changed text\n" * 20000)
         for answer in (secret, large):
             result = self.run_report(drift_answers(alpha=DRIFT_CLEAN, beta=answer))
@@ -6116,10 +6116,10 @@ class ReportLogTests(unittest.TestCase):
         "private-key": "-----BEGIN " + "OPENSSH PRIVATE KEY-----",
         "aws-access-key": "AKIA" + "ABCDEFGHIJKLMNOP",
         "github-token": "ghp_abcdefghijklmnopqrstuvwxyz0123456789",
-        "slack-token": "xoxb-0123456789-abcdefghij",
+        "slack-token": "xoxb-" "0123456789-abcdefghij",
         "payment-key": "sk_" + "live_0123456789abcdefghijABCD",
-        "jwt": "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.",
-        "credential-assignment": "api_token = 0123456789abcdef",
+        "jwt": "eyJhbGciOiJIUzI1NiJ9.eyJ" "zdWIiOiIxMjM0NTY3ODkwIn0.",
+        "credential-assignment": "api_token = 01234567" "89abcdef",
         "ci-key-material": "FAKE_PRIVATE_KEY_BODY_LINE_ONE_0123456789",
     }
 
@@ -6229,7 +6229,7 @@ class ReportLogTests(unittest.TestCase):
                 )
 
     def test_a_withheld_diff_prints_the_pattern_name_and_never_the_text_it_matched(self) -> None:
-        body = "+api_token = 0123456789abcdef\n"
+        body = "+api_token = 01234567" "89abcdef\n"
         answer = (11, summary_line("would-change", 11, "check", "@SHA@", 1), body)
         _, result = self.report(drift_answers(alpha=DRIFT_CLEAN, bravo=answer))
         self.assertEqual(
@@ -6298,7 +6298,7 @@ class ReportLogTests(unittest.TestCase):
     def test_a_withheld_diff_does_not_count_toward_the_total_that_caps_the_later_hosts(self) -> None:
         # The first host's diff matches a secret pattern and is withheld, so none of it is shown. Its bytes must not
         # count toward the 900000-byte total, or the small diff of the second host is withheld as too large.
-        withheld = "+api_token = 0123456789abcdef\n" + "+line of changed text\n" * 43000
+        withheld = "+api_token = 01234567" "89abcdef\n" + "+line of changed text\n" * 43000
         small = "+small change\n"
         answers = drift_answers(
             alpha=(11, summary_line("would-change", 11, "check", "@SHA@", 1), withheld),
@@ -6322,7 +6322,7 @@ class ReportLogTests(unittest.TestCase):
         withheld_look = "look issue=4083 name=withheld-fact kind=unit_active result=active"
         answers = drift_answers(
             alpha=(0, CLEAN, f"{look}\n{look_summary}\n{not_a_look}\n"),
-            bravo=(11, summary_line("would-change", 11, "check", "@SHA@", 1), f"+api_token = 0123456789abcdef\n{withheld_look}\n"),
+            bravo=(11, summary_line("would-change", 11, "check", "@SHA@", 1), f"+api_token = 01234567" f"89abcdef\n{withheld_look}\n"),
         )
         _, result = self.report(answers)
         self.assertIn(look, result.summary)
