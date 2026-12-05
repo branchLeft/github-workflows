@@ -63,7 +63,7 @@ def plan(tags: list[str], fragments: list[Fragment]) -> Release | None:
 
 def changelog_entry(release: Release) -> str:
     lines = [f"## {release.version}", ""]
-    for section in reversed(_SECTIONS):
+    for section in _SECTIONS:
         items = [f for f in release.fragments if f.bump == section]
         if not items:
             continue

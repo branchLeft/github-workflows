@@ -163,6 +163,13 @@ class NextTest(unittest.TestCase):
         self.assertIn("### Patch\n\n- fix a\n", entry)
         self.assertNotIn("quiet", entry)
 
+    def test_entry_lists_the_highest_level_first(self) -> None:
+        pending = [fragment("patch", "fix a"), fragment("major", "break b")]
+        release = nxt.plan(["v1.4.0"], pending)
+        assert release is not None
+        entry = nxt.changelog_entry(release)
+        self.assertLess(entry.index("### Major"), entry.index("### Patch"))
+
     def test_apply_writes_changelog_and_consumes_fragments(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

@@ -91,6 +91,13 @@ CASES = [
         "test_the_highest_pending_bump_wins",
     ),
     Case(
+        "changelog lists the lowest level first",
+        "release_next.py",
+        "for section in _SECTIONS:",
+        "for section in reversed(_SECTIONS):",
+        "test_entry_lists_the_highest_level_first",
+    ),
+    Case(
         "version compared as text",
         "release_next.py",
         "return max(found)[1] if found else None",
