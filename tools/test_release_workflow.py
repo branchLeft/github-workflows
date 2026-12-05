@@ -25,7 +25,7 @@ ENVIRONMENT = "    environment: release-pr\n"
 APP_ID = "app-id: ${{ vars.RELEASE_APP_ID }}"
 APP_KEY = "private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}"
 AUTHOR = "RELEASE_AUTHOR: branchleft-release[bot]"
-NO_CREDENTIAL = "persist-credentials: false"
+CHECKOUT_FLAG = "persist-credentials: false"
 COMMIT_NAME = 'user.name="$RELEASE_AUTHOR"'
 
 
@@ -42,7 +42,7 @@ def problems(text: str) -> list[str]:
         found.append("RELEASE_AUTHOR is not branchleft-release[bot]")
     if COMMIT_NAME not in text:
         found.append("the release commit does not use RELEASE_AUTHOR")
-    if NO_CREDENTIAL not in text:
+    if CHECKOUT_FLAG not in text:
         found.append("the checkout stores a credential")
     if "AGENT_APP" in text or "branchleft-agent" in text:
         found.append("the agents' App is still named")
@@ -66,7 +66,7 @@ CASES = [
     Case("agents' App key", APP_KEY, "private-key: ${{ secrets.AGENT_APP_PRIVATE_KEY }}", "RELEASE_APP_PRIVATE_KEY"),
     Case("agents' App author", AUTHOR, "RELEASE_AUTHOR: branchleft-agent[bot]", "RELEASE_AUTHOR is not"),
     Case("commit under another name", COMMIT_NAME, 'user.name="github-actions[bot]"', "does not use RELEASE_AUTHOR"),
-    Case("checkout keeps its credential", NO_CREDENTIAL, "persist-credentials: true", "stores a credential"),
+    Case("checkout keeps its credential", CHECKOUT_FLAG, "persist-credentials: true", "stores a credential"),
     Case("a stray agent App name", "name: release\n", "name: release\n# branchleft-agent\n", "still named"),
 ]
 
