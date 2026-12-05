@@ -92,22 +92,15 @@ jobs:
             exit 1
           fi
 
-      # Every tracked file except the four that hold deliberate fake secrets:
-      # the tests of the secret-withholding code plant api tokens, a JWT and
-      # private-key blocks as inputs, and one script holds Pulumi's public
-      # plan-signature constant. Those 29 findings are the owner's decision
-      # (an allowlist, or fixtures built at run time); until then the four are
-      # the one stated scope exclusion and everything else is scanned.
+      # Every tracked file, copied out of the checkout so the scan reads the
+      # files themselves. There is no exclusion: the test fixtures that plant
+      # fake secrets build them from string pieces, so none matches here.
       - name: gitleaks over the tracked files
         run: |
           set -euo pipefail
           tree="$RUNNER_TEMP/gitleaks-tree"
           mkdir "$tree"
-          git ls-files -z -- . \
-            ':(exclude).github/actions/plan-has-changes/plan-has-changes.py' \
-            ':(exclude)tools/test_ansible_gated_apply.py' \
-            ':(exclude)tools/test_ansible_gated_step.py' \
-            ':(exclude)tools/test_host_output_scan.py' \
+          git ls-files -z \
             | tar --null --files-from - --create \
             | tar --extract --directory "$tree"
           gitleaks dir "$tree" --redact --no-banner
