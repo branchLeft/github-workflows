@@ -20,3 +20,9 @@ jobs:
     with:
       environment: ansible-self-test-plan
     secrets: inherit
+  passed-literal-empty:
+    uses: ./.github/workflows/probe-env-callee.yml
+    with:
+      environment: ansible-self-test-plan
+    secrets:
+      probe_declared: ''
