@@ -4,7 +4,17 @@ from __future__ import annotations
 
 from ..files import ACTION, DRIFT_CHECK, GATED_APPLY
 from ..model import Case, Edit
-from ..suites import PUSH_APPLY, PUSH_APPLY_GUARD, PUSH_MAIN_TIP, PUSH_OFF, PUSH_PARITY, PUSH_PLAN, PUSH_RELEASE_TAG, PUSH_VALIDATE, STRUCTURE
+from ..suites import (
+    PUSH_APPLY,
+    PUSH_APPLY_GUARD,
+    PUSH_MAIN_TIP,
+    PUSH_OFF,
+    PUSH_PARITY,
+    PUSH_PLAN,
+    PUSH_RELEASE_TAG,
+    PUSH_VALIDATE,
+    STRUCTURE,
+)
 from ..text import indented
 
 CASES: list[Case] = [

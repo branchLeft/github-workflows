@@ -4,7 +4,16 @@ from __future__ import annotations
 
 from ..files import ACTION, GATED_APPLY
 from ..model import Case, Edit
-from ..suites import APPLY, APPLY_GUARD, PLAN, PLAN_ENVIRONMENT, PLAN_GUARD, PUSH_APPLY, STRUCTURE, VALIDATE_HOSTS
+from ..suites import (
+    APPLY,
+    APPLY_GUARD,
+    PLAN,
+    PLAN_ENVIRONMENT,
+    PLAN_GUARD,
+    PUSH_APPLY,
+    STRUCTURE,
+    VALIDATE_HOSTS,
+)
 from ..text import indented
 
 CASES: list[Case] = [

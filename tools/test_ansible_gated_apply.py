@@ -5455,9 +5455,10 @@ class SshJumpProofFixtureTests(unittest.TestCase):
 
 
 def git(*args: str, cwd: Path) -> str:
-    """Run git in a scratch repository with no signing, hooks or global identity."""
-    command = ["git", "-c", "user.name=test", "-c", "user.email=test@example.invalid", "-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null", *args]
-    return subprocess.run(command, cwd=cwd, capture_output=True, text=True, check=True).stdout.strip()
+    """Run git in a scratch repository with no hooks and no global or system configuration, so no signing key is read."""
+    command = ["git", "-c", "user.name=test", "-c", "user.email=test@example.invalid", "-c", "core.hooksPath=/dev/null", *args]
+    env = {**os.environ, "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"}
+    return subprocess.run(command, cwd=cwd, capture_output=True, text=True, check=True, env=env).stdout.strip()
 
 
 PIN_SOURCES = (
@@ -7963,7 +7964,7 @@ class ReleaseWorkspace(Workspace):
         return f"refs/tags/{name}"
 
     def lightweight_tag(self, name: str) -> str:
-        git("-c", "tag.gpgsign=false", "tag", name, self.head, cwd=self.path)
+        git("tag", name, self.head, cwd=self.path)
         return f"refs/tags/{name}"
 
     def parent(self) -> str:

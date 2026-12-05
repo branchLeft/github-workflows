@@ -9,9 +9,14 @@ run from `refs/heads/main` on a GitHub-hosted runner. It wraps
 choose the image and which workflow it expects.
 
 ```sh
-./verify-image-attestation.sh <registry/name@sha256:64hex> \
-    <owner/repo> <owner/repo/.github/workflows/file.yml> [--bundle-from-oci]
+read -r IMAGE     # the image by digest: registry/name@sha256:, then 64 hex digits
+read -r REPO      # the repository that built it, as owner/repo
+read -r WORKFLOW  # the workflow it expects, as owner/repo/.github/workflows/file.yml
+./verify-image-attestation.sh "$IMAGE" "$REPO" "$WORKFLOW"
 ```
+
+Add `--bundle-from-oci` as a fourth argument to read the bundle from the image
+instead of the GitHub API (below).
 
 Exit 0 means verified. Any other exit means do not trust the image.
 
