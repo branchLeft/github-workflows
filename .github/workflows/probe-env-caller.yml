@@ -1,0 +1,22 @@
+name: Probe caller
+on:
+  push:
+    branches: [agent/4559-env-secret-wiring-probe]
+permissions:
+  contents: read
+jobs:
+  not-passed:
+    uses: ./.github/workflows/probe-env-callee.yml
+    with:
+      environment: ansible-self-test-plan
+  passed-empty:
+    uses: ./.github/workflows/probe-env-callee.yml
+    with:
+      environment: ansible-self-test-plan
+    secrets:
+      probe_declared: ${{ secrets.NOT_A_REAL_SECRET }}
+  inherited:
+    uses: ./.github/workflows/probe-env-callee.yml
+    with:
+      environment: ansible-self-test-plan
+    secrets: inherit

@@ -1,0 +1,28 @@
+name: Probe callee
+on:
+  workflow_call:
+    inputs:
+      environment:
+        type: string
+        required: true
+    secrets:
+      probe_declared:
+        required: false
+permissions:
+  contents: read
+jobs:
+  look:
+    runs-on: ubuntu-24.04
+    environment: ${{ inputs.environment }}
+    steps:
+      - name: Names of the secrets this job can see (names only)
+        env:
+          CTX: ${{ toJSON(secrets) }}
+          DECLARED_NONEMPTY: ${{ secrets.probe_declared != '' }}
+        run: |
+          python3 - <<'PY'
+          import json, os
+          ctx = json.loads(os.environ["CTX"])
+          print("names:", sorted(ctx))
+          print("probe_declared non-empty:", os.environ["DECLARED_NONEMPTY"])
+          PY
