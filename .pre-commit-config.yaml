@@ -58,19 +58,20 @@ repos:
     hooks:
       - id: prettier
         name: prettier (json)
-        entry: npx --yes prettier@3.10.2 --check
+        entry: tools/lint-node/run.sh prettier --check
         language: system
         files: \.json$
-        exclude: ^(.*/fixtures/.*|tools/look-results\.json|tools/ansible-gated-apply\.structure\.json)$
+        exclude: ^(.*/fixtures/.*|tools/look-results\.json|tools/ansible-gated-apply\.structure\.json|tools/lint-node/package-lock\.json)$
 
   # The one JavaScript file is a node:test file with no dependencies, so eslint
-  # runs with its rules named here rather than from a config file or a package.
+  # runs with its rules named here rather than from a config file. Both node
+  # tools are installed from tools/lint-node/package-lock.json.
   - repo: local
     hooks:
       - id: eslint
         name: eslint (js)
         entry: >-
-          npx --yes eslint@10.16.0 --no-config-lookup --max-warnings 0
+          tools/lint-node/run.sh eslint --no-config-lookup --max-warnings 0
           --rule '{"no-unused-vars":"error","no-var":"error","prefer-const":"error","eqeqeq":"error"}'
         language: system
         files: \.js$

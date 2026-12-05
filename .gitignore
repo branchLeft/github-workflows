@@ -23,3 +23,6 @@ worktrees/
 
 # Optional local workspace-wide code graph. Never committed anywhere: it
 # holds absolute home paths.
+
+# Installed by tools/lint-node/run.sh from the lockfile beside it.
+tools/lint-node/node_modules/
