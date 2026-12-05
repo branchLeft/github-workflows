@@ -1,0 +1,44 @@
+# Release fragments
+
+A caller pins this repo to a tag (`@v1.4.0`), so a change to what a caller runs is a release. Each such pull request adds one fragment here, and the release workflow turns the pending fragments into the next version and a changelog entry.
+
+## Format
+
+`.release/<slug>.md`, any slug that is not already taken:
+
+```markdown
+---
+bump: minor
+---
+One line saying what a caller sees change.
+```
+
+- `bump` is the only front matter key: `major` (a caller must change its call), `minor` (new behaviour, same call), `patch` (a fix) or `none` (nothing a caller sees changes).
+- The summary after the front matter is required and goes into `CHANGELOG.md`, so write it for a caller.
+- This README is not a fragment.
+
+## What needs a fragment
+
+A pull request that changes any of these, or deletes one, adds a fragment:
+
+- a reusable workflow, meaning a `.github/workflows/*.yml` file that declares `workflow_call`;
+- a composite action under `.github/actions/`, except its tests, fixtures, docs and `_testing`;
+- a tool under `tools/` that those workflows load, except test, proof and sabotage tooling and prose docs (the `*-rules.md` files count);
+- `.pre-commit-hooks.yaml`.
+
+`bump: none` is the opt-out for a change to one of these that a caller cannot see, such as a comment or a refactor. Self-test workflows, `README.md`, `RUNBOOK.md` and CODEOWNERS need no fragment. The gate also refuses a malformed fragment in any pull request.
+
+The gate counts only a fragment the pull request adds. Editing one that is already on `main` does not satisfy it.
+
+## The release
+
+`tools/release_next.py` reads the latest `v*` tag and the pending fragments. The highest bump wins, and a pending set that is all `none` releases nothing. `--version` prints the next tag, `--notes` its changelog entry, and `--apply` writes the entry to `CHANGELOG.md` and deletes the consumed fragments.
+
+The release workflow runs `--apply` on a branch and opens a release pull request. Merging it does not tag. The tag is signed and annotated by hand, because the org tag ruleset requires a signature:
+
+```bash
+git tag -s v1.5.0 -m "v1.5.0: <summary>" <merge commit>
+git push origin v1.5.0
+```
+
+The release pull request comes from the owner-merge stack, so it is not there until that part has landed.
