@@ -334,11 +334,16 @@ jobs:
       plan-environment: ansible-plan
 ```
 
-The caller passes no secret and no apply key: the plan job reads the host list,
-the known-hosts lines and the check key from the `plan-environment` environment,
-and the apply job reads its own from `environment`. (A caller may still pass any
-of them as a fallback, `ssh_hosts: ${{ secrets.ANSIBLE_HOSTS }}` and so on, but an
-environment secret of the same name wins over a passed one.) The required status check is the gate
+The plan job reads the host list, the known-hosts lines and the check key from the
+`plan-environment` environment, and the apply job reads its own from `environment`.
+GitHub reads an environment secret in a reusable workflow only for a name the caller
+passes, and the environment's value then replaces the passed one. So the caller names
+every secret it relies on, each as the same-named repository secret, which is unset:
+`ssh_hosts: ${{ secrets.SSH_HOSTS }}`, `ssh_known_hosts: ${{ secrets.SSH_KNOWN_HOSTS }}`,
+`ssh_check_key: ${{ secrets.SSH_CHECK_KEY }}` and so on in the `secrets:` of the `uses:`
+job (the example above leaves them out for brevity). A name the caller leaves out resolves
+empty in the job whatever the environment holds, and the plan fails with `The ssh_hosts
+secret lists no host`. The required status check is the gate
 job, shown on the caller as `ansible / Ansible checks passed`. The caller grants
 `actions: read` because the plan job asks for it (see the next section); without
 the grant the whole call fails at startup, on a pull request too.
@@ -578,9 +583,9 @@ text:
   the limitations and the secrets sections) is that an environment secret cannot be
   passed from the caller, because `workflow_call` has no `environment` keyword, but
   that a job of the reusable workflow which has the `environment` keyword reads the
-  environment secret itself, and that environment secret wins over a passed one of
-  the same name. The apply job has that keyword, so the environment path works
-  without the caller passing anything. A secret that is not found resolves to an
+  environment secret of a name the caller passes, and that environment secret wins
+  over the passed one. The apply job has that keyword, so the environment path works
+  once the caller passes the name, even with an empty value. A secret that is not found resolves to an
   empty string with no error, which is why the steps check for it (below). A value
   passed from the caller comes from a repository or organisation secret, which the
   environment's approval does not guard: pass it only as the fallback, and keep the
@@ -805,10 +810,10 @@ runbook in `ghost-platform-docs`, not here.
    pair of its own (see "Per-host keys"), its apply key goes in
    `ssh_host_apply_keys` in the same environment and its check key in
    `ssh_host_check_keys` as a repository secret, built from the key files with the
-   `jq -cn` command given there. Have the caller pass `ssh_host_apply_keys` explicitly
-   as well, as it passes the others (`ssh_host_apply_keys: ${{ secrets.SSH_HOST_APPLY_KEYS }}`
-   in the `secrets:` of the `uses:` job), so the value arrives whichever way the
-   environment secret is resolved; the environment secret wins when both exist.
+   `jq -cn` command given there. Have the caller pass every one of these names, for
+   example `ssh_host_apply_keys: ${{ secrets.SSH_HOST_APPLY_KEYS }}` in the `secrets:`
+   of the `uses:` job: a name the caller does not pass is empty in the job, and for
+   a name it passes the environment secret wins.
 3. On each host, the `authorized_keys` lines for the two keys, one with
    `--mode check` and one with `--mode apply` in the forced command, restricted
    to the runners' source and with no shell, forwarding or terminal. The line and
@@ -1020,8 +1025,9 @@ jobs:
 
 Three secrets are the same secrets as the plan job's: `ssh_hosts`,
 `ssh_known_hosts` and `ssh_check_key`. They are secrets of the `environment`
-(named `SSH_HOSTS`, `SSH_KNOWN_HOSTS` and `SSH_CHECK_KEY`) or are passed by the
-caller; none is declared required, and an empty one is refused by the check
+(named `SSH_HOSTS`, `SSH_KNOWN_HOSTS` and `SSH_CHECK_KEY`), and the caller passes each
+name in its `secrets:` (`ssh_hosts: ${{ secrets.SSH_HOSTS }}` and so on), because GitHub
+reads an environment secret only for a name the caller passes; none is declared required, and an empty one is refused by the check
 (`The ssh_hosts secret lists no host`, `The ssh_check_key secret is empty`,
 `The ssh_known_hosts secret is empty`). Two more are optional, both or
 neither: `ssh_jump_host` and `ssh_jump_key`, which reach hosts that have no public
