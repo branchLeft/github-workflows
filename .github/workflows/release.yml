@@ -2,7 +2,13 @@ name: release
 
 # Keeps one release pull request open from the pending .release/ fragments on
 # main: it carries the next version's CHANGELOG.md entry and deletes the
-# consumed fragments. Merging it does not tag. The signed tag is cut by hand
+# consumed fragments. The branchleft-agent App opens it, so CI runs on it.
+#
+# Merging it does not tag, and the release pull request is an owner merge: a
+# release tags, and agents hold no release tag. That is mechanical, not a
+# convention: /CHANGELOG.md is owned in CODEOWNERS, and only a release pull
+# request changes it (a change PR adds a fragment instead), so the release
+# pull request needs the owner's review. The signed tag is cut by hand
 # (.release/README.md), because the org tag ruleset requires a signature.
 
 on:
@@ -20,11 +26,11 @@ jobs:
     name: Open or update the release pull request
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    # No write permission for the job's own token: every write below uses the
+    # App token, in the one step that pushes and opens the pull request.
     permissions:
-      contents: write
-      pull-requests: write
+      contents: read
     env:
-      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       RELEASE_BRANCH: release/next
 
     steps:
@@ -33,7 +39,7 @@ jobs:
         with:
           # Every tag is needed to find the latest one.
           fetch-depth: 0
-          persist-credentials: true
+          persist-credentials: false
 
       - name: Work out the next release
         id: next
@@ -51,17 +57,31 @@ jobs:
           python3 tools/release_next.py --apply
           git checkout -B "$RELEASE_BRANCH"
           git add -A
-          git -c user.name="github-actions[bot]" \
-            -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
+          git -c user.name="branchleft-agent[bot]" \
+            -c user.email="branchleft-agent[bot]@users.noreply.github.com" \
             commit -m "Release $VERSION"
-          git push --force origin "$RELEASE_BRANCH"
 
-      - name: Open or update the release pull request
+      - name: Mint the App token
+        id: app
+        if: steps.next.outputs.version != ''
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          app-id: ${{ vars.AGENT_APP_ID }}
+          private-key: ${{ secrets.AGENT_APP_PRIVATE_KEY }}
+          permission-contents: write
+          permission-pull-requests: write
+
+      - name: Push the release branch and open or update the pull request
         if: steps.next.outputs.version != ''
         env:
+          APP_TOKEN: ${{ steps.app.outputs.token }}
           VERSION: ${{ steps.next.outputs.version }}
+          REPOSITORY: ${{ github.repository }}
         run: |
           set -euo pipefail
+          git push --force \
+            "https://x-access-token:${APP_TOKEN}@github.com/${REPOSITORY}.git" \
+            "$RELEASE_BRANCH"
           {
             echo "Opened by the release workflow from the pending fragments on main. Merging it does not tag."
             echo
@@ -72,6 +92,7 @@ jobs:
             echo "git push origin $VERSION"
             echo '```'
           } > "$RUNNER_TEMP/body.md"
+          export GH_TOKEN="$APP_TOKEN"
           existing=$(gh pr list --head "$RELEASE_BRANCH" --base main --state open --json number --jq '.[0].number // empty')
           if [ -n "$existing" ]; then
             gh pr edit "$existing" --title "Release $VERSION" --body-file "$RUNNER_TEMP/body.md"

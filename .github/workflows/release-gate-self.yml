@@ -1,14 +1,19 @@
 name: release-gate
 
-# Runs on pull requests only: the gate compares the pull request with its base
-# branch. It uses this working copy of the tools, not a tagged version.
+# The gate compares a change with its base: the pull request with its base
+# branch, and a push to main with the commit main pointed at before the push.
+# It uses this working copy of the tools, not a tagged version.
 
 on:
   pull_request:
+  push:
+    branches: [main]
 
+# One run per pull request: a newer push cancels the superseded run. A push to
+# main is its own group and is never cancelled.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number }}
-  cancel-in-progress: true
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions: {}
 
@@ -45,7 +50,22 @@ jobs:
       - name: Prove each guard goes red when broken, and the intact tools are green
         run: python3 tools/test_release_gate_sabotage.py
 
+      # A new branch or a history rewrite leaves no usable "before" commit; the
+      # gate then skips with a notice rather than comparing against nothing.
       - name: Require a release fragment for a released path
         env:
+          EVENT: ${{ github.event_name }}
           BASE_REF: ${{ github.base_ref }}
-        run: python3 tools/release_gate.py --base "origin/$BASE_REF"
+          BEFORE: ${{ github.event.before }}
+        run: |
+          set -euo pipefail
+          if [ "$EVENT" = "pull_request" ]; then
+            base="origin/$BASE_REF"
+          else
+            base="$BEFORE"
+          fi
+          if [ -z "${base//0/}" ] || ! git rev-parse -q --verify "$base^{commit}" > /dev/null; then
+            echo "::notice::No usable base commit ($base); the release gate was skipped."
+            exit 0
+          fi
+          python3 tools/release_gate.py --base "$base"

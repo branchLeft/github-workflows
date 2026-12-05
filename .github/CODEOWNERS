@@ -41,6 +41,9 @@
 # the self-test workflow runs the fragment gate.
 /.github/workflows/release.yml                 @branchLeft/branchleft-admin
 /.github/workflows/release-gate-self.yml       @branchLeft/branchleft-admin
+# Only a release pull request changes the changelog (a change pull request adds a
+# release fragment instead), so owning it makes the release an owner merge.
+/CHANGELOG.md                                  @branchLeft/branchleft-admin
 **/.github/actions/                            @branchLeft/branchleft-admin
 
 # CODEOWNERS wherever it lives, and ruleset or branch-protection payloads.
