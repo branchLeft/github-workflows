@@ -958,14 +958,6 @@ class StructureTests(unittest.TestCase):
                 "CALLED_WORKFLOW": "branchLeft/github-workflows/.github/workflows/ansible-drift-check.yml",
             }),
             ("drift", "Verify the checkout", {"PINNED_SHA": "${{ steps.pin.outputs.sha }}"}),
-            ("alert", "Open the issue", {
-                "GH_TOKEN": "${{ github.token }}",
-                "GH_REPO": "${{ github.repository }}",
-                "HOST_LABEL": "${{ inputs.host-label }}",
-                "RUN_URL": "${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}",
-                "OUTCOME": "${{ needs.drift.outputs.outcome }}",
-                "DETAIL": "${{ needs.drift.outputs.detail }}",
-            }),
         ]
         for job, fragment, expected in cases:
             with self.subTest(job=job, step=fragment):
@@ -1078,12 +1070,11 @@ class StructureTests(unittest.TestCase):
             self.assertFalse(secret["required"], name)
         self.assertNotIn("ssh_apply_key", DRIFT_WORKFLOW.read_text())
 
-    def test_the_drift_workflow_is_two_jobs_and_the_key_job_never_applies(self) -> None:
-        self.assertEqual(set(DRIFT_JOBS), {"drift", "alert"})
-        # The check job runs in the environment the caller names; the alert job, which holds
-        # `issues: write` and no secret, runs in none.
+    def test_the_drift_workflow_is_one_job_and_it_never_applies_and_opens_no_issue(self) -> None:
+        # CI-15: the only job is the check job, in the environment the caller names. There is
+        # no second job to open an issue; a red scheduled run is the signal.
+        self.assertEqual(set(DRIFT_JOBS), {"drift"})
         self.assertEqual(DRIFT_JOBS["drift"]["environment"], "${{ inputs.environment }}")
-        self.assertNotIn("environment", DRIFT_JOBS["alert"])
         self.assertEqual(DRIFT_WORKFLOW.read_text().count("    environment: "), 1)
         step = next(s for s in DRIFT_JOBS["drift"]["steps"] if s.get("uses") == ACTION_USES)
         self.assertEqual(
@@ -1107,72 +1098,25 @@ class StructureTests(unittest.TestCase):
                 "fail-on-changes": "true",
             },
         )
-        self.assertEqual(
-            DRIFT_JOBS["drift"]["outputs"],
-            {
-                "guard_refused": "${{ steps.guard.outputs.refused }}",
-                "guard_passed": "${{ steps.guard.outputs.passed }}",
-                "outcome": "${{ steps.check.outputs.outcome }}",
-                "detail": "${{ steps.check.outputs.detail }}",
-            },
-        )
+        # No job needs the check job, and it passes nothing on: nothing reads its outcome.
+        self.assertNotIn("outputs", DRIFT_JOBS["drift"])
+        self.assertEqual([name for name, job in DRIFT_JOBS.items() if "needs" in job], [])
 
-    def test_the_check_key_is_read_by_the_drift_job_only_and_the_alert_job_reads_no_secret(self) -> None:
+    def test_the_check_key_is_read_by_the_drift_job_only_and_the_job_token_is_read_once(self) -> None:
         self.assertIn("secrets.ssh_check_key", json.dumps(DRIFT_JOBS["drift"]))
-        self.assertNotIn("secrets.", json.dumps(DRIFT_JOBS["alert"]))
         drift_text = json.dumps(DRIFT_JOBS["drift"])
         pin_text = json.dumps(drift_step("drift", "pin"))
         self.assertEqual(pin_text.count("github.token"), 1)
         self.assertEqual(drift_text.count("github.token"), 1)
-        self.assertIn("github.token", json.dumps(DRIFT_JOBS["alert"]))
 
-    def test_issues_write_is_granted_to_the_alert_job_alone_and_nothing_else_may_write(self) -> None:
+    def test_no_permission_to_write_is_granted_and_no_step_opens_an_issue(self) -> None:
+        # CI-15: a workflow never holds `issues: write` and never runs a step that opens an issue.
         self.assertEqual(DRIFT_DOC["permissions"], {"contents": "read"})
         self.assertEqual(DRIFT_JOBS["drift"]["permissions"], {"actions": "read", "contents": "read"})
-        self.assertEqual(DRIFT_JOBS["alert"]["permissions"], {"issues": "write"})
-        written = re.findall(r"(?m)^\s*([a-z-]+):\s*write\s*$", DRIFT_WORKFLOW.read_text())
-        self.assertEqual(written, ["issues"])
-
-    def test_the_alert_runs_after_a_failed_or_timed_out_check_that_passed_the_guard_and_serialises_per_host_set(self) -> None:
-        job = DRIFT_JOBS["alert"]
-        self.assertEqual(job["needs"], ["drift"])
-        condition = " ".join(str(job["if"]).split())
-        # A job that hits timeout-minutes reports `cancelled` to the job that needs it
-        # (measured: https://github.com/branchLeft/github-workflows/actions/runs/39514617371),
-        # so the condition has to name both results or a timeout ends silently.
-        # See test_ansible_gated_apply.comments.md, block 10.
-        self.assertEqual(
-            condition,
-            "always() "
-            "&& (needs.drift.result == 'failure' || needs.drift.result == 'cancelled') "
-            "&& needs.drift.outputs.guard_refused != 'true' "
-            "&& needs.drift.outputs.guard_passed == 'true'",
-        )
-        self.assertFalse(job["concurrency"]["cancel-in-progress"])
-        self.assertIn("inputs.host-label", job["concurrency"]["group"])
-        self.assertEqual([s.get("if") for s in job["steps"]], [None])
-
-    def test_a_drift_job_stopped_at_its_environment_before_any_step_opens_no_issue(self) -> None:
-        # A run from a branch the environment does not admit stops before the guard
-        # step, so the job fails with no outputs at all. The alert reads that as a
-        # check that never started, which is the caller's branch and not drift.
-        condition = " ".join(str(DRIFT_JOBS["alert"]["if"]).split())
-        self.assertTrue(condition.startswith("always() && "))
-        expression = "${{ " + condition.removeprefix("always() && ") + " }}"
-
-        def alerts(result: str, **outputs: str) -> bool:
-            return bool(evaluate(expression, {"needs": {"drift": {"result": result, "outputs": outputs}}}))
-
-        stopped_at_the_environment: dict[str, str] = {}
-        self.assertFalse(alerts("failure", **stopped_at_the_environment))
-        self.assertFalse(alerts("cancelled", **stopped_at_the_environment))
-        refused = {"guard_refused": "true"}
-        self.assertFalse(alerts("failure", **refused))
-        # Past the guard, a failure and a timeout still alert, and a clean run does not.
-        passed = {"guard_refused": "false", "guard_passed": "true"}
-        self.assertTrue(alerts("failure", **passed))
-        self.assertTrue(alerts("cancelled", **passed))
-        self.assertFalse(alerts("success", **passed))
+        text = DRIFT_WORKFLOW.read_text()
+        self.assertEqual(re.findall(r"(?m)^\s*([a-z-]+):\s*write\s*$", text), [])
+        self.assertNotIn("issues:", text)
+        self.assertEqual(re.findall(r"gh\s+(?:issue|label)\b", text), [])
 
 
 def discover_env(**changes: str) -> dict[str, str]:
@@ -6591,37 +6535,6 @@ class ReportLogTests(unittest.TestCase):
                 self.assertNotIn("%", line)
 
 
-ALERT_GH_STUB = """#!/usr/bin/env bash
-echo "$*" >> "$STUB_DIR/gh.log"
-previous=""
-for arg in "$@"; do
-  if [ "$previous" = "--body-file" ]; then
-    cp "$arg" "$STUB_DIR/body.md"
-  fi
-  previous="$arg"
-done
-if [ "$1 $2" = "issue list" ] && [ -f "$STUB_DIR/open-issue" ]; then
-  cat "$STUB_DIR/open-issue"
-fi
-exit 0
-"""
-
-RUN_URL = "https://github.com/org/repo/actions/runs/12345"
-
-
-def alert_env(**changes: str) -> dict[str, str]:
-    values = {
-        "GH_TOKEN": "TOKEN_FOR_TEST",
-        "GH_REPO": "org/repo",
-        "HOST_LABEL": "edge-1",
-        "RUN_URL": RUN_URL,
-        "OUTCOME": "drift",
-        "DETAIL": "drift: 1 changed",
-    }
-    values.update(changes)
-    return values
-
-
 class LookResultsTests(unittest.TestCase):
     """The judge's look regex accepts every result the program can print, and no other (tools/look-results.json).
 
@@ -6723,78 +6636,6 @@ class LookResultsTests(unittest.TestCase):
         )
 
 
-class AlertTests(unittest.TestCase):
-    def alert(self, open_issue: str | None = None, **changes: str) -> tuple[Sandbox, Result]:
-        sandbox = Sandbox(self, gh_stub=ALERT_GH_STUB)
-        if open_issue is not None:
-            (sandbox.stubs / "open-issue").write_text(open_issue + "\n")
-        return sandbox, sandbox.run(drift_step_named("alert", "Open the issue"), alert_env(**changes))
-
-    def calls(self, sandbox: Sandbox) -> list[str]:
-        path = sandbox.stubs / "gh.log"
-        return path.read_text().splitlines() if path.exists() else []
-
-    def test_with_no_open_issue_one_is_created_with_the_label_and_the_title_and_no_comment_is_made(self) -> None:
-        for label in ("edge-1", "web.2"):
-            with self.subTest(label=label):
-                sandbox, result = self.alert(HOST_LABEL=label)
-                self.assertEqual(result.code, 0, result.log)
-                calls = self.calls(sandbox)
-                creates = [c for c in calls if c.startswith("issue create")]
-                self.assertEqual(len(creates), 1, calls)
-                self.assertIn(f"--title Host drift: {label}", creates[0])
-                self.assertIn(f"--label host-drift:{label}", creates[0])
-                self.assertEqual([c for c in calls if c.startswith("issue comment")], [])
-                self.assertTrue(any(c.startswith("issue list --state open") and f"--label host-drift:{label}" in c for c in calls), calls)
-
-    def test_with_an_open_issue_a_comment_is_added_to_that_issue_and_none_is_created(self) -> None:
-        for number in ("7", "412"):
-            with self.subTest(number=number):
-                sandbox, result = self.alert(open_issue=number)
-                self.assertEqual(result.code, 0, result.log)
-                calls = self.calls(sandbox)
-                self.assertEqual([c for c in calls if c.startswith("issue create")], [])
-                comments = [c for c in calls if c.startswith("issue comment")]
-                self.assertEqual(len(comments), 1, calls)
-                self.assertTrue(comments[0].startswith(f"issue comment {number} --body-file"), comments)
-
-    def test_the_issue_is_found_by_its_label_and_never_by_a_title_search(self) -> None:
-        sandbox, _ = self.alert()
-        calls = self.calls(sandbox)
-        self.assertFalse(any("--search" in c or "gh search" in c for c in calls), calls)
-        self.assertTrue(any(c.startswith("label create host-drift:edge-1 --force") for c in calls), calls)
-
-    def test_the_body_holds_the_run_the_outcome_and_the_detail_and_no_host(self) -> None:
-        sandbox, result = self.alert()
-        self.assertEqual(result.code, 0, result.log)
-        body = (sandbox.stubs / "body.md").read_text()
-        self.assertIn(RUN_URL, body)
-        self.assertIn("Outcome: drift", body)
-        self.assertIn("Detail: drift: 1 changed", body)
-        for host in (HOST_ONE, "host-one", "--- before", "greeting"):
-            self.assertNotIn(host, body)
-
-    def test_a_missing_outcome_says_unknown_and_anything_outside_the_safe_alphabet_is_dropped(self) -> None:
-        sandbox, result = self.alert(OUTCOME="", DETAIL="")
-        self.assertEqual(result.code, 0, result.log)
-        body = (sandbox.stubs / "body.md").read_text()
-        self.assertIn("Outcome: unknown", body)
-        self.assertIn("read the run", body)
-        sandbox, result = self.alert(OUTCOME="drift`$(id)", DETAIL="drift: 1 changed\n- Run: https://x.example/@y <b>`id`</b>")
-        self.assertEqual(result.code, 0, result.log)
-        body = (sandbox.stubs / "body.md").read_text()
-        for forbidden in ("`", "$", "<", ">", "@", "/x.example", "/@"):
-            self.assertNotIn(forbidden, body.replace(RUN_URL, ""))
-        lines = body.splitlines()
-        self.assertEqual(len(lines), 5)
-        self.assertEqual([line for line in lines if line.startswith("- Run: ")], [f"- Run: {RUN_URL}"])
-
-    def test_a_label_that_is_not_a_plain_short_word_is_refused_before_any_call(self) -> None:
-        for label in ("", "edge 1", "edge\n1", "a" * 33, "-edge", "x;y", "edge/1"):
-            with self.subTest(label=repr(label)):
-                sandbox, result = self.alert(HOST_LABEL=label)
-                self.assertNotEqual(result.code, 0)
-                self.assertEqual(self.calls(sandbox), [])
 FIXTURE = REPO / ".github/fixtures/ansible-gated-apply"
 LINT_JOB = "lint"
 INSTALL_STEPS = ("Create the tool environment", "Install the pinned tools")
@@ -8467,8 +8308,7 @@ FROZEN_JOB_KEYS = {
         "checks": ["if", "name", "needs", "runs-on", "timeout-minutes"],
     },
     "drift": {
-        "drift": ["concurrency", "environment", "name", "outputs", "permissions", "runs-on", "timeout-minutes"],
-        "alert": ["concurrency", "if", "name", "needs", "permissions", "runs-on", "timeout-minutes"],
+        "drift": ["concurrency", "environment", "name", "permissions", "runs-on", "timeout-minutes"],
     },
 }
 FROZEN_STEP_NAMES = {
@@ -8479,7 +8319,6 @@ FROZEN_STEP_NAMES = {
     ("gated", "apply"): ["Refuse unless this is the approved, planned push", "Apply on each host, then run it again to prove nothing is left to change"],
     ("gated", "checks"): ["Require every job to have ended as expected"],
     ("drift", "drift"): ["Refuse outside a schedule or a manual run on the default branch", "Resolve the commit this workflow was called at", "Check out the shared actions at that commit", "Verify the checkout is that commit", "Check every host in check mode, red on any drift"],
-    ("drift", "alert"): ["Open the issue, or comment on the open one"],
 }
 PUSH_DECISION = "Decide whether any host is pushed to"
 # The two steps prepare-command adds to discover: the caller's preparation, and the rerun decision
@@ -8626,12 +8465,6 @@ class ConcurrencyTests(unittest.TestCase):
         for label, doc in (("gated", DOC), ("drift", DRIFT_DOC)):
             with self.subTest(workflow=label):
                 self.assertNotIn("concurrency", doc)
-
-    def test_the_drift_alert_group_is_unchanged(self) -> None:
-        self.assertEqual(
-            DRIFT_JOBS["alert"]["concurrency"],
-            {"group": "ansible-drift-alert-${{ github.repository }}-${{ inputs.host-label }}", "cancel-in-progress": False},
-        )
 
     def test_the_checks_job_has_no_group_and_is_not_conditional_on_one(self) -> None:
         self.assertNotIn("concurrency", JOBS["checks"])

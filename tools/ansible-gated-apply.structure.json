@@ -474,36 +474,6 @@
   },
   "drift": {
     "jobs": {
-      "alert": {
-        "concurrency": {
-          "cancel-in-progress": false,
-          "group": "ansible-drift-alert-${{ github.repository }}-${{ inputs.host-label }}"
-        },
-        "if": "always() && (needs.drift.result == 'failure' || needs.drift.result == 'cancelled') && needs.drift.outputs.guard_refused != 'true' && needs.drift.outputs.guard_passed == 'true'",
-        "name": "Open or update the drift issue",
-        "needs": [
-          "drift"
-        ],
-        "permissions": {
-          "issues": "write"
-        },
-        "runs-on": "ubuntu-24.04",
-        "steps": [
-          {
-            "env": {
-              "DETAIL": "${{ needs.drift.outputs.detail }}",
-              "GH_REPO": "${{ github.repository }}",
-              "GH_TOKEN": "${{ github.token }}",
-              "HOST_LABEL": "${{ inputs.host-label }}",
-              "OUTCOME": "${{ needs.drift.outputs.outcome }}",
-              "RUN_URL": "${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
-            },
-            "name": "Open the issue, or comment on the open one",
-            "run-sha256": "e6ad5bf4f71b6d446b2ef5132d9ffe1ac4796d9ec9fce13c901e4dbd057e15fa"
-          }
-        ],
-        "timeout-minutes": 10
-      },
       "drift": {
         "concurrency": {
           "cancel-in-progress": false,
@@ -511,12 +481,6 @@
         },
         "environment": "${{ inputs.environment }}",
         "name": "Check every host for drift (check mode)",
-        "outputs": {
-          "detail": "${{ steps.check.outputs.detail }}",
-          "guard_passed": "${{ steps.guard.outputs.passed }}",
-          "guard_refused": "${{ steps.guard.outputs.refused }}",
-          "outcome": "${{ steps.check.outputs.outcome }}"
-        },
         "permissions": {
           "actions": "read",
           "contents": "read"
@@ -627,7 +591,7 @@
             "type": "string"
           },
           "host-label": {
-            "description": "A short name for this set of hosts, for the issue title and its label. Letters, digits, dot, underscore and dash, at most 32 characters. Not a host name: the hosts are secrets.",
+            "description": "A short name for this set of hosts. Letters, digits, dot, underscore and dash, at most 32 characters. Not a host name: the hosts are secrets. It names no issue (the check opens none); it is kept so that a caller written for an earlier version still calls.",
             "required": true,
             "type": "string"
           },

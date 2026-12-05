@@ -353,7 +353,7 @@ def host_key_cases() -> list[Case]:
             [Edit(DRIFT_CHECK, indented(check_keys + "\n", 10), "")],
             [
                 HOST_KEY_SECRET_SCOPE(check_keys_only),
-                STRUCTURE("test_the_drift_workflow_is_two_jobs_and_the_key_job_never_applies"),
+                STRUCTURE("test_the_drift_workflow_is_one_job_and_it_never_applies_and_opens_no_issue"),
             ],
         )
     )

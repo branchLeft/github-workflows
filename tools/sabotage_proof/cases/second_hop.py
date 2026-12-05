@@ -310,7 +310,7 @@ CASES: list[Case] = [
                 "",
             ),
         ],
-        [STRUCTURE("test_the_drift_workflow_is_two_jobs_and_the_key_job_never_applies")],
+        [STRUCTURE("test_the_drift_workflow_is_one_job_and_it_never_applies_and_opens_no_issue")],
     ),
     Case(
         "second hop: the apply digest check is removed",
