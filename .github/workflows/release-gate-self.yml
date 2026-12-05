@@ -1,0 +1,51 @@
+name: release-gate
+
+# Runs on pull requests only: the gate compares the pull request with its base
+# branch. It uses this working copy of the tools, not a tagged version.
+
+on:
+  pull_request:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+permissions: {}
+
+jobs:
+  release-gate:
+    name: Release fragment gate
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # The gate diffs against the base branch, so it needs its history.
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Install the pinned type checker
+        run: |
+          set -euo pipefail
+          python3 -m venv "$RUNNER_TEMP/mypy-venv"
+          "$RUNNER_TEMP/mypy-venv/bin/pip" install --quiet --disable-pip-version-check mypy==1.13.0
+
+      - name: Type-check the release tools and their tests
+        run: |
+          "$RUNNER_TEMP/mypy-venv/bin/mypy" --strict \
+            tools/release_fragments.py tools/release_gate.py tools/release_next.py \
+            tools/test_release_gate.py tools/test_release_gate_sabotage.py
+
+      - name: Run the release tools' unit tests
+        run: python3 tools/test_release_gate.py
+
+      - name: Prove each guard goes red when broken, and the intact tools are green
+        run: python3 tools/test_release_gate_sabotage.py
+
+      - name: Require a release fragment for a released path
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: python3 tools/release_gate.py --base "origin/$BASE_REF"

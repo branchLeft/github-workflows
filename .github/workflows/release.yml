@@ -1,0 +1,80 @@
+name: release
+
+# Keeps one release pull request open from the pending .release/ fragments on
+# main: it carries the next version's CHANGELOG.md entry and deletes the
+# consumed fragments. Merging it does not tag. The signed tag is cut by hand
+# (.release/README.md), because the org tag ruleset requires a signature.
+
+on:
+  push:
+    branches: [main]
+
+permissions: {}
+
+concurrency:
+  group: release-pr
+  cancel-in-progress: false
+
+jobs:
+  release-pr:
+    name: Open or update the release pull request
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      pull-requests: write
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      RELEASE_BRANCH: release/next
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # Every tag is needed to find the latest one.
+          fetch-depth: 0
+          persist-credentials: true
+
+      - name: Work out the next release
+        id: next
+        run: |
+          set -euo pipefail
+          version=$(python3 tools/release_next.py --version)
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+      - name: Rebuild the release branch from main
+        if: steps.next.outputs.version != ''
+        env:
+          VERSION: ${{ steps.next.outputs.version }}
+        run: |
+          set -euo pipefail
+          python3 tools/release_next.py --apply
+          git checkout -B "$RELEASE_BRANCH"
+          git add -A
+          git -c user.name="github-actions[bot]" \
+            -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
+            commit -m "Release $VERSION"
+          git push --force origin "$RELEASE_BRANCH"
+
+      - name: Open or update the release pull request
+        if: steps.next.outputs.version != ''
+        env:
+          VERSION: ${{ steps.next.outputs.version }}
+        run: |
+          set -euo pipefail
+          {
+            echo "Opened by the release workflow from the pending fragments on main. Merging it does not tag."
+            echo
+            echo "After merging, tag the merge commit, signed and annotated:"
+            echo
+            echo '```bash'
+            echo "git tag -s $VERSION -m \"$VERSION\" <merge commit>"
+            echo "git push origin $VERSION"
+            echo '```'
+          } > "$RUNNER_TEMP/body.md"
+          existing=$(gh pr list --head "$RELEASE_BRANCH" --base main --state open --json number --jq '.[0].number // empty')
+          if [ -n "$existing" ]; then
+            gh pr edit "$existing" --title "Release $VERSION" --body-file "$RUNNER_TEMP/body.md"
+          else
+            gh pr create --base main --head "$RELEASE_BRANCH" --title "Release $VERSION" --body-file "$RUNNER_TEMP/body.md"
+          fi

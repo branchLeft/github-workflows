@@ -68,6 +68,8 @@ SAMPLES: tuple[Sample, ...] = (
     _owned(".github/workflows/ansible-gated-apply-self.yml", "criterion 3, carries an environment"),
     _owned(".github/workflows/assert-environment-gated-self.yml", "criterion 3, environment"),
     _owned(".github/workflows/ssh-check-hosts-self.yml", "criterion 3, carries an environment"),
+    _owned(".github/workflows/release.yml", "criterion 3, holds a write permission"),
+    _owned(".github/workflows/release-gate-self.yml", "criterion 3, runs the release fragment gate"),
     _released(".github/workflows/image-scan-report.yml", "released: manual report"),
     _released("sub/.github/workflows/a.yml", "released: a nested path is no workflow"),
     _released(".github/dependabot.yml", "released: update settings"),
