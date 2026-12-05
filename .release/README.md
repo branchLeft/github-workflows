@@ -42,3 +42,5 @@ git push origin v1.5.0
 ```
 
 The release pull request comes from the owner-merge stack, so it is not there until that part has landed.
+
+The workflow opens the release pull request with a token from the `branchleft-release` GitHub App, so CI runs on it, and its commit and pull request carry the login `branchleft-release[bot]`. The App's id is the variable `RELEASE_APP_ID` and its key is the secret `RELEASE_APP_PRIVATE_KEY`, both in the `release-pr` environment. That environment is limited to `main` and has no reviewer. The owner creates the App and the environment and places the key.

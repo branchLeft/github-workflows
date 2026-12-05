@@ -2,7 +2,12 @@ name: release
 
 # Keeps one release pull request open from the pending .release/ fragments on
 # main: it carries the next version's CHANGELOG.md entry and deletes the
-# consumed fragments. The branchleft-agent App opens it, so CI runs on it.
+# consumed fragments. A dedicated App, branchleft-release, opens it, so CI runs
+# on it (a pull request opened with GITHUB_TOKEN triggers no pull_request run).
+# The App's id and key are the variable RELEASE_APP_ID and the secret
+# RELEASE_APP_PRIVATE_KEY of the `release-pr` environment, which is limited to
+# main and has no reviewer, so a pull request's code never holds the key and
+# the run needs no approval. The owner creates the App and the environment.
 #
 # Merging it does not tag, and the release pull request is an owner merge: a
 # release tags, and agents hold no release tag. That is mechanical, not a
@@ -26,12 +31,15 @@ jobs:
     name: Open or update the release pull request
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    environment: release-pr
     # No write permission for the job's own token: every write below uses the
     # App token, in the one step that pushes and opens the pull request.
     permissions:
       contents: read
     env:
       RELEASE_BRANCH: release/next
+      # The login the App's commits and pull request carry.
+      RELEASE_AUTHOR: branchleft-release[bot]
 
     steps:
       - name: Checkout
@@ -57,8 +65,8 @@ jobs:
           python3 tools/release_next.py --apply
           git checkout -B "$RELEASE_BRANCH"
           git add -A
-          git -c user.name="branchleft-agent[bot]" \
-            -c user.email="branchleft-agent[bot]@users.noreply.github.com" \
+          git -c user.name="$RELEASE_AUTHOR" \
+            -c user.email="$RELEASE_AUTHOR@users.noreply.github.com" \
             commit -m "Release $VERSION"
 
       - name: Mint the App token
@@ -66,8 +74,8 @@ jobs:
         if: steps.next.outputs.version != ''
         uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
         with:
-          app-id: ${{ vars.AGENT_APP_ID }}
-          private-key: ${{ secrets.AGENT_APP_PRIVATE_KEY }}
+          app-id: ${{ vars.RELEASE_APP_ID }}
+          private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
           permission-contents: write
           permission-pull-requests: write
 

@@ -42,13 +42,17 @@ jobs:
         run: |
           "$RUNNER_TEMP/mypy-venv/bin/mypy" --strict \
             tools/release_fragments.py tools/release_gate.py tools/release_next.py \
-            tools/test_release_gate.py tools/test_release_gate_sabotage.py
+            tools/test_release_gate.py tools/test_release_gate_sabotage.py \
+            tools/test_release_workflow.py
 
       - name: Run the release tools' unit tests
         run: python3 tools/test_release_gate.py
 
       - name: Prove each guard goes red when broken, and the intact tools are green
         run: python3 tools/test_release_gate_sabotage.py
+
+      - name: Check the release workflow's App wiring, and that each break is reported
+        run: python3 tools/test_release_workflow.py
 
       # A new branch or a history rewrite leaves no usable "before" commit; the
       # gate then skips with a notice rather than comparing against nothing.
