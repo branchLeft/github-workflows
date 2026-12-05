@@ -1,10 +1,10 @@
-"""The drift workflow: what it may hold, what its guard refuses, and when its alert runs."""
+"""The drift workflow: what it may hold and what its guard refuses."""
 
 from __future__ import annotations
 
 from ..files import DRIFT_CHECK
 from ..model import Case, Edit
-from ..suites import ALERT, DRIFT_GUARD, STRUCTURE
+from ..suites import DRIFT_GUARD, STRUCTURE
 from ..text import indented
 
 CASES: list[Case] = [
@@ -28,7 +28,7 @@ CASES: list[Case] = [
         ],
         [
             STRUCTURE("test_the_drift_workflow_takes_the_declared_inputs_and_three_required_secrets_and_no_apply_key"),
-            STRUCTURE("test_the_drift_workflow_is_two_jobs_and_the_key_job_never_applies"),
+            STRUCTURE("test_the_drift_workflow_is_one_job_and_it_never_applies_and_opens_no_issue"),
         ],
     ),
     Case(
@@ -53,32 +53,12 @@ CASES: list[Case] = [
                 ),
             ),
         ],
-        [STRUCTURE("test_the_drift_workflow_is_two_jobs_and_the_key_job_never_applies")],
+        [STRUCTURE("test_the_drift_workflow_is_one_job_and_it_never_applies_and_opens_no_issue")],
     ),
     Case(
         "drift job hard-codes the apply environment",
         [Edit(DRIFT_CHECK, "    environment: ${{ inputs.environment }}\n", "    environment: production\n")],
-        [STRUCTURE("test_the_drift_workflow_is_two_jobs_and_the_key_job_never_applies")],
-    ),
-    Case(
-        "environment on the drift alert job",
-        [
-            Edit(
-                DRIFT_CHECK,
-                indented(
-                    r"""
-                    name: Open or update the drift issue""",
-                    4,
-                ),
-                indented(
-                    r"""
-                    name: Open or update the drift issue
-                    environment: production""",
-                    4,
-                ),
-            ),
-        ],
-        [STRUCTURE("test_the_drift_workflow_is_two_jobs_and_the_key_job_never_applies")],
+        [STRUCTURE("test_the_drift_workflow_is_one_job_and_it_never_applies_and_opens_no_issue")],
     ),
     Case(
         "drift guard drops the environment name check",
@@ -152,53 +132,7 @@ CASES: list[Case] = [
                 ),
             ),
         ],
-        [STRUCTURE("test_issues_write_is_granted_to_the_alert_job_alone_and_nothing_else_may_write")],
-    ),
-    Case(
-        "alert condition without the guard-refusal test",
-        [
-            Edit(
-                DRIFT_CHECK,
-                indented(
-                    r"""
-                    && needs.drift.outputs.guard_refused != 'true'""",
-                    6,
-                ),
-                "",
-            ),
-        ],
-        [
-            STRUCTURE(
-                "test_the_alert_runs_after_a_failed_or_timed_out_check_that_passed_the_guard_and_serialises_per_host_set"
-            ),
-        ],
-    ),
-    Case(
-        "alert never comments",
-        [Edit(DRIFT_CHECK, 'if [ -n "$number" ]; then', "if false; then")],
-        [ALERT("test_with_an_open_issue_a_comment_is_added_to_that_issue_and_none_is_created")],
-    ),
-    Case(
-        "issue created without its label",
-        [
-            Edit(
-                DRIFT_CHECK,
-                'gh issue create --title "$title" --label "$label" --body-file "$body"',
-                'gh issue create --title "$title" --body-file "$body"',
-            ),
-        ],
-        [ALERT("test_with_no_open_issue_one_is_created_with_the_label_and_the_title_and_no_comment_is_made")],
-    ),
-    Case(
-        "detail not cut to the safe alphabet",
-        [
-            Edit(
-                DRIFT_CHECK,
-                "detail=$(printf '%s' \"$DETAIL\" | tr -cd 'A-Za-z0-9 :;()._-' | head -c 300)",
-                "detail=$(printf '%s' \"$DETAIL\" | head -c 300)",
-            ),
-        ],
-        [ALERT("test_a_missing_outcome_says_unknown_and_anything_outside_the_safe_alphabet_is_dropped")],
+        [STRUCTURE("test_no_permission_to_write_is_granted_and_no_step_opens_an_issue")],
     ),
     Case(
         "host-shaped pattern added to the drift guard",
@@ -254,50 +188,39 @@ CASES: list[Case] = [
         [STRUCTURE("test_the_drift_job_is_bounded_by_the_caller_input_and_gives_the_hosts_less_than_that")],
     ),
     Case(
-        "alert ignores a timed-out check",
+        "issues: write granted to the drift job",
         [
             Edit(
                 DRIFT_CHECK,
                 indented(
                     r"""
-                    && (needs.drift.result == 'failure' || needs.drift.result == 'cancelled')""",
-                    6,
+                    permissions:
+                      actions: read
+                      contents: read""",
+                    4,
                 ),
                 indented(
                     r"""
-                    && needs.drift.result == 'failure'""",
-                    6,
+                    permissions:
+                      actions: read
+                      contents: read
+                      issues: write""",
+                    4,
                 ),
             ),
         ],
-        [
-            STRUCTURE(
-                "test_the_alert_runs_after_a_failed_or_timed_out_check_that_passed_the_guard_and_serialises_per_host_set"
-            ),
-        ],
+        [STRUCTURE("test_no_permission_to_write_is_granted_and_no_step_opens_an_issue")],
     ),
     Case(
-        "drift alert: guard-refused term joined with or",
+        "a step that opens an issue added to the drift job",
         [
             Edit(
                 DRIFT_CHECK,
-                indented(
-                    r"""
-                    && needs.drift.outputs.guard_refused != 'true'""",
-                    6,
-                ),
-                indented(
-                    r"""
-                    || needs.drift.outputs.guard_refused != 'true'""",
-                    6,
-                ),
+                'echo "The shared actions are at $head."',
+                'echo "The shared actions are at $head."\n          gh issue create --title drift --body drift',
             ),
         ],
-        [
-            STRUCTURE(
-                "test_the_alert_runs_after_a_failed_or_timed_out_check_that_passed_the_guard_and_serialises_per_host_set"
-            ),
-        ],
+        [STRUCTURE("test_no_permission_to_write_is_granted_and_no_step_opens_an_issue")],
     ),
     Case(
         "drift job does not pass the jump key",
@@ -312,7 +235,7 @@ CASES: list[Case] = [
                 "",
             ),
         ],
-        [STRUCTURE("test_the_drift_workflow_is_two_jobs_and_the_key_job_never_applies")],
+        [STRUCTURE("test_the_drift_workflow_is_one_job_and_it_never_applies_and_opens_no_issue")],
     ),
     Case(
         "drift jump secrets declared as required",
@@ -336,22 +259,6 @@ CASES: list[Case] = [
         [
             STRUCTURE("test_both_workflows_declare_the_two_jump_secrets_as_optional_and_say_both_or_neither"),
             STRUCTURE("test_the_drift_workflow_takes_the_declared_inputs_and_three_required_secrets_and_no_apply_key"),
-        ],
-    ),
-    Case(
-        "drift alert: passed-guard term dropped, so a run stopped at the environment opens an issue",
-        [
-            Edit(
-                DRIFT_CHECK,
-                "      && needs.drift.outputs.guard_passed == 'true'\n",
-                "",
-            ),
-        ],
-        [
-            STRUCTURE("test_a_drift_job_stopped_at_its_environment_before_any_step_opens_no_issue"),
-            STRUCTURE(
-                "test_the_alert_runs_after_a_failed_or_timed_out_check_that_passed_the_guard_and_serialises_per_host_set"
-            ),
         ],
     ),
     Case(

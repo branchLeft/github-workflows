@@ -784,7 +784,7 @@ behind an older run that is waiting for approval.
 Named limits of this: a plan and an apply are in different groups, so a plan can
 still meet an apply on the host lock. A nightly drift check that arrives while a
 plan runs can replace a plan that is waiting, and a plan can replace a waiting
-drift check, which the alert then reports as `cancelled`.
+drift check, which then ends `cancelled`.
 
 #### Setup the owner does once per repository
 
@@ -961,20 +961,24 @@ python3 -m unittest discover -s tools -p 'test_ansible_gated_apply.py' -v
 The nightly check that each host still matches the commit it was last given
 (ANS-17). It asks each host, in check mode, what an apply of the default branch
 head would change. It is red when any host would change or cannot say, and it
-opens or updates one issue. **It applies nothing and cannot:** it holds the check
+opens no issue: the red scheduled run is the signal (CI-15). **It applies nothing and cannot:** it holds the check
 key only, takes no apply key, and runs in the one deployment environment the
 caller names (`environment`, the same as the delivery's `plan-environment`: deployment
 branches limited to the default branch, no required reviewer). The check key
 is restricted on the host to the forced command in check mode, so even a changed
 workflow could not apply with it.
 
-It is two jobs, so that the credential that can write an issue is never in the job
-that holds the SSH key:
+It is one job, which holds no write permission, so no credential in it can write
+an issue or anything else:
 
 | Job | Runs when | May do | Holds |
 | --- | --- | --- | --- |
 | `Check every host for drift (check mode)` | a `schedule` or `workflow_dispatch` run on the default branch of the repository itself, not a fork | the guard, the pin of the shared actions (as in the plan job above), then the `ssh-check-hosts` action with `fail-on-changes` | the check key, the host list and the known-hosts lines; `contents: read` and `actions: read` |
-| `Open or update the drift issue` | the check job failed or was cancelled (a job that reaches its timeout reports `cancelled`, see "Blind spots and noise") after the guard passed; never after a clean run or a refusal by the guard | open one issue, or comment on the open one | `issues: write` and no secret |
+
+An earlier version had a second job that opened or updated an issue in the calling
+repository. It is removed: a workflow never holds `issues: write` (CI-15), and the
+red run is the signal. A caller that still grants `issues: write` keeps working,
+and should drop the grant.
 
 The guard refuses every other event, a ref that is not the default branch, a fork,
 a commit that is not 40 lowercase hex digits and a label that is not a plain word.
@@ -985,7 +989,7 @@ of a caller shows which it is.
 #### How a repository calls it
 
 Add one caller, pinned to an exact tag (see Versioning), from a schedule and from
-a manual run. The caller grants the union of the two jobs' permissions.
+a manual run. The caller grants `contents: read` and `actions: read`.
 
 ```yaml
 name: ansible-drift
@@ -1003,7 +1007,6 @@ jobs:
     permissions:
       contents: read
       actions: read
-      issues: write
     uses: branchLeft/github-workflows/.github/workflows/ansible-drift-check.yml@vX.Y.Z
     with:
       host-label: edge
@@ -1013,10 +1016,10 @@ jobs:
 | Input | Default | Meaning |
 | --- | --- | --- |
 | `environment` | required | The deployment environment the check job runs in: letters, digits, dot, underscore and dash, at most 64 characters. It holds the check key, the host list and the known-hosts lines, so they need not be repository secrets. Give it deployment branches limited to the default branch and no required reviewer; use the delivery's `plan-environment`. |
-| `host-label` | required | A short name for this set of hosts: letters, digits, dot, underscore and dash, at most 32 characters. It names the issue and its label. It is not a host name, because the hosts are secrets. |
+| `host-label` | required | A short name for this set of hosts: letters, digits, dot, underscore and dash, at most 32 characters. It names no issue, since the check opens none. It is not a host name, because the hosts are secrets. |
 | `host-timeout-minutes` | 65 | One host call is stopped after this long. A whole number from 1. |
 | `push-playbook` | empty | With `ssh_push_hosts`, the playbook a pushed host's receiver is asked to check. See "Pushed hosts" under `ansible-gated-apply.yml`. |
-| `check-timeout-minutes` | 90 | Bound of the check job, from 10 to 350 (GitHub ends a job at 360). The hosts are asked one after another and share this time less five minutes: a call is stopped at the smaller of `host-timeout-minutes` and what is left, and a host reached after that is not asked and is judged `no-answer`. So a run of hung hosts ends red with an outcome and opens the issue; it does not wait for the job bound. |
+| `check-timeout-minutes` | 90 | Bound of the check job, from 10 to 350 (GitHub ends a job at 360). The hosts are asked one after another and share this time less five minutes: a call is stopped at the smaller of `host-timeout-minutes` and what is left, and a host reached after that is not asked and is judged `no-answer`. So a run of hung hosts ends red with an outcome; it does not wait for the job bound. |
 
 Three secrets are the same secrets as the plan job's: `ssh_hosts`,
 `ssh_known_hosts` and `ssh_check_key`. They are secrets of the `environment`
@@ -1170,42 +1173,35 @@ are in the job summary only.
 | `diff withheld` | a diff that matched a secret pattern, or was too large to show | The host would change but the diff cannot be shown. The check still counts it as not clean. | Fix the task with `no_log: true` and `diff: false` (ANS-16), or split the change. |
 | `Not clean` with several kinds | more than one of the above | Each kind is counted in the first line. | Clear each. |
 
-An issue whose outcome reads `unknown` means the run stopped before it could judge:
+An outcome that reads `unknown` means the run stopped before it could judge:
 the pin failed, the caller did not grant `actions: read`, or the key or the known
 hosts were empty. Read the run.
 
-#### The issue
+#### Where the signal is
 
-One open issue per host set: titled `Host drift: <host-label>`, labelled
-`host-drift:<host-label>`. A red run opens it if none is open, and otherwise adds
-a comment, so a nightly red is one thread, not one issue a night. The workflow
-finds it by the label, which only a person with triage rights can set, and never
-by a title search. Its body holds the outcome, the counts and the run link, and
-never a host name or a diff. The workflow never closes it: close it after a run by
-hand is green.
+The check opens no issue. A red scheduled run of the caller's workflow is the
+signal, and what reads it is a watcher, not a thread in the calling repository.
+Nothing is pushed to anyone when a scheduled run fails except GitHub's own email
+to the person who last edited the cron line, so a caller's operator needs a
+reader of its runs: a check of the latest scheduled run on the default branch.
 
 #### Blind spots and noise
 
 - **Red every night** from the merge of a change until its apply is approved and
-  has run. That is the intended signal, and each night adds a comment to the one
-  issue.
-- **No alert when the nightly does not run.** GitHub disables a scheduled
+  has run. That is the intended signal.
+- **No signal when the nightly does not run.** GitHub disables a scheduled
   workflow after 60 days without repository activity. A caller that does not grant
-  `issues: write` or `actions: read` gets a failed call at startup, with no job
-  and no issue.
-- **A job that reaches its timeout reports `cancelled`, not `failure`, to the job
-  that needs it.** Measured on a throwaway run of this repository
-  ([run 39514617371](https://github.com/branchLeft/github-workflows/actions/runs/39514617371)):
-  the needed job ended `cancelled`, and a job that waited on it with `always()` ran
-  and read `cancelled`. The alert therefore runs for `failure` and for `cancelled`,
-  and a timeout opens an issue whose outcome reads `unknown`. The hosts are judged
-  inside the job's time (see `check-timeout-minutes`), so a timeout is reached only
-  if something outside the host calls hangs. The cost of covering it: a person who
-  cancels the run by hand also gets an `unknown` comment on the issue.
-- **A run from another branch stops at the environment and opens no issue.** The
-  drift job's environment admits the default branch only, so a manual run from any
-  other branch is stopped before the first step, with no outputs. The alert runs
-  only after a job whose guard wrote `passed`, so that stop is not read as drift.
+  `actions: read` gets a failed call at startup, with no job.
+- **A job that reaches its timeout ends `cancelled`, not `failure`.** Measured on a
+  throwaway run of this repository
+  ([run 39514617371](https://github.com/branchLeft/github-workflows/actions/runs/39514617371)).
+  The hosts are judged inside the job's time (see `check-timeout-minutes`), so a
+  timeout is reached only if something outside the host calls hangs. A reader of the
+  runs must count `cancelled` as not clean as well as `failure`.
+- **A run from another branch stops at the environment.** The drift job's
+  environment admits the default branch only, so a manual run from any other branch
+  is stopped before the first step. A reader of the runs looks at the default
+  branch's scheduled runs only.
 - **A busy host is a refusal and is not retried.** The next night asks again.
 - **The check sees what check mode sees (ANS-10).** A task that skips silently in
   check mode hides its drift here as it does in the plan.

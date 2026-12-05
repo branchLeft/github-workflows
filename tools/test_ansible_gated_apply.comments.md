@@ -111,17 +111,6 @@ The source keeps the first lines of each long comment block and points here.
 # set. A commit read with no fixture answers as a commit of that id.
 ```
 
-## Block 10 (source lines 1113-1118)
-
-```text
-# A job that hits timeout-minutes reports `cancelled` to the job that needs it
-# (measured: https://github.com/branchLeft/github-workflows/actions/runs/39514617371),
-# so the condition has to name both results or a timeout ends silently.
-# The whole condition is compared, not each term: a term joined by || would
-# pass a per-term assertIn, and an alert that fires after a refused guard
-# is a control failing open.
-```
-
 ## Block 12 (source lines 4343-4347)
 
 ```text
