@@ -1,0 +1,62 @@
+name: Lint
+
+# The tools PY-2, LINT-4 and CRED-11 name, run in CI as they run in pre-commit.
+# Each pre-commit tool runs through its own hook id, so the hook set in
+# .pre-commit-config.yaml stays the one place its scope and pins live; ruff and
+# mypy run here over the same typed Python set as their hooks, and that set is
+# the one list to keep in step.
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+# One run per pull request: a newer push cancels the superseded run. A push,
+# schedule or manual run is its own group and is never cancelled.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install the lint tools from the hash-pinned requirements
+        run: |
+          python3 -m venv "$RUNNER_TEMP/lint-venv"
+          "$RUNNER_TEMP/lint-venv/bin/pip" install --require-hashes --no-deps -r tools/lint-requirements.txt
+          echo "$RUNNER_TEMP/lint-venv/bin" >> "$GITHUB_PATH"
+
+      - name: ruff over the typed Python set
+        run: >-
+          ruff check --force-exclude --extend-exclude tools/sabotage_proof/runner.py
+          tools/sabotage_proof tools/sabotage.py tools/look_results.py
+          .github/fixtures/ansible-gated-apply/ansible/roles/fixture_config/module_utils/fixture_util.py
+
+      - name: mypy over the typed Python set
+        run: >-
+          mypy --config-file mypy.ini
+          tools/sabotage_proof tools/sabotage.py tools/look_results.py
+          .github/fixtures/ansible-gated-apply/ansible/roles/fixture_config/module_utils/fixture_util.py
+
+      - name: shellcheck
+        run: pre-commit run shellcheck --all-files
+
+      - name: yamllint
+        run: pre-commit run yamllint --all-files
+
+      - name: prettier
+        run: pre-commit run prettier --all-files
+
+      - name: eslint
+        run: pre-commit run eslint --all-files
+
+      - name: gitleaks
+        run: pre-commit run gitleaks --all-files
