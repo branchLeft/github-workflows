@@ -84,9 +84,9 @@ lint_classify_files() {
   mv "$TMPDIR_LINT/md.exists" "$TMPDIR_LINT/md"
   mv "$TMPDIR_LINT/code.exists" "$TMPDIR_LINT/code"
   mv "$TMPDIR_LINT/html.exists" "$TMPDIR_LINT/html"
-  MD_FILES="$TMPDIR_LINT/md"
-  CODE_FILES="$TMPDIR_LINT/code"
-  HTML_FILES="$TMPDIR_LINT/html"
+  export MD_FILES="$TMPDIR_LINT/md"
+  export CODE_FILES="$TMPDIR_LINT/code"
+  export HTML_FILES="$TMPDIR_LINT/html"
 }
 
 # ---------------------------------------------------------------------------

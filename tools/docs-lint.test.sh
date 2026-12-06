@@ -24,6 +24,7 @@ FAIL=0
 DL009_EXCEPT_LIVE=$(
   cd "$WORK" || exit 2
   set --
+  # shellcheck source=docs-lint.sh
   DOCS_LINT_SOURCE_ONLY=1 source "$LINT" >/dev/null 2>&1
   printf '%s' "$DL009_EXCEPT"
 )
@@ -90,6 +91,7 @@ assert_blank() {
   got=$(
     cd "$WORK" || exit 2
     set --
+    # shellcheck source=docs-lint.sh
     DOCS_LINT_SOURCE_ONLY=1 source "$LINT" >/dev/null 2>&1
     blank_spans "$text" "$except"
   )

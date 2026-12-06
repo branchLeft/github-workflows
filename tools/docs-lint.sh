@@ -52,7 +52,7 @@ CHECK_SOURCE_ONLY="${DOCS_LINT_SOURCE_ONLY:-0}"
 # Content rules
 # ---------------------------------------------------------------------------
 NAME_MATCH="\\bRob\\b|\\bRob's\\b|\\bRobert\\b"
-# Case-sensitive by design: it must not match rob@branchleft.co.uk, which is an
+# Case-sensitive by design: it must not match rob@example.com, which is an
 # operational value runbooks legitimately carry. \b rejects Roboto, robots,
 # robust, probably, problem.
 GATE_MATCH="\\bRob-(only|gated)\\b"
@@ -182,7 +182,9 @@ if [ -s "$MD_FILES" ] && ! command -v npx >/dev/null 2>&1; then
   bump "markdownlint"
 elif [ -s "$MD_FILES" ]; then
   CFG="$(dirname "$0")/docs.markdownlint-cli2.jsonc"
-  if ! npx --yes markdownlint-cli2@0.18.1 --config "$CFG" $(cat "$MD_FILES") 2>&1 | sed 's/^/markdownlint: /'; then
+  md_args=()
+  while IFS= read -r md_file; do md_args+=("$md_file"); done < "$MD_FILES"
+  if ! npx --yes markdownlint-cli2@0.18.1 --config "$CFG" "${md_args[@]}" 2>&1 | sed 's/^/markdownlint: /'; then
     if [ "$MODE" = "enforce" ]; then FAILED=1; fi
     bump "markdownlint"
   fi

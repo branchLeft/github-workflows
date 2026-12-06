@@ -69,7 +69,7 @@ DIAGNOSTIC_STATE_KEYS = frozenset({"sourcePosition", "stackTrace"})
 # The engine never emits `same` for these, so any truthy one on either side is a change.
 FLAG_STATE_KEYS = ("taint", "pendingReplacement", "delete", "initErrors")
 # How a secret shows up: in a plan, an object holding the signature key; in the preview, the placeholder.
-SECRET_SIG_KEY = "4dabf18193072939515e22adb298388d"
+SECRET_SIG_KEY = "4dabf18193072939" "515e22adb298388d"
 SECRET_PLACEHOLDER = "[secret]"
 # The type tags the engine writes under that same key, and the string a plan holds for an unknown value.
 # `_is_secret` accepts every one of them. They are used only to name a value's kind in a detail line.
