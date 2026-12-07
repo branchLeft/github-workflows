@@ -59,7 +59,25 @@ SAMPLES: tuple[Sample, ...] = (
     _owned(".github/workflows/ansible-gated-step.yml", "criterion 3, deploy gate"),
     _owned(".github/workflows/nightly-image-rescan.yml", "criterion 3, reusable SEC-6 gate"),
     _owned(".github/actions/spend-gate/spend-gate.py", "criterion 3"),
-    _owned("sub/.github/actions/a/b.py", "criterion 3"),
+    _released("sub/.github/actions/a/b.py", "released: a nested path is no action of this repo"),
+    _owned(".github/actions/spend-gate/action.yml", "barrier: composite action"),
+    _owned(".github/actions/verify-tag-signer/verify-tag-signer.py", "barrier: signature check script"),
+    _owned(".github/actions/attest-and-verify-image/verify-image-attestation.sh", "barrier: attestation check"),
+    _owned(".github/actions/attest-and-verify-image/prove-wrong-identity-rejected.sh", "barrier: run by the action"),
+    _owned(".github/actions/ssh-check-hosts/host_output_scan.py", "barrier: secret scan of host output"),
+    _owned(".github/actions/image-scan/grype-config.yaml", "barrier: scanner settings"),
+    _owned(".github/actions/image-scan/syft-config.yaml", "barrier: scanner settings"),
+    _owned(".github/actions/image-scan/tool-pins.json", "barrier: scanner checksums, owner's when unsure"),
+    _released(".github/actions/spend-gate/fixtures/preview-no-changes.json", "released: gate fixture"),
+    _released(".github/actions/assert-environment-gated/fixtures/stub-gh.sh", "released: gate fixture"),
+    _released(".github/actions/spend-gate/test_spend_gate.py", "released: gate test"),
+    _released(".github/actions/attest-and-verify-image/test-verify-image-attestation.sh", "released: gate test"),
+    _released(".github/actions/attest-and-verify-image/action.test.js", "released: gate test"),
+    _released(".github/actions/spend-gate/spend-gate.md", "released: engineering doc"),
+    _released(".github/actions/spend-gate/spend-gate.comments.md", "released: engineering doc"),
+    _released(".github/actions/attest-and-verify-image/README.md", "released: engineering doc"),
+    _released(".github/actions/_testing/script_import.py", "released: test helper"),
+    _released(".github/actions/image-scan/report-images.txt", "released: manual report list"),
     _owned(".github/CODEOWNERS", "criterion 1, shared line"),
     _released(".github/workflows/spend-gate-self.yml", "released: self-test, not required"),
     _released(".github/workflows/opv-lint-self.yml", "released: self-test, not required"),
@@ -77,14 +95,32 @@ SAMPLES: tuple[Sample, ...] = (
     _owned("x/CODEOWNERS", "criterion 1"),
     _owned("x/ruleset.json", "criterion 1"),
     _owned("x/branch-protection.json", "criterion 1"),
-    _released("tools/docs-lint.test.sh", "dropped: lint tool, test or doc"),
-    _released("tools/docs-lint-workflow.test.sh", "dropped: lint tool, test or doc"),
-    _released("tools/docs-lint.sh", "dropped: lint tool, test or doc"),
-    _released("tools/sabotage.py", "dropped: lint tool, test or doc"),
-    _released("tools/resolve-pinned-ref.sh", "dropped: lint tool, test or doc"),
-    _released("tools/test_ansible_gated_apply.py", "dropped: lint tool, test or doc"),
-    _released("tools/test_codeowners.py", "dropped: lint tool, test or doc"),
-    _released("tools/test_codeowners.md", "dropped: lint tool, test or doc"),
+    _owned("tools/docs-lint.sh", "barrier: the docs-lint gate other repos run"),
+    _owned("tools/opv-lint.sh", "barrier: the opv-lint gate other repos run"),
+    _owned("tools/lint-common.sh", "barrier: machinery of both lint gates"),
+    _owned("tools/docs.markdownlint-cli2.jsonc", "barrier: rule settings of the docs-lint gate"),
+    _owned("tools/lint-node/run.sh", "barrier: runs the lint tools"),
+    _owned("tools/pr_hygiene.py", "barrier: the pull request hygiene checks"),
+    _owned("tools/release_gate.py", "barrier: the release fragment gate"),
+    _owned("tools/release_fragments.py", "barrier: release fragment rules"),
+    _owned("tools/release_next.py", "barrier: runs with the release App key"),
+    _owned("tools/release_commit.py", "barrier: runs with the release App key"),
+    _released("tools/docs-lint.test.sh", "released: gate test"),
+    _released("tools/opv-lint.test.sh", "released: gate test"),
+    _released("tools/docs-lint-workflow.test.sh", "released: gate test"),
+    _released("tools/test_release_gate.py", "released: gate test"),
+    _released("tools/test_pr_hygiene.py", "released: gate test"),
+    _released("tools/sabotage.py", "released: test tool"),
+    _released("tools/resolve-pinned-ref.sh", "released: reference copy of an inlined body, a test keeps it equal"),
+    _released("tools/lint-node/package-lock.json", "released: lockfile"),
+    _released("tools/lint-node/package.json", "released: version pins"),
+    _released("tools/lint-requirements.txt", "released: version pins"),
+    _released("tools/docs-lint.comments.md", "released: engineering doc"),
+    _released("tools/test_ansible_gated_apply.py", "released: gate test"),
+    _released("tools/test_codeowners.py", "released: gate test"),
+    _released("tools/test_codeowners.md", "released: engineering doc"),
+    _released(".release/README.md", "released: engineering doc"),
+    _released(".release/some-change.md", "released: a release fragment"),
     _owned(".pre-commit-hooks.yaml", "criterion 1"),
     _owned(".opv-lintignore", "criterion 1"),
     _owned(".docs-lintignore", "criterion 1"),
@@ -92,7 +128,17 @@ SAMPLES: tuple[Sample, ...] = (
     _owned(".standardsignore", "criterion 1"),
     _owned(".standards-db-tooling", "criterion 1"),
     _owned("keys/allowed_signers", "criterion 2"),
-    _owned("ansible/trust/host.txt", "criterion 2"),
+    _released("ansible/trust/host.txt", "released: this repo holds no trust directory"),
+    _owned("CLAUDE.md", "agent instructions"),
+    _owned("sub/CLAUDE.md", "agent instructions"),
+    _owned(".claude/settings.json", "agent instructions"),
+    _owned(".github/workflows/pr-hygiene.yml", "barrier: reusable hygiene checks"),
+    _released(".github/workflows/lint-self.yml", "released: lint-only"),
+    _released(".github/workflows/kics-self.yml", "released: lint-only"),
+    _released(".github/workflows/attest-and-verify-image-ci.yml", "released: gate test"),
+    _released(".github/workflows/ansible-gated-step.md", "released: engineering doc"),
+    _released(".github/fixtures/ansible-gated-apply/README.md", "released: gate fixture"),
+    _released(".yamllint.yml", "released: lint settings of this repo"),
     _released(".npmrc", "released: no guard"),
     _released("Pulumi.prod.yaml", "released: no guard"),
     _released("ansible/library/x.py", "released: no guard"),
@@ -185,8 +231,10 @@ def structural_problems(lines: Sequence[str]) -> list[str]:
     for entry in entries:
         if entry.pattern in CATCH_ALL_PATTERNS:
             problems.append(f"catch-all line: {entry.pattern}")
-        if entry.owners != (OWNER,):
-            problems.append(f"line {entry.pattern} must have exactly the owner team")
+        if entry.owners not in ((OWNER,), ()):
+            problems.append(f"line {entry.pattern} must name exactly the owner team or no owner")
+        if not entry.owners and entry.pattern in SHARED_SET:
+            problems.append(f"shared line {entry.pattern} must name the owner team")
     if re.search(r"#\d+", "\n".join(lines)):
         problems.append("a work-item reference (#<digits>) appears in the file")
     tail = entries[-len(SHARED_SET):]
@@ -213,6 +261,8 @@ ROOT = Path(__file__).resolve().parent.parent
 def hold_reasons(text: str, is_action: bool) -> list[str]:
     """Why a workflow or action file stays owned, read from its own text."""
     out: list[str] = []
+    if re.search(r"^\s+workflow_call:", text, re.M) or re.search(r"^on:.*\bworkflow_call\b", text, re.M):
+        out.append("reusable workflow")
     if (
         re.search(r"(?<![\w-])secrets\.(?!GITHUB_TOKEN\b)[A-Za-z_]", text)
         or re.search(r"(?<![\w-])secrets\[", text)

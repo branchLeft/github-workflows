@@ -1,70 +1,109 @@
-# The owner is a required reviewer only for what is truly the owner's:
-#   - workflows and actions that enforce a required check or gate a deploy
-#   - this file, and ruleset or branch-protection payloads
-#   - trust roots: the signer list and the SSH trust directory, the published
-#     pre-commit hook definitions every other repo runs, the licence text
-#   - scan and standards exemptions that switch a check off for a path
-#   - the README, which the owner writes
-# Everything else (the other workflows, Dependabot settings, the lint tools and
-# their tests, engineering docs) merges on the reviewer App's approval and green
-# CI. There is deliberately no catch-all line and no line for all of /.github/.
+# The owner is a required reviewer only for what defines a barrier on agents, and
+# for the owner's own prose. Everything else merges on the reviewer App's approval
+# and green CI.
+#   - A barrier judges or limits what agents merge, build, apply or publish: this
+#     file, ruleset payloads, every reusable workflow and composite action another
+#     repo calls to judge a merge, an image, an apply or a publish (with the
+#     scripts and settings they run), this repo's release workflows and required
+#     checks, files that switch a check off or lower it, trust roots, and the
+#     instructions agents are given.
+#   - The owner's own prose: the README and the licence.
+#   - Not the owner's: the tests and fixtures of a gate, lint-only and convenience
+#     workflows, engineering docs, release fragments, lockfiles and version pins.
+# There is deliberately no catch-all line and no line for all of /.github/.
 #
-# GitHub applies the LAST matching line. The seven shared lines at the end come
-# from the standards template and stay last, byte for byte, so the standards
-# sync check passes.
+# GitHub applies the LAST matching line, and a line with no owner removes the
+# owner from what it matches. So a directory the owner holds is followed by
+# owner-less lines for its tests, fixtures and docs. The seven shared lines at the
+# end come from the standards template and stay last, byte for byte, so the
+# standards sync check passes.
 #
 # Matching is case-sensitive and has no character classes.
 
-# Workflows and actions that enforce a check or gate a deploy. docs-lint-self.yml
-# emits the one required check here ("docs-lint"); the reusable workflows are
-# what the other repos' required checks and gated applies call (docs lint, opv
-# lint, image scan, the nightly rescan that applies the same critical-and-high gate
-# to a live image, the gated apply and the gated step); every action is gate code.
-# standards.yml and docs-lint.yml come from the shared lines at the end. The drift
-# check holds secrets and a write permission, and three self-tests carry an
-# environment, so those four stay owned. pr-hygiene.yml enforces two required
-# checks and declares a secret, so it is owned too. The other self-test workflows, the scan
-# report and Dependabot settings are released: nothing requires them and none
-# gates a deploy.
-/.github/workflows/ansible-drift-check.yml     @branchLeft/branchleft-admin
-/.github/workflows/ansible-gated-apply-self.yml @branchLeft/branchleft-admin
-/.github/workflows/assert-environment-gated-self.yml @branchLeft/branchleft-admin
-/.github/workflows/ssh-check-hosts-self.yml    @branchLeft/branchleft-admin
-/.github/workflows/docs-lint-self.yml          @branchLeft/branchleft-admin
-/.github/workflows/opv-lint.yml                @branchLeft/branchleft-admin
-/.github/workflows/image-scan.yml              @branchLeft/branchleft-admin
-/.github/workflows/nightly-image-rescan.yml     @branchLeft/branchleft-admin
-/.github/workflows/ansible-gated-apply.yml     @branchLeft/branchleft-admin
-/.github/workflows/ansible-gated-step.yml      @branchLeft/branchleft-admin
-/.github/workflows/pr-hygiene.yml              @branchLeft/branchleft-admin
-# The release workflow opens the release pull request with a write permission, and
-# the self-test workflow runs the fragment gate.
-/.github/workflows/release.yml                 @branchLeft/branchleft-admin
-/.github/workflows/release-gate-self.yml       @branchLeft/branchleft-admin
-# Only a release pull request changes the changelog (a change pull request adds a
-# release fragment instead), so owning it makes the release an owner merge.
-/CHANGELOG.md                                  @branchLeft/branchleft-admin
-**/.github/actions/                            @branchLeft/branchleft-admin
-
-# CODEOWNERS wherever it lives, and ruleset or branch-protection payloads.
+# CODEOWNERS wherever it lives, and ruleset or branch-protection payloads: they
+# decide who must review what.
 **/CODEOWNERS                                  @branchLeft/branchleft-admin
 **/*ruleset*                                   @branchLeft/branchleft-admin
 **/*branch-protection*                         @branchLeft/branchleft-admin
 
-# Trust roots: the signer list that decides which release tags are trusted, the
-# trust directory the host-key checks read, the published hook definitions that
-# run the lint tools in every repo, and the licence text.
+# What agents are told and allowed to do.
+**/CLAUDE.md                                   @branchLeft/branchleft-admin
+/.claude/                                      @branchLeft/branchleft-admin
+
+# Trust roots: the signer list that decides which release tags are trusted, and
+# the published hook definitions that run the lint gates in every repo.
 **/allowed_signers                             @branchLeft/branchleft-admin
-/ansible/trust/                                @branchLeft/branchleft-admin
 /.pre-commit-hooks.yaml                        @branchLeft/branchleft-admin
-/LICENSE                                       @branchLeft/branchleft-admin
 
 # Scan exemptions: the file that switches the operational-value lint off for a
 # path.
 /.opv-lint*                                    @branchLeft/branchleft-admin
 
-# Human-facing prose the owner writes.
+# Reusable workflows that other repos call to judge a merge, an image, an apply
+# or a publish: docs lint and opv lint (required checks there), image scan and the
+# nightly rescan that applies the same critical-and-high gate to a live image, the
+# gated apply and gated step (they choose the deployment environment and run the
+# apply), the host drift check (it holds the host-check key), and the pull request
+# hygiene checks. standards.yml and docs-lint.yml come from the shared lines at
+# the end.
+/.github/workflows/ansible-gated-apply.yml     @branchLeft/branchleft-admin
+/.github/workflows/ansible-gated-step.yml      @branchLeft/branchleft-admin
+/.github/workflows/ansible-drift-check.yml     @branchLeft/branchleft-admin
+/.github/workflows/opv-lint.yml                @branchLeft/branchleft-admin
+/.github/workflows/image-scan.yml              @branchLeft/branchleft-admin
+/.github/workflows/nightly-image-rescan.yml    @branchLeft/branchleft-admin
+/.github/workflows/pr-hygiene.yml              @branchLeft/branchleft-admin
+
+# This repo's own release workflows: the release workflow opens the release pull
+# request with a write permission and an App key, and the self-test workflow runs
+# the fragment gate. Only a release pull request changes the changelog (a change
+# pull request adds a release fragment instead), so owning it makes a release an
+# owner merge.
+/.github/workflows/release.yml                 @branchLeft/branchleft-admin
+/.github/workflows/release-gate-self.yml       @branchLeft/branchleft-admin
+/CHANGELOG.md                                  @branchLeft/branchleft-admin
+
+# Self-test workflows that run with an environment, which reaches its secrets, and
+# the one that emits the docs-lint check. Every other self-test workflow only runs
+# a gate's tests and is not listed.
+/.github/workflows/ansible-gated-apply-self.yml @branchLeft/branchleft-admin
+/.github/workflows/assert-environment-gated-self.yml @branchLeft/branchleft-admin
+/.github/workflows/ssh-check-hosts-self.yml    @branchLeft/branchleft-admin
+/.github/workflows/docs-lint-self.yml          @branchLeft/branchleft-admin
+
+# Composite actions: every one judges something a caller's merge, apply or publish
+# depends on (spend gate, delete guard, gated-apply checks, image scan, attestation
+# and signature checks, host check), and the scripts and scanner settings beside
+# each action.yml are what they run.
+/.github/actions/                              @branchLeft/branchleft-admin
+# Released again: the tests, fixtures, test helpers and prose of a gate are the
+# agents', and so is the list of images the manual scan report reads.
+/.github/actions/**/fixtures/
+/.github/actions/**/test_*
+/.github/actions/**/test-*
+/.github/actions/**/*.test.js
+/.github/actions/**/*.md
+/.github/actions/_testing/
+/.github/actions/image-scan/report-images.txt
+
+# The scripts and settings that the owned reusable workflows run from a checkout
+# of this repo: the two lint gates and their shared machinery, the pull request
+# hygiene checks, and the release tools that run with the release App key. Their
+# tests, rule prose, lockfiles and version pins stay the agents'.
+/tools/docs-lint.sh                            @branchLeft/branchleft-admin
+/tools/opv-lint.sh                             @branchLeft/branchleft-admin
+/tools/lint-common.sh                          @branchLeft/branchleft-admin
+/tools/docs.markdownlint-cli2.jsonc            @branchLeft/branchleft-admin
+/tools/lint-node/run.sh                        @branchLeft/branchleft-admin
+/tools/pr_hygiene.py                           @branchLeft/branchleft-admin
+/tools/release_gate.py                         @branchLeft/branchleft-admin
+/tools/release_fragments.py                    @branchLeft/branchleft-admin
+/tools/release_next.py                         @branchLeft/branchleft-admin
+/tools/release_commit.py                       @branchLeft/branchleft-admin
+
+# Human-facing prose the owner writes: the README and the licence text.
 /README.md                                     @branchLeft/branchleft-admin
+/LICENSE                                       @branchLeft/branchleft-admin
 
 # The shared set from the standards template. Keep these lines last.
 /.standardsignore        @branchLeft/branchleft-admin
