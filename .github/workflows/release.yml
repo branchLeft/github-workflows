@@ -56,18 +56,11 @@ jobs:
           version=$(python3 tools/release_next.py --version)
           echo "version=$version" >> "$GITHUB_OUTPUT"
 
-      - name: Rebuild the release branch from main
+      - name: Apply the release to the working copy
         if: steps.next.outputs.version != ''
-        env:
-          VERSION: ${{ steps.next.outputs.version }}
         run: |
           set -euo pipefail
           python3 tools/release_next.py --apply
-          git checkout -B "$RELEASE_BRANCH"
-          git add -A
-          git -c user.name="$RELEASE_AUTHOR" \
-            -c user.email="$RELEASE_AUTHOR@users.noreply.github.com" \
-            commit -m "Release $VERSION"
 
       - name: Mint the App token
         id: app
@@ -79,17 +72,26 @@ jobs:
           permission-contents: write
           permission-pull-requests: write
 
-      - name: Push the release branch and open or update the pull request
+      - name: Commit the release branch through the API
         if: steps.next.outputs.version != ''
         env:
-          APP_TOKEN: ${{ steps.app.outputs.token }}
+          GH_TOKEN: ${{ steps.app.outputs.token }}
           VERSION: ${{ steps.next.outputs.version }}
           REPOSITORY: ${{ github.repository }}
         run: |
           set -euo pipefail
-          git push --force \
-            "https://x-access-token:${APP_TOKEN}@github.com/${REPOSITORY}.git" \
-            "$RELEASE_BRANCH"
+          # The API commit is signed by GitHub; a local git commit is not, and
+          # the ruleset refuses it. The commit is made on top of main's HEAD.
+          python3 tools/release_commit.py --repo "$REPOSITORY" \
+            --branch "$RELEASE_BRANCH" --message "Release $VERSION"
+
+      - name: Open or update the pull request
+        if: steps.next.outputs.version != ''
+        env:
+          APP_TOKEN: ${{ steps.app.outputs.token }}
+          VERSION: ${{ steps.next.outputs.version }}
+        run: |
+          set -euo pipefail
           {
             echo "Opened by the release workflow from the pending fragments on main. Merging it does not tag."
             echo

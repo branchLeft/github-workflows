@@ -93,7 +93,8 @@ def apply(root: Path, release: Release) -> None:
     if not title.startswith("# "):
         title, body = "# Changelog", existing
     entry = changelog_entry(release)
-    target.write_text(f"{title}\n\n{entry}\n{body.lstrip(chr(10))}", encoding="utf-8")
+    text = f"{title}\n\n{entry}\n{body.lstrip(chr(10))}"
+    target.write_text(text.rstrip("\n") + "\n", encoding="utf-8")
     for path in (root / FRAGMENT_DIR).glob("*.md"):
         if is_fragment_path(path.relative_to(root).as_posix()):
             path.unlink()
