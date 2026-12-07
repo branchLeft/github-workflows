@@ -748,13 +748,15 @@
               "JUMP_HOST": "${{ secrets.ssh_jump_host }}",
               "JUMP_KEY": "${{ secrets.ssh_jump_key }}",
               "KNOWN_HOSTS": "${{ secrets.ssh_known_hosts }}",
+              "PUSH_DELIVERY": "${{ secrets.ssh_push_delivery }}",
+              "PUSH_DELIVERY_NAME": "${{ inputs.push-delivery-name }}",
               "PUSH_HOSTS": "${{ secrets.ssh_push_hosts }}",
               "PUSH_PLAYBOOK": "${{ inputs.push-playbook }}",
               "SHA": "${{ needs.plan.outputs.sha }}",
               "SSH_KEY": "${{ secrets.ssh_apply_key }}"
             },
             "name": "Apply on each host, then run it again to prove nothing is left to change",
-            "run-sha256": "522b67ea7ab748df2ceac4e770ebae9a0ddfc30c65a2c1f6cc3e7861d14d9f89"
+            "run-sha256": "8cd7a8e6fc4f158a4cedf1794d5e72cebdb331dc79d283749380d0ed4fdd04dd"
           }
         ],
         "timeout-minutes": "${{ inputs.apply-timeout-minutes }}"
@@ -1224,6 +1226,12 @@
             "required": false,
             "type": "string"
           },
+          "push-delivery-name": {
+            "default": "",
+            "description": "With the ssh_push_delivery secret, the name the receiver of a pushed host files its value under: letters, digits and dash. Ignored when that secret is empty.",
+            "required": false,
+            "type": "string"
+          },
           "push-dry-run-stub": {
             "default": "",
             "description": "With dry-run and ssh_push_hosts, the executable, relative to working-directory, that stands in for the receiver of a pushed host. It receives the destination, the mode, the commit and the playbook, and the bundle on standard input.",
@@ -1322,6 +1330,10 @@
           },
           "ssh_known_hosts": {
             "description": "The known_hosts lines of the hosts. Store it as a secret of the plan environment and of the deployment environment, or pass it from the caller.",
+            "required": false
+          },
+          "ssh_push_delivery": {
+            "description": "Optional: one value the apply job sends each pushed host on standard input, in front of the bundle, under push-delivery-name. 1 to 4096 printable ASCII characters with no space; trailing line ends are dropped. Store it as a secret of the deployment environment, under this name. The plan and the drift check never read it. Empty (the default) sends the bundle alone. The host's receiver must understand it before the secret is set.",
             "required": false
           },
           "ssh_push_hosts": {

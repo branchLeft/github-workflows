@@ -831,6 +831,8 @@ class StructureTests(unittest.TestCase):
                 "JUMP2_HOSTS": "${{ secrets.ssh_jump2_hosts }}",
                 "PUSH_HOSTS": "${{ secrets.ssh_push_hosts }}",
                 "PUSH_PLAYBOOK": "${{ inputs.push-playbook }}",
+                "PUSH_DELIVERY": "${{ secrets.ssh_push_delivery }}",
+                "PUSH_DELIVERY_NAME": "${{ inputs.push-delivery-name }}",
                 "CONTINUE_PAST_FAILED_APPLY": "${{ inputs.continue-past-failed-apply }}",
                 "FAILED_TASKS": "${{ needs.plan.outputs.failed_tasks }}",
             }),
@@ -2531,6 +2533,8 @@ def apply_env(**changes: str) -> dict[str, str]:
         "JUMP2_HOSTS": "",
         "PUSH_HOSTS": "",
         "PUSH_PLAYBOOK": "",
+        "PUSH_DELIVERY": "",
+        "PUSH_DELIVERY_NAME": "",
         "CONTINUE_PAST_FAILED_APPLY": "false",
         "FAILED_TASKS": "",
     }
@@ -7846,6 +7850,59 @@ class PushApplyTests(unittest.TestCase):
         for line in sandbox.ssh_log():
             self.assertNotRegex(line.rsplit(" -- ", 1)[1], r"fetch|pull|git")
         self.assertNotIn(HOST_TWO, result.log + result.summary)
+
+    def test_a_delivery_goes_to_the_pushed_host_alone_in_front_of_the_bundle_and_into_no_argument_log_or_file(self) -> None:
+        for sent, value in (("stand-in-value", "stand-in-value"), ("other~!value\r\n\n", "other~!value")):
+            with self.subTest(value=value):
+                sandbox = push_sandbox(self)
+                self.pushed_host(sandbox, (10, PUSH_APPLIED, ""), (0, PUSH_UNCHANGED, ""))
+                result = self.apply(sandbox, PUSH_DELIVERY=sent, PUSH_DELIVERY_NAME="demo-file")
+                self.assertEqual(result.code, 0, result.log)
+                header = f"# branchleft delivery v1 demo-file {len(value)}\n{value}\n".encode()
+                for run in (1, 2):
+                    received = stdin_of(sandbox, HOST_TWO, run)
+                    self.assertEqual(received[: len(header)], header, run)
+                    self.assertEqual(self.ws.read_bundle(received[len(header) :], self), 3, run)
+                    self.assertEqual(stdin_of(sandbox, HOST_ONE, run), b"", run)
+                self.assertNotIn(value, result.log + result.summary + "".join(sandbox.ssh_log()))
+                for path in sandbox.temp.rglob("*"):
+                    if path.is_file():
+                        self.assertNotIn(value.encode(), path.read_bytes(), str(path))
+
+    def test_an_empty_delivery_sends_the_bundle_alone_whatever_the_name(self) -> None:
+        for empty in ("", "\n", "\r\n"):
+            with self.subTest(empty=empty):
+                sandbox = push_sandbox(self)
+                self.pushed_host(sandbox, (10, PUSH_APPLIED, ""), (0, PUSH_UNCHANGED, ""))
+                result = self.apply(sandbox, PUSH_DELIVERY=empty, PUSH_DELIVERY_NAME="demo-file")
+                self.assertEqual(result.code, 0, result.log)
+                self.assertEqual(self.ws.read_bundle(stdin_of(sandbox, HOST_TWO), self), 3)
+
+    def test_a_delivery_with_a_space_a_second_line_or_no_name_is_refused_before_any_host_and_never_printed(self) -> None:
+        cases = {
+            "a space": ("stand-in value", "demo-file"),
+            "two lines": ("stand-in\nvalue", "demo-file"),
+            "not ascii": ("stand-in-\u00e9value", "demo-file"),
+            "too long": ("stand-in-value" * 400, "demo-file"),
+            "no name": ("stand-in-value", ""),
+            "a path as a name": ("stand-in-value", "../x"),
+        }
+        for case, (value, name) in cases.items():
+            with self.subTest(case=case):
+                sandbox = push_sandbox(self)
+                self.pushed_host(sandbox, (10, PUSH_APPLIED, ""), (0, PUSH_UNCHANGED, ""))
+                result = self.apply(sandbox, PUSH_DELIVERY=value, PUSH_DELIVERY_NAME=name)
+                self.assertNotEqual(result.code, 0, result.log)
+                self.assertIn("ssh_push_delivery", result.log)
+                self.assertNotIn("stand-in", result.log + result.summary)
+                self.assertEqual(sandbox.ssh_log(), [])
+
+    def test_only_the_apply_step_reads_the_delivery_secret(self) -> None:
+        text = WORKFLOW.read_text()
+        self.assertEqual(text.count("secrets.ssh_push_delivery"), 1)
+        self.assertIn("secrets.ssh_push_delivery", find_step_named("apply", "Apply on each host")["env"]["PUSH_DELIVERY"])
+        for path in (ACTION, DRIFT_WORKFLOW):
+            self.assertNotIn("push_delivery", path.read_text())
 
     def test_a_pushed_host_that_answers_with_the_line_of_the_pull_trigger_is_refused(self) -> None:
         sandbox = push_sandbox(self)
