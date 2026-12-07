@@ -26,7 +26,7 @@ APP_ID = "app-id: ${{ vars.RELEASE_APP_ID }}"
 APP_KEY = "private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}"
 AUTHOR = "RELEASE_AUTHOR: branchleft-release[bot]"
 CHECKOUT_FLAG = "persist-credentials: false"
-COMMIT_NAME = 'user.name="$RELEASE_AUTHOR"'
+COMMIT = "python3 tools/release_commit.py"
 
 
 def problems(text: str) -> list[str]:
@@ -40,8 +40,10 @@ def problems(text: str) -> list[str]:
         found.append("the App key is not the release-pr secret RELEASE_APP_PRIVATE_KEY")
     if AUTHOR not in text:
         found.append("RELEASE_AUTHOR is not branchleft-release[bot]")
-    if COMMIT_NAME not in text:
-        found.append("the release commit does not use RELEASE_AUTHOR")
+    if COMMIT not in text:
+        found.append("the release commit is not made through the API by tools/release_commit.py")
+    if "git push --force" in text:
+        found.append("the release branch is pushed with git, so its commit is unsigned")
     if CHECKOUT_FLAG not in text:
         found.append("the checkout stores a credential")
     if "AGENT_APP" in text or "branchleft-agent" in text:
@@ -65,7 +67,8 @@ CASES = [
     Case("agents' App id", APP_ID, "app-id: ${{ vars.AGENT_APP_ID }}", "RELEASE_APP_ID"),
     Case("agents' App key", APP_KEY, "private-key: ${{ secrets.AGENT_APP_PRIVATE_KEY }}", "RELEASE_APP_PRIVATE_KEY"),
     Case("agents' App author", AUTHOR, "RELEASE_AUTHOR: branchleft-agent[bot]", "RELEASE_AUTHOR is not"),
-    Case("commit under another name", COMMIT_NAME, 'user.name="github-actions[bot]"', "does not use RELEASE_AUTHOR"),
+    Case("commit made locally", COMMIT, "git commit -m", "through the API"),
+    Case("branch pushed with git", "            --branch \"$RELEASE_BRANCH\"", "            --branch \"$RELEASE_BRANCH\"\n          git push --force origin HEAD", "pushed with git"),
     Case("checkout keeps its credential", CHECKOUT_FLAG, "persist-credentials: true", "stores a credential"),
     Case("a stray agent App name", "name: release\n", "name: release\n# branchleft-agent\n", "still named"),
 ]
