@@ -45,7 +45,7 @@ on:
         default: "true"
     secrets:
       issues_read_token:
-        description: "A token that reads branchLeft/workspace issues, for names-issue outside the workspace"
+        description: "Optional. A token that reads branchLeft/workspace issues; with it names-issue also checks the named issue exists, without it names-issue checks the trailer's form only"
         required: false
 
 # Nothing at the top level; each job asks for the one permission it uses.
@@ -99,6 +99,7 @@ jobs:
           path: .pr-hygiene
           persist-credentials: false
 
+      # With no secret the tool checks the trailer's form only and says so.
       - name: Check that the pull request names a workspace issue
         if: github.event_name != 'merge_group'
         env:

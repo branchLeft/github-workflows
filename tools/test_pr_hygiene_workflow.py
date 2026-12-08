@@ -60,7 +60,7 @@ def resolve(env: Dict[str, str], inputs: Dict[str, str],
         if expression == "github.token":
             return "tok"
         if expression == "secrets.issues_read_token":
-            return ""
+            return (overrides or {}).get("issues_read_token", "")
         if expression.startswith("inputs."):
             return values[expression[len("inputs."):]]
         raise AssertionError("an expression this test cannot resolve: " + expression)
@@ -115,11 +115,25 @@ class EndToEnd(cli.Cli):
         check, env, _ = check_step(job, self.text)
         return self.run_cli(api, check, env=resolve(env, inputs_of(self.text), overrides))
 
-    def test_names_issue_passes_on_a_named_workspace_issue(self) -> None:
+    def test_names_issue_with_no_secret_passes_on_form_alone(self) -> None:
         with self.api() as api:
-            api.routes["/repos/branchLeft/workspace/issues/1"] = {"number": 1}
             code, out = self.run_job(api, "names-issue")
         self.assertEqual(code, 0, out)
+        self.assertIn("form only: existence not checked (no token)", out)
+        self.assertFalse([p for p, _ in api.requests if "/issues/" in p])
+
+    def test_names_issue_with_the_secret_reads_the_issue(self) -> None:
+        with self.api() as api:
+            api.routes["/repos/branchLeft/workspace/issues/1"] = {"number": 1}
+            code, out = self.run_job(api, "names-issue", {"issues_read_token": "issues-tok"})
+        self.assertEqual(code, 0, out)
+        self.assertNotIn("form only", out)
+        self.assertIn(("/repos/branchLeft/workspace/issues/1", "Bearer issues-tok"), api.requests)
+
+    def test_names_issue_with_the_secret_and_no_such_issue_is_refused(self) -> None:
+        with self.api() as api:
+            code, _ = self.run_job(api, "names-issue", {"issues_read_token": "issues-tok"})
+        self.assertEqual(code, 2)
 
     def test_owner_decision_label_fails_on_a_default_label_and_passes_without(self) -> None:
         with self.api(view=cli.pull_object(labels=["owner:decision"])) as api:

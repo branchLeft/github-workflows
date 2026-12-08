@@ -22,7 +22,7 @@ WORKFLOW = TOOLS.parent / ".github" / "workflows" / "pr-hygiene.yml"
 DOC = TOOLS / "pr-hygiene.md"
 SOURCES = ("pr_hygiene.py", "pr_hygiene_markers.py", "pr_hygiene_review.py")
 TEST_MODULES = ("test_pr_hygiene", "test_pr_hygiene_review", "test_pr_hygiene_markers",
-                "test_pr_hygiene_cli", "test_pr_hygiene_workflow")
+                "test_pr_hygiene_cli", "test_pr_hygiene_workflow", "test_pr_hygiene_ties")
 JOBS = ("names-issue", "owner-decision-label", "reviewer-approval", "no-inline-markers")
 BASE_REF = "ref: ${{ github.event.pull_request.base.sha }}"
 HEAD_REF = "ref: ${{ github.event.pull_request.head.sha }}"
@@ -143,6 +143,49 @@ CASES = [
          "PR_HYGIENE_REVIEWER_BOT_ID: ${{ inputs.reviewer-bot-id }}",
          "PR_HYGIENE_REVIEWER_BOT_IDD: ${{ inputs.reviewer-bot-id }}",
          "test_the_bot_id_inputs_reach_the_tool"),
+    # names-issue with no token: the form check, and the grammar it stands on.
+    Case("the form check passes with no issue named", "pr_hygiene.py",
+         '        return Verdict("fail", NAMES_NO_ISSUE)\n    unread: List[int] = []',
+         '        return Verdict("pass", FORM_ONLY)\n    unread: List[int] = []',
+         "test_a_row_passes_exactly_when_it_names_a_workspace_issue"),
+    Case("the form-only pass no longer says existence was not checked", "pr_hygiene.py",
+         'FORM_ONLY = "form only: existence not checked (no token)"',
+         'FORM_ONLY = "checked"',
+         "test_the_passing_text_says_existence_was_not_checked"),
+    Case("no token falls back to the job's own token", "pr_hygiene.py",
+         'issues_token = env.get("ISSUES_READ_TOKEN", "").strip()',
+         'issues_token = env.get("ISSUES_READ_TOKEN", "").strip() or token',
+         "test_names_issue_without_a_token_passes_on_form_and_reads_no_issue"),
+    Case("the read-token secret wired to a misspelt variable", "pr-hygiene.yml",
+         "ISSUES_READ_TOKEN: ${{ secrets.issues_read_token }}",
+         "ISSUES_READ_TOKENN: ${{ secrets.issues_read_token }}",
+         "test_names_issue_with_the_secret_reads_the_issue"),
+    Case("grammar: the Refs verb dropped", "pr_hygiene.py",
+         "(?P<verb>refs?|close", "(?P<verb>close",
+         "test_a_row_passes_exactly_when_it_names_a_workspace_issue"),
+    Case("grammar: fenced text read as a trailer", "pr_hygiene.py",
+         'if fenced or line.lstrip().startswith(">") or _INDENTED.match(line):',
+         'if line.lstrip().startswith(">") or _INDENTED.match(line):',
+         "test_every_row_matches_the_workspace_parser"),
+    Case("grammar: quoted text read as a trailer", "pr_hygiene.py",
+         'if fenced or line.lstrip().startswith(">") or _INDENTED.match(line):',
+         "if fenced or _INDENTED.match(line):",
+         "test_every_row_matches_the_workspace_parser"),
+    Case("grammar: indented text read as a trailer", "pr_hygiene.py",
+         'if fenced or line.lstrip().startswith(">") or _INDENTED.match(line):',
+         'if fenced or line.lstrip().startswith(">"):',
+         "test_what_must_not_match"),
+    Case("grammar: back-ticked text read as a trailer", "pr_hygiene.py",
+         'line = _CODE_SPAN.sub(lambda c: "\\0" * len(c.group()), line)',
+         "line = line",
+         "test_every_row_matches_the_workspace_parser"),
+    Case("grammar: an issue URL no longer read", "pr_hygiene.py",
+         "/issues/(?P<un>\\d+))\"", "/issuez/(?P<un>\\d+))\"",
+         "test_qualified_bare_url_and_several_in_one_trailer"),
+    Case("grammar: a bare number read as the workspace's", "pr_hygiene.py",
+         'repo = m.group("r") or m.group("ur") or home',
+         'repo = m.group("r") or m.group("ur") or WORKSPACE',
+         "test_a_bare_reference_is_the_pull_requests_own_repo"),
 ]
 
 

@@ -48,6 +48,9 @@ NAMES_NO_ISSUE = (
     '"Closes branchLeft/workspace#N" on the last part.'
 )
 
+# What names-issue says when it passed on the trailer's form alone.
+FORM_ONLY = "form only: existence not checked (no token)"
+
 FetchJSON = Callable[[str, str], Optional[object]]
 FetchText = Callable[[str, str], Optional[str]]
 
@@ -146,15 +149,23 @@ def parse_ties(title: str, body: str, home: str) -> Tuple[List[str], List[str]]:
 # --- the two rules ----------------------------------------------------------
 
 def names_issue_verdict(author_login: str, author_type: str, title: str, body: str,
-                        repo: str, issue_exists: Callable[[int], Optional[bool]]) -> Verdict:
+                        repo: str,
+                        issue_exists: Optional[Callable[[int], Optional[bool]]]) -> Verdict:
     """Gate 9. `issue_exists` answers True for an issue, False for a pull request
-    or a different answer, and None when the answer cannot be read."""
+    or a different answer, and None when the answer cannot be read. With no
+    `issue_exists` (the caller supplied no token) only the form is checked: a
+    trailer naming a workspace issue passes, and the output says existence was not
+    checked."""
     if author_login == DEPENDABOT_LOGIN and author_type == "Bot":
         return Verdict("pass", "opened by Dependabot: it belongs to the week's dependency issue")
     home = (repo or "").partition("/")[2]
     refs, closes = parse_ties(title, body, home)
     named = sorted({int(key.partition("#")[2]) for key in refs + closes
                     if key.partition("#")[0] == WORKSPACE})
+    if issue_exists is None:
+        if named:
+            return Verdict("pass", "names %s/%s#%d; %s" % (ORG, WORKSPACE, named[0], FORM_ONLY))
+        return Verdict("fail", NAMES_NO_ISSUE)
     unread: List[int] = []
     for number in named:
         found = issue_exists(number)
@@ -580,7 +591,13 @@ def run_check(check: str, view: PullView, repo: str, number: int, token: str,
               env: Dict[str, str]) -> Verdict:
     """The verdict of `check` for pull request `number`, reading what it needs."""
     if check == "names-issue":
-        issues_token = env.get("ISSUES_READ_TOKEN") or token
+        # No stored token is the default: the workspace is private, so the job's own
+        # token cannot read its issues from another repository. Only a caller that
+        # passes `issues_read_token` gets the existence check.
+        issues_token = env.get("ISSUES_READ_TOKEN", "").strip()
+        if not issues_token:
+            return names_issue_verdict(view.author_login, view.author_type, view.title,
+                                       view.body, repo, None)
         return names_issue_verdict(
             view.author_login, view.author_type, view.title, view.body, repo,
             lambda n: workspace_issue_exists(n, issues_token))

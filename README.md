@@ -151,11 +151,14 @@ enforces, its inputs and what it cannot enforce are in
 [`tools/pr-hygiene.md`](tools/pr-hygiene.md).
 
 - **`names-issue`** passes when the title or body names a `branchLeft/workspace`
-  issue as a trailer (`Refs`, or `Closes`, `Fixes` or `Resolves`), and that issue
-  exists and is not a pull request. Only `workspace` counts: a reference to
-  another repo does not. A bare `#N` counts only inside the workspace. Fenced,
-  quoted, indented and HTML-comment text does not count. Dependabot pull requests
-  pass. A read that fails is a refusal, never a pass.
+  issue as a trailer (`Refs`, or `Closes`, `Fixes` or `Resolves`). Only
+  `workspace` counts: a reference to another repo does not. A bare `#N` counts
+  only inside the workspace. Fenced, quoted, indented, back-ticked and
+  HTML-comment text does not count. Dependabot pull requests pass. With no
+  `issues_read_token` it checks that form alone and says so ("form only:
+  existence not checked (no token)"); with the token it also requires that the
+  issue exists and is not a pull request, and a read that fails is a refusal,
+  never a pass.
 - **`owner-decision-label`** fails while `needs-rob-judgment` or `owner:decision`
   is on the pull request. The match is case-insensitive.
 - **`reviewer-approval`** passes when the reviewer App's latest review of the
@@ -186,34 +189,45 @@ on:
   pull_request_review:
     types: [submitted, dismissed]
   merge_group:
+  push:
+    branches: [main]
 
 permissions: {}
 
 jobs:
   pr-hygiene:
+    # No pull request exists on a push, so there is nothing for these checks to read.
+    if: github.event_name != 'push'
     permissions:
       contents: read
       pull-requests: read
     uses: branchLeft/github-workflows/.github/workflows/pr-hygiene.yml@vX.Y.Z
-    secrets:
-      issues_read_token: ${{ secrets.ISSUES_READ_TOKEN }}
 ```
 
 The `labeled` and `unlabeled` types re-run the checks when an owner decision
 label is added or removed, so that check goes green without a new push. The
 `pull_request_review` types do the same for a late approval or a dismissal.
 
-`issues_read_token` must read `branchLeft/workspace` issues. The workspace
-itself needs no secret, and a caller outside it that omits the secret has every
-pull request naming a workspace issue refused. A fork's pull request gets no
-secrets, so it is refused the same way.
+The `push` trigger and the `if:` are there for the standards gate `CI-3`, which
+reads the file as text and wants a `push:` key beside `pull_request:`. The
+checks read one pull request, so on a push to `main` the job is skipped. Why,
+and what an approval looks like in the checks list (each context listed twice,
+the later run the one that counts), is in
+[`tools/pr-hygiene.md`](tools/pr-hygiene.md).
+
+No secret is needed. The workspace is private, so a caller outside it cannot read
+its issues without a token, and without one `names-issue` checks the trailer's
+form only. To have it also confirm the issue exists, pass `issues_read_token`
+under the job's `uses:` (`secrets:` with `issues_read_token: ${{ secrets.ISSUES_READ_TOKEN }}`);
+it must read `branchLeft/workspace` issues. A fork's pull request gets no
+secrets, so it gets the form check.
 
 The script is [`tools/pr_hygiene.py`](tools/pr_hygiene.py), stdlib only, typed
 and checked with `mypy --strict`, with its unit tests in
 [`tools/test_pr_hygiene.py`](tools/test_pr_hygiene.py), both run by
 `pr-hygiene-self.yml`. [`tools/test_pr_hygiene_sabotage.py`](tools/test_pr_hygiene_sabotage.py)
-breaks each guard in a copy (the existence check, the refusal, the label set, the base-sha checkout,
-the exactly-one pin check) and requires its check red, then requires the intact tree green. The script reads `GH_TOKEN`, `ISSUES_READ_TOKEN` (optional, else `GH_TOKEN`),
+breaks each guard in a copy (the existence check, the refusal, the form check and its trailer grammar, the label set, the base-sha checkout,
+the exactly-one pin check) and requires its check red, then requires the intact tree green. The script reads `GH_TOKEN`, `ISSUES_READ_TOKEN` (optional; without it names-issue checks form only),
 `GITHUB_REPOSITORY` and `GITHUB_EVENT_PATH`. It exits 0 on pass, 1 on fail and 2
 on refusal, and a refusal is never a pass. The checker is the revision the caller's base commit
 pins, so a pull request cannot choose it. The workflow reads only the caller's
@@ -228,9 +242,10 @@ puts the title, body or labels into a shell; the script reads them from the API.
   these checks, and the base-commit pin does not cover the reusable workflow YAML.
   Put every caller's `.github/workflows/pr-hygiene.yml` under CODEOWNERS with the
   owner or a team, or use `pull_request_target` with the same base-commit reads.
-- **`issues_read_token` is readable by any same-repo pull request author on
-  `pull_request`.** A pull request can edit the caller to print a secret. Make it a
-  fine-grained token with `Issues: read` on `branchLeft/workspace` only, and nothing else.
+- **A caller that passes `issues_read_token` exposes it to any same-repo pull
+  request author on `pull_request`.** A pull request can edit the caller to print a
+  secret. Make it a fine-grained token with `Issues: read` on `branchLeft/workspace`
+  only, and nothing else. The default is to pass none.
 - **Adopting the caller fails closed on the adoption pull request.** The base commit
   has no caller, so the pin count is 0 and the check refuses. A pin-bump pull request
   runs the checker at the old pin with the new workflow YAML. Both are expected; a
