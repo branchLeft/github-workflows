@@ -31,7 +31,7 @@ repos:
     rev: v0.17.6
     hooks:
       - id: ruff-check
-        files: &typed-python ^(tools/sabotage_proof/(__init__|cli|files|model|suites|text)|tools/sabotage_proof/cases/.*|tools/sabotage|tools/look_results|\.github/fixtures/ansible-gated-apply/ansible/roles/fixture_config/module_utils/fixture_util)\.py$
+        files: &typed-python ^(tools/sabotage_proof/(__init__|cli|files|model|suites|text)|tools/sabotage_proof/cases/.*|tools/sabotage|tools/look_results|tools/(test_)?ledger(_sabotage|_checks|_http|_model|_read|_rules)?|\.github/fixtures/ansible-gated-apply/ansible/roles/fixture_config/module_utils/fixture_util)\.py$
   - repo: https://github.com/pre-commit/mirrors-mypy
     rev: v2.4.1
     hooks:
