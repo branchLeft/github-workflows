@@ -31,10 +31,17 @@ jobs:
 
       - name: Type-check the checker and its tests
         run: |
-          "$RUNNER_TEMP/mypy-venv/bin/mypy" --strict tools/pr_hygiene.py tools/test_pr_hygiene.py tools/test_pr_hygiene_sabotage.py
+          "$RUNNER_TEMP/mypy-venv/bin/mypy" --strict \
+            tools/pr_hygiene.py tools/pr_hygiene_markers.py tools/pr_hygiene_review.py \
+            tools/test_pr_hygiene.py tools/test_pr_hygiene_review.py \
+            tools/test_pr_hygiene_markers.py tools/test_pr_hygiene_cli.py \
+            tools/test_pr_hygiene_sabotage.py
 
       - name: Run the pr-hygiene unit tests
-        run: python3 tools/test_pr_hygiene.py
+        working-directory: tools
+        run: >-
+          python3 -m unittest test_pr_hygiene test_pr_hygiene_review
+          test_pr_hygiene_markers test_pr_hygiene_cli
 
       - name: Prove each guard goes red when broken, and the intact gate is green
         run: python3 tools/test_pr_hygiene_sabotage.py

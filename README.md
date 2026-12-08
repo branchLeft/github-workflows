@@ -144,9 +144,11 @@ instances already there, fixed caller by caller rather than in bulk.
 
 ### `pr-hygiene.yml`
 
-Two required checks on a pull request. They mirror the workspace merge gates 9
-and 7 (`branchLeft/workspace`, `.claude/hooks/programme_merge.py`), and the rule
-lives in one place: [`tools/pr_hygiene.py`](tools/pr_hygiene.py).
+Four required checks on a pull request. They mirror the workspace merge gates
+(`branchLeft/workspace`, `.claude/hooks/programme_merge.py`), and the rule lives
+in one place: [`tools/pr_hygiene.py`](tools/pr_hygiene.py). What each check
+enforces, its inputs and what it cannot enforce are in
+[`tools/pr-hygiene.md`](tools/pr-hygiene.md).
 
 - **`names-issue`** passes when the title or body names a `branchLeft/workspace`
   issue as a trailer (`Refs`, or `Closes`, `Fixes` or `Resolves`), and that issue
@@ -156,22 +158,31 @@ lives in one place: [`tools/pr_hygiene.py`](tools/pr_hygiene.py).
   pass. A read that fails is a refusal, never a pass.
 - **`owner-decision-label`** fails while `needs-rob-judgment` or `owner:decision`
   is on the pull request. The match is case-insensitive.
+- **`reviewer-approval`** passes when the reviewer App's latest review of the
+  author App's pull request is an approval of the current head, or when an owner
+  account opened the pull request. Dependabot is held to the same approval.
+- **`no-inline-markers`** fails when the diff adds an inline allow or ignore
+  marker, unless an owner account approved the current head.
 
-The pull request's title, body and labels are read live from the REST API, so a
-label change is seen on the re-run. Each check is its own job, so a caller sees
-two check runs.
+The pull request's title, body, labels and reviews are read live from the REST
+API, so a label change or a late approval is seen on the re-run. Each check is
+its own job, so a caller sees four check runs.
 
 **Caller usage** — add to the target repo as
 `.github/workflows/pr-hygiene.yml`. The caller job id is `pr-hygiene`, which
-gives the check contexts `pr-hygiene / names-issue` and
-`pr-hygiene / owner-decision-label`:
+gives the check contexts `pr-hygiene / names-issue`,
+`pr-hygiene / owner-decision-label`, `pr-hygiene / reviewer-approval` and
+`pr-hygiene / no-inline-markers`:
 
 ```yaml
 name: pr-hygiene
 
 on:
   pull_request:
-    types: [opened, edited, reopened, synchronize, labeled, unlabeled]
+    types: [opened, edited, reopened, synchronize, labeled, unlabeled, ready_for_review]
+  pull_request_review:
+    types: [submitted, dismissed]
+  merge_group:
 
 permissions: {}
 
@@ -186,7 +197,8 @@ jobs:
 ```
 
 The `labeled` and `unlabeled` types re-run the checks when an owner decision
-label is added or removed, so the second check goes green without a new push.
+label is added or removed, so that check goes green without a new push. The
+`pull_request_review` types do the same for a late approval or a dismissal.
 
 `issues_read_token` must read `branchLeft/workspace` issues. The workspace
 itself needs no secret, and a caller outside it that omits the secret has every

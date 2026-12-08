@@ -1,9 +1,7 @@
 #!/usr/bin/env python3
-"""Two pull-request hygiene checks: names-issue and owner-decision-label.
-
-They mirror the workspace merge gates 9 and 7. The README's pr-hygiene section
-states the rules, the environment and the exit codes. Exit 0 passes, 1 fails,
-2 refuses; a refusal is never a pass.
+"""Four pull-request hygiene checks: names-issue, owner-decision-label,
+reviewer-approval and no-inline-markers. Rules, inputs and exit codes
+(0 pass, 1 fail, 2 refused; a refusal is never a pass): pr-hygiene.md.
 """
 
 from __future__ import annotations
@@ -12,16 +10,32 @@ import json
 import os
 import re
 import sys
+import urllib.error
+import urllib.parse
 import urllib.request
 from dataclasses import dataclass
 from email.message import Message
-from typing import IO, Callable, Dict, List, Optional, Set, Tuple
+from typing import IO, Callable, Dict, FrozenSet, List, Optional, Set, Tuple
 
-CHECKS = ("names-issue", "owner-decision-label")
+import pr_hygiene_markers as markers
+import pr_hygiene_review as reviews_mod
+from pr_hygiene_review import Review
+
+CHECKS = ("names-issue", "owner-decision-label", "reviewer-approval", "no-inline-markers")
 API = "https://api.github.com"
 ORG = "branchLeft"
 WORKSPACE = "workspace"
 DEPENDABOT_LOGIN = "dependabot[bot]"
+# The numeric user id of Dependabot's bot account; a login alone is never trusted.
+DEPENDABOT_BOT_ID = 49699333
+# The bot user ids of the author and reviewer Apps. These are user ids, not App
+# ids, and are the defaults of the workflow's inputs.
+DEFAULT_AGENT_BOT_ID = 326212494
+DEFAULT_REVIEWER_BOT_ID = 334340710
+DEFAULT_OWNER_ACCOUNTS = ("Rob-branchLeft", "RobMurray98")
+PER_PAGE = 100
+# The pull-request files API lists at most 3000 files.
+FILES_API_CAP = 3000
 # The labels the merge gate refuses on: GitHub label names fold case, so the
 # comparison is case-insensitive. Changing this set is a change to the gate.
 OWNER_DECISION_LABELS = frozenset({"needs-rob-judgment", "owner:decision"})
@@ -32,6 +46,7 @@ NAMES_NO_ISSUE = (
 )
 
 FetchJSON = Callable[[str, str], Optional[object]]
+FetchText = Callable[[str, str], Optional[str]]
 
 
 @dataclass(frozen=True)
@@ -47,6 +62,11 @@ class PullView:
     author_login: str
     author_type: str
     labels: List[str]
+    # Read only by reviewer-approval and no-inline-markers, which refuse on None.
+    author_id: Optional[int] = None
+    head_sha: Optional[str] = None
+    base_sha: Optional[str] = None
+    changed_files: Optional[int] = None
 
 
 # --- the trailer parser: a port of .claude/hooks/ties.py --------------------
@@ -145,14 +165,178 @@ def names_issue_verdict(author_login: str, author_type: str, title: str, body: s
     return Verdict("fail", NAMES_NO_ISSUE)
 
 
-def owner_decision_verdict(labels: List[str]) -> Verdict:
+def owner_decision_verdict(labels: List[str],
+                           blocking: FrozenSet[str] = OWNER_DECISION_LABELS) -> Verdict:
     """Gate 7: refuse while any owner-decision label is on the pull request."""
-    wanted = {name.casefold() for name in OWNER_DECISION_LABELS}
+    wanted = {name.casefold() for name in blocking}
     blocked = sorted(n for n in labels if n.casefold() in wanted)
     if blocked:
         return Verdict("fail", "carries %s; the owner decides these, and the check passes "
                        "once the label is removed" % ", ".join(blocked))
     return Verdict("pass", "no owner-decision label")
+
+
+@dataclass(frozen=True)
+class ReviewPolicy:
+    """Who counts as the author App, the reviewer App and the owner."""
+
+    agent_bot_id: int
+    reviewer_bot_id: int
+    owner_accounts: FrozenSet[str]  # logins, case-folded
+    dependabot_needs_reviewer: bool = True
+
+
+def _short(sha: str) -> str:
+    return sha[:8]
+
+
+def _reviewer_approves(reviews: List[Review], policy: ReviewPolicy, head: str) -> Verdict:
+    latest = reviews_mod.latest_standing(
+        reviews, lambda r: reviews_mod.is_bot(r.user_id, r.user_type, policy.reviewer_bot_id))
+    if latest is None:
+        return Verdict("fail", "the reviewer App has not reviewed this pull request; ask for "
+                       "a review of head %s" % _short(head))
+    if latest.state != "APPROVED":
+        return Verdict("fail", "the reviewer App's latest review is %s, not APPROVED; fix "
+                       "what it asked for and ask for a new review" % latest.state)
+    if latest.commit_id != head:
+        return Verdict("fail", "the reviewer App approved %s, not the current head %s; ask "
+                       "for a review of the new head" % (_short(latest.commit_id), _short(head)))
+    return Verdict("pass", "the reviewer App approved the current head %s" % _short(head))
+
+
+def reviewer_approval_verdict(view: PullView,
+                              read_reviews: Callable[[], Optional[List[Review]]],
+                              policy: ReviewPolicy) -> Verdict:
+    """The reviewer App has approved the current head of the agent App's (or
+    Dependabot's) pull request. An owner's own pull request passes: the ruleset's
+    approval rule governs it. Any other author fails."""
+    if view.head_sha is None:
+        return Verdict("refused", "the pull request names no head commit")
+    if view.author_type == "User" and view.author_login.casefold() in policy.owner_accounts:
+        return Verdict("pass", "opened by the owner (%s); the ruleset's own approval rule "
+                       "governs" % view.author_login)
+    if view.author_id is None:
+        return Verdict("refused", "the pull request's author has no numeric id")
+    agent = reviews_mod.is_bot(view.author_id, view.author_type, policy.agent_bot_id)
+    dependabot = (view.author_login == DEPENDABOT_LOGIN
+                  and reviews_mod.is_bot(view.author_id, view.author_type, DEPENDABOT_BOT_ID))
+    if not agent and not dependabot:
+        return Verdict("fail", "opened by %s, which is neither the author App, Dependabot nor "
+                       "an owner account; open it as the author App" % view.author_login)
+    if dependabot and not policy.dependabot_needs_reviewer:
+        return Verdict("pass", "opened by Dependabot, which this caller exempts")
+    found = read_reviews()
+    if found is None:
+        return Verdict("refused", "could not read the pull request's reviews")
+    return _reviewer_approves(found, policy, view.head_sha)
+
+
+@dataclass(frozen=True)
+class FileRow:
+    filename: str
+    status: str
+    previous_filename: Optional[str]
+    patch: Optional[str]
+    additions: Optional[int]
+
+
+def parse_files(blob: object) -> Optional[List[FileRow]]:
+    """The changed-file rows of a REST listing, or None on an unexpected shape."""
+    if not isinstance(blob, list):
+        return None
+    rows: List[FileRow] = []
+    for entry in blob:
+        if not isinstance(entry, dict):
+            return None
+        name, status = entry.get("filename"), entry.get("status")
+        previous, patch = entry.get("previous_filename"), entry.get("patch")
+        if not isinstance(name, str) or not name or not isinstance(status, str):
+            return None
+        if previous is not None and not isinstance(previous, str):
+            return None
+        if patch is not None and not isinstance(patch, str):
+            return None
+        rows.append(FileRow(name, status, previous, patch,
+                            reviews_mod.as_int(entry.get("additions"))))
+    return rows
+
+
+class _Unreadable(Exception):
+    """A file the diff changes could not be read at the head or the base."""
+
+
+def _row_hits(row: FileRow, view: PullView, read_text: Callable[[str, str], Optional[str]]
+              ) -> List[Tuple[str, int, str]]:
+    """The markers one file adds. With no patch to read (GitHub omits one for a very
+    large diff) the file is compared whole against its base."""
+    if row.status == "removed":
+        return []
+    if row.patch is not None:
+        return markers.added_marker_hits(row.filename, row.patch)
+    if row.additions == 0:
+        return []
+    if view.head_sha is None or view.base_sha is None:
+        raise _Unreadable("the pull request names no head or base commit to read %s at"
+                          % row.filename)
+    head_text = read_text(row.filename, view.head_sha)
+    if head_text is None:
+        raise _Unreadable("could not read %s at the head" % row.filename)
+    if not markers.text_marker_lines(head_text):
+        return []
+    base_text: Optional[str] = None
+    if row.status != "added":
+        before = row.previous_filename or row.filename
+        base_text = read_text(before, view.base_sha)
+        if base_text is None:
+            raise _Unreadable("could not read %s at the base" % before)
+    return markers.whole_file_hits(row.filename, head_text, base_text)
+
+
+def owner_approval(reviews: List[Review], policy: ReviewPolicy, head: str) -> Optional[str]:
+    """The login of an owner account whose latest standing review is an approval at
+    `head`, or None."""
+    for account in sorted(policy.owner_accounts):
+        latest = reviews_mod.latest_standing(
+            reviews, lambda r: r.user_type == "User" and r.login.casefold() == account)
+        if latest is not None and latest.state == "APPROVED" and latest.commit_id == head:
+            return latest.login
+    return None
+
+
+def no_inline_markers_verdict(view: PullView, files: List[FileRow],
+                              read_text: Callable[[str, str], Optional[str]],
+                              read_reviews: Callable[[], Optional[List[Review]]],
+                              policy: ReviewPolicy) -> Verdict:
+    """The diff adds no inline allow or ignore marker, unless an owner account has
+    approved the current head. Only added lines are read, so a marker already in a
+    file does not fail a change that leaves it."""
+    if view.head_sha is None:
+        return Verdict("refused", "the pull request names no head commit")
+    if view.changed_files is None or view.changed_files != len(files):
+        return Verdict("refused", "the file list read %d entries against %s changed files; "
+                       "it is incomplete" % (len(files), view.changed_files))
+    hits: List[Tuple[str, int, str]] = []
+    try:
+        for row in files:
+            hits += _row_hits(row, view, read_text)
+    except _Unreadable as exc:
+        return Verdict("refused", str(exc))
+    if not hits:
+        return Verdict("pass", "%d files read, none adds an inline allow or ignore marker"
+                       % len(files))
+    named = markers.hits_text(hits)
+    found = read_reviews()
+    if found is None:
+        return Verdict("refused", "the diff adds a marker (%s) and the reviews could not be "
+                       "read to see whether an owner approved it" % named)
+    approver = owner_approval(found, policy, view.head_sha)
+    if approver is not None:
+        return Verdict("pass", "the diff adds an inline marker (%s), and %s approved head %s"
+                       % (named, approver, _short(view.head_sha)))
+    return Verdict("fail", "the diff adds an inline allow or ignore marker (%s). Remove it, "
+                   "or have an owner account (%s) approve head %s"
+                   % (named, ", ".join(sorted(policy.owner_accounts)), _short(view.head_sha)))
 
 
 # --- reads from GitHub ------------------------------------------------------
@@ -170,20 +354,58 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
 _OPENER = urllib.request.build_opener(_NoRedirect())
 
 
-def fetch_json(url: str, token: str) -> Optional[object]:
-    """GET `url` as JSON with `token`. Any failure is None, a redirect included. The
-    token is never printed, and a failed read is never a pass."""
+def _get(url: str, token: str, accept: str) -> Optional[bytes]:
     request = urllib.request.Request(url, headers={
         "Authorization": "Bearer " + token,
-        "Accept": "application/vnd.github+json",
+        "Accept": accept,
         "X-GitHub-Api-Version": "2022-11-28",
     })
     try:
         with _OPENER.open(request, timeout=20) as response:
-            parsed: object = json.loads(response.read().decode("utf-8"))
-            return parsed
-    except (OSError, ValueError):
+            data: bytes = response.read()
+            return data
+    except urllib.error.HTTPError as exc:
+        exc.close()
         return None
+    except OSError:
+        return None
+
+
+def fetch_json(url: str, token: str) -> Optional[object]:
+    """GET `url` as JSON with `token`. Any failure is None, a redirect included. The
+    token is never printed, and a failed read is never a pass."""
+    data = _get(url, token, "application/vnd.github+json")
+    if data is None:
+        return None
+    try:
+        parsed: object = json.loads(data.decode("utf-8"))
+        return parsed
+    except ValueError:
+        return None
+
+
+def fetch_text(url: str, token: str) -> Optional[str]:
+    """GET `url` as the raw file text (an undecodable byte is replaced, not an
+    error). Any failure is None."""
+    data = _get(url, token, "application/vnd.github.raw+json")
+    return None if data is None else data.decode("utf-8", errors="replace")
+
+
+def fetch_pages(url: str, token: str, fetch: FetchJSON = fetch_json,
+                max_pages: int = FILES_API_CAP // PER_PAGE) -> Optional[List[object]]:
+    """Every entry of a paginated listing, page after page until a short page. None
+    when a page is unreadable or the listing is longer than `max_pages` full pages:
+    a list that may be cut short is never read as complete."""
+    joiner = "&" if "?" in url else "?"
+    out: List[object] = []
+    for page in range(1, max_pages + 1):
+        blob = fetch("%s%sper_page=%d&page=%d" % (url, joiner, PER_PAGE, page), token)
+        if not isinstance(blob, list):
+            return None
+        out += blob
+        if len(blob) < PER_PAGE:
+            return out
+    return None
 
 
 def workspace_issue_exists(number: int, token: str, fetch: FetchJSON = fetch_json) -> Optional[bool]:
@@ -217,20 +439,59 @@ def read_view(blob: object) -> Optional[PullView]:
         if not isinstance(entry, dict) or not isinstance(entry.get("name"), str):
             return None
         names.append(entry["name"])
-    return PullView(title, body, user["login"], user["type"], names)
+    head, base = blob.get("head"), blob.get("base")
+    head_sha = head.get("sha") if isinstance(head, dict) else None
+    base_sha = base.get("sha") if isinstance(base, dict) else None
+    return PullView(
+        title, body, user["login"], user["type"], names,
+        author_id=reviews_mod.as_int(user.get("id")),
+        head_sha=head_sha if isinstance(head_sha, str) and head_sha else None,
+        base_sha=base_sha if isinstance(base_sha, str) and base_sha else None,
+        changed_files=reviews_mod.as_int(blob.get("changed_files")))
 
 
 def event_number(text: str) -> Optional[int]:
+    """The pull request's number: top level for a `pull_request` event, inside
+    `pull_request` for a `pull_request_review` event."""
     try:
         payload = json.loads(text)
     except ValueError:
         return None
     if not isinstance(payload, dict):
         return None
-    number = payload.get("number")
-    if isinstance(number, bool) or not isinstance(number, int):
-        return None
+    number = reviews_mod.as_int(payload.get("number"))
+    if number is None:
+        nested = payload.get("pull_request")
+        if isinstance(nested, dict):
+            number = reviews_mod.as_int(nested.get("number"))
     return number
+
+
+def csv(value: str) -> List[str]:
+    return [part.strip() for part in value.split(",") if part.strip()]
+
+
+def positive_int(value: str, default: int) -> Optional[int]:
+    """`default` when `value` is blank; the integer when it is a positive one; else None."""
+    if not value.strip():
+        return default
+    return int(value) if value.strip().isdigit() and int(value) > 0 else None
+
+
+def policy_from_env(env: Dict[str, str]) -> Optional[ReviewPolicy]:
+    """The review policy the workflow's inputs name, or None when one is malformed. A
+    blank input is its default, never an empty list that would switch a rule off."""
+    agent = positive_int(env.get("PR_HYGIENE_AGENT_BOT_ID", ""), DEFAULT_AGENT_BOT_ID)
+    reviewer = positive_int(env.get("PR_HYGIENE_REVIEWER_BOT_ID", ""), DEFAULT_REVIEWER_BOT_ID)
+    flag = env.get("PR_HYGIENE_DEPENDABOT_NEEDS_REVIEWER", "true").strip().lower() or "true"
+    if agent is None or reviewer is None or flag not in ("true", "false"):
+        return None
+    owners = csv(env.get("PR_HYGIENE_OWNER_ACCOUNTS", "")) or list(DEFAULT_OWNER_ACCOUNTS)
+    return ReviewPolicy(agent, reviewer, frozenset(o.casefold() for o in owners), flag == "true")
+
+
+def blocking_labels_from_env(env: Dict[str, str]) -> FrozenSet[str]:
+    return frozenset(csv(env.get("PR_HYGIENE_OWNER_DECISION_LABELS", ""))) or OWNER_DECISION_LABELS
 
 
 EXIT = {"pass": 0, "fail": 1, "refused": 2}
@@ -260,16 +521,48 @@ def main(argv: Optional[List[str]] = None) -> int:
     if view is None:
         print("REFUSED %s: could not read pull request #%d" % (check, number))
         return 2
-    if check == "names-issue":
-        issues_token = os.environ.get("ISSUES_READ_TOKEN") or token
-        verdict = names_issue_verdict(
-            view.author_login, view.author_type, view.title, view.body, repo,
-            lambda n: workspace_issue_exists(n, issues_token))
-    else:
-        verdict = owner_decision_verdict(view.labels)
+    verdict = run_check(check, view, repo, number, token, dict(os.environ))
     label = {"pass": "PASS", "fail": "FAIL", "refused": "REFUSED"}[verdict.status]
     print("%s %s: %s" % (label, check, verdict.detail))
     return EXIT[verdict.status]
+
+
+def run_check(check: str, view: PullView, repo: str, number: int, token: str,
+              env: Dict[str, str]) -> Verdict:
+    """The verdict of `check` for pull request `number`, reading what it needs."""
+    if check == "names-issue":
+        issues_token = env.get("ISSUES_READ_TOKEN") or token
+        return names_issue_verdict(
+            view.author_login, view.author_type, view.title, view.body, repo,
+            lambda n: workspace_issue_exists(n, issues_token))
+    if check == "owner-decision-label":
+        return owner_decision_verdict(view.labels, blocking_labels_from_env(env))
+    policy = policy_from_env(env)
+    if policy is None:
+        return Verdict("refused", "a bot id or the dependabot flag in the workflow inputs "
+                       "is malformed")
+    pull = "%s/repos/%s/pulls/%d" % (API, repo, number)
+
+    def read_reviews() -> Optional[List[Review]]:
+        pages = fetch_pages(pull + "/reviews", token)
+        return None if pages is None else reviews_mod.parse_reviews(pages)
+
+    if check == "reviewer-approval":
+        return reviewer_approval_verdict(view, read_reviews, policy)
+
+    def read_text(path: str, ref: str) -> Optional[str]:
+        return fetch_text("%s/repos/%s/contents/%s?ref=%s" % (
+            API, repo, urllib.parse.quote(path, safe="/"), urllib.parse.quote(ref, safe="")),
+            token)
+
+    if view.changed_files is not None and view.changed_files > FILES_API_CAP:
+        return Verdict("refused", "%d files changed; the files API lists at most %d"
+                       % (view.changed_files, FILES_API_CAP))
+    pages = fetch_pages(pull + "/files", token)
+    files = None if pages is None else parse_files(pages)
+    if files is None:
+        return Verdict("refused", "could not read the pull request's file list")
+    return no_inline_markers_verdict(view, files, read_text, read_reviews, policy)
 
 
 if __name__ == "__main__":
