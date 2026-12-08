@@ -1,0 +1,30 @@
+name: pr-hygiene (caller)
+
+# Calls this repo's own reusable pr-hygiene workflow the way any other repo does:
+# by a pin, never by a local `uses: ./`. The reusable workflow fetches its checker
+# from the pin that the pull request's base commit names, so a local call has no
+# pin to read and would refuse. The reusable workflow lives in pr-hygiene.yml
+# beside this file, and its checks are described in tools/pr-hygiene.md.
+#
+# Advisory: nothing requires these contexts yet. The pin is a commit on main, not
+# a release tag, because the release that contains the checks is not tagged yet.
+# Move the pin to the tag when it is.
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, edited, labeled, unlabeled, ready_for_review]
+  pull_request_review:
+    types: [submitted, dismissed]
+
+permissions: {}
+
+jobs:
+  pr-hygiene:
+    # A newer push cancels an older run, so a slow old run cannot show a stale pass.
+    concurrency:
+      group: pr-hygiene-${{ github.event.pull_request.number || github.ref }}
+      cancel-in-progress: true
+    permissions:
+      contents: read
+      pull-requests: read
+    uses: branchLeft/github-workflows/.github/workflows/pr-hygiene.yml@7b1bfb11199906f87f937c29878d60f461d54b55 # unreleased, main at 2026-12-08
