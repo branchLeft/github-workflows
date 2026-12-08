@@ -294,6 +294,40 @@ class StableBehaviour(Cli):
         self.assertEqual(code, 0)
         self.assertIn(("/repos/branchLeft/workspace/issues/1", "Bearer issues-tok"), api.requests)
 
+    def test_names_issue_with_a_token_still_fails_on_a_pull_request(self) -> None:
+        with self.api() as api:
+            api.routes["/repos/branchLeft/workspace/issues/1"] = {"number": 1, "pull_request": {}}
+            code, _ = self.run_cli(api, "names-issue", env={"ISSUES_READ_TOKEN": "issues-tok"})
+        self.assertEqual(code, 1)
+
+    def test_names_issue_with_a_token_that_cannot_read_is_refused(self) -> None:
+        with self.api() as api:
+            code, out = self.run_cli(api, "names-issue", env={"ISSUES_READ_TOKEN": "issues-tok"})
+        self.assertEqual(code, 2)
+        self.assertIn("could not read branchLeft/workspace#1", out)
+
+    def test_names_issue_without_a_token_passes_on_form_and_reads_no_issue(self) -> None:
+        with self.api() as api:
+            code, out = self.run_cli(api, "names-issue")
+        self.assertEqual(code, 0, out)
+        self.assertIn("form only: existence not checked (no token)", out)
+        self.assertFalse([p for p, _ in api.requests if "/issues/" in p])
+
+    def test_a_blank_issues_token_is_no_token(self) -> None:
+        with self.api() as api:
+            code, out = self.run_cli(api, "names-issue", env={"ISSUES_READ_TOKEN": "  "})
+        self.assertEqual(code, 0, out)
+        self.assertIn("form only", out)
+        self.assertFalse([p for p, _ in api.requests if "/issues/" in p])
+
+    def test_names_issue_without_a_token_fails_when_no_issue_is_named(self) -> None:
+        view = pull_object()
+        view["body"] = "This relates to branchLeft/workspace#1"
+        with self.api(view=view) as api:
+            code, out = self.run_cli(api, "names-issue")
+        self.assertEqual(code, 1)
+        self.assertIn("names no issue", out)
+
 
 if __name__ == "__main__":
     unittest.main()
