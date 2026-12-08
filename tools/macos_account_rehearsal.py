@@ -487,7 +487,7 @@ umask 022
 /usr/bin/ssh-keygen -q -t ed25519 -N '' -f "$HOME/.ssh/id_ed25519" -C rehearsal-owner-dummy
 print -r -- "github.com:\\n  oauth_token: {planted}" > "$HOME/.config/gh/hosts.yml"
 print -r -- "{planted}" > "$HOME/.zsh_history"
-print -r -- "[default]\\naws_access_key_id = {planted}" > "$HOME/.aws/credentials"
+printf "%s\\n" "[default]" "aws_access_key_id = {planted}" > "$HOME/.aws/credentials"
 print -r -- '{{"token": "{planted}"}}' > "$HOME/.pulumi/credentials.json"
 print -r -- "token = '{planted}'" > "$HOME/.config/hcloud/cli.toml"
 print -r -- '{{"auths": {{"ghcr.io": {{"auth": "{planted}"}}}}}}' > "$HOME/.docker/config.json"
@@ -965,8 +965,9 @@ def s_c8_keychain(R: Rehearsal) -> None:
 
 @step("c8-files")
 def s_c8_files(R: Rehearsal) -> None:
+    R.run("8b.4", "the aws profile loop of step 4, in card order (before the file is put aside)", 'for p in $(/usr/local/bin/aws configure list-profiles); do printf \'%s \' "$p"; /usr/local/bin/aws configure get aws_access_key_id --profile "$p"; done', expect="one line per profile: the name and the key id (the dummy; the secret key is not printed)", ok=all_of(rc_is(0), regex(r"^default \S+")))
     R.run("8b.5", "put the credentials file aside", '/bin/mv "$HOME/.aws/credentials" "$HOME/.aws/credentials.revoked" && /bin/ls "$HOME/.aws"', expect="credentials.revoked, and no credentials", ok=lambda r: r.out.strip().splitlines() == ["credentials.revoked"])
-    R.run("8b.4", "aws profile loop (path of aws adapted)", 'A=$(ls /opt/homebrew/bin/aws /usr/local/bin/aws 2>/dev/null | head -1); print "aws at $A"; export AWS_SHARED_CREDENTIALS_FILE="$HOME/.aws/credentials.revoked"; [ -n "$A" ] && for p in $($A configure list-profiles); do printf \'%s \' "$p"; $A configure get aws_access_key_id --profile "$p" | cut -c1-6; done', note=True)
+    R.run("8b.5b", "after step 5 the same loop lists no profile (the file is gone from where aws looks)", '/usr/local/bin/aws configure list-profiles 2>&1 | /usr/bin/wc -l', expect="0", ok=regex(r"^\s*0\s*$"))
     R.say("8b.1-3", "hcloud contexts", "STILL-UNTESTED", "needs hcloud and a real context; harmless test: /opt/homebrew/bin/hcloud context list")
     R.say("8b.6", "pulumi logout --all", "STILL-UNTESTED", "needs pulumi logins; harmless test: /opt/homebrew/bin/pulumi whoami")
     R.say("8b.7", "gcloud auth revoke", "STILL-UNTESTED", "needs real gcloud logins; harmless test: /opt/homebrew/bin/gcloud auth list")
