@@ -15,11 +15,16 @@ on:
     types: [opened, synchronize, reopened, edited, labeled, unlabeled, ready_for_review]
   pull_request_review:
     types: [submitted, dismissed]
+  # The standards gate for a workflow that runs on pull_request wants it on push
+  # to main too. There is no pull request on a push, so the job below skips it.
+  push:
+    branches: [main]
 
 permissions: {}
 
 jobs:
   pr-hygiene:
+    if: github.event_name != 'push'
     # A newer push cancels an older run, so a slow old run cannot show a stale pass.
     concurrency:
       group: pr-hygiene-${{ github.event.pull_request.number || github.ref }}
