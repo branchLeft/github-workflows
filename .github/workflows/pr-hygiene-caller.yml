@@ -6,17 +6,14 @@ name: pr-hygiene (caller)
 # pin to read and would refuse. The reusable workflow lives in pr-hygiene.yml
 # beside this file, and its checks are described in tools/pr-hygiene.md.
 #
-# Advisory: nothing requires these contexts yet. The pin is a commit on main, not
-# a release tag, because the release that contains the checks is not tagged yet.
-# Move the pin to the tag when it is.
+# Advisory: nothing requires these contexts yet.
 
 on:
   pull_request:
     types: [opened, synchronize, reopened, edited, labeled, unlabeled, ready_for_review]
   pull_request_review:
     types: [submitted, dismissed]
-  # The standards gate for a workflow that runs on pull_request wants it on push
-  # to main too. There is no pull request on a push, so the job below skips it.
+  merge_group:
   push:
     branches: [main]
 
@@ -24,6 +21,7 @@ permissions: {}
 
 jobs:
   pr-hygiene:
+    # No pull request exists on a push, so there is nothing for these checks to read.
     if: github.event_name != 'push'
     # A newer push cancels an older run, so a slow old run cannot show a stale pass.
     concurrency:
@@ -32,4 +30,4 @@ jobs:
     permissions:
       contents: read
       pull-requests: read
-    uses: branchLeft/github-workflows/.github/workflows/pr-hygiene.yml@7b1bfb11199906f87f937c29878d60f461d54b55 # unreleased, main at 2026-12-08
+    uses: branchLeft/github-workflows/.github/workflows/pr-hygiene.yml@v1.6.0
