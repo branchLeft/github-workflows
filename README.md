@@ -159,10 +159,13 @@ enforces, its inputs and what it cannot enforce are in
 - **`owner-decision-label`** fails while `needs-rob-judgment` or `owner:decision`
   is on the pull request. The match is case-insensitive.
 - **`reviewer-approval`** passes when the reviewer App's latest review of the
-  author App's pull request is an approval of the current head, or when an owner
-  account opened the pull request. Dependabot is held to the same approval.
+  author App's pull request is an approval of the current head, by its
+  `commit_id` and by exactly one `Reviewed-head:` line in its body, or when an
+  owner account opened the pull request. Dependabot is held to the same approval.
+  The owner is recognised by numeric user id, never by login.
 - **`no-inline-markers`** fails when the diff adds an inline allow or ignore
-  marker, unless an owner account approved the current head.
+  marker, or a file is too large to be read in full, unless an owner account
+  approved the current head.
 
 The pull request's title, body, labels and reviews are read live from the REST
 API, so a label change or a late approval is seen on the re-run. Each check is
@@ -237,11 +240,24 @@ puts the title, body or labels into a shell; the script reads them from the API.
 
   ```yaml
   concurrency:
-    group: pr-hygiene-${{ github.event.pull_request.number }}
+    group: pr-hygiene-${{ github.event.pull_request.number || github.ref }}
     cancel-in-progress: true
   ```
 
-  The workspace merge gates remain the backstop without it.
+  The pull request number is empty on a `merge_group` run, so the group falls back
+  to the ref: every queue entry keeps its own group and none cancels another. The
+  workspace merge gates remain the backstop without it.
+- **The caller's ruleset must require an approval.** `reviewer-approval` passes an
+  owner-authored pull request, and `no-inline-markers` is cleared by an owner's
+  approval, on the strength of the ruleset's own approval rule. A ruleset with
+  `required_approving_review_count` of at least 1, and with stale approvals
+  dismissed on push, is part of adopting these checks; without it an owner's
+  pull request merges with no review and an owner's approval of an old head
+  still counts.
+- **A merge queue is checked on the way in.** On `merge_group` each job passes at
+  once, so a label or a dismissal after the pull request is queued is not seen.
+  The ruleset must require these contexts on the pull request before it can be
+  queued.
 - **Why the pin is resolved in each job, not shared.** The pin must be read from the
   base commit before any checker is fetched, so it cannot come from the checker it
   selects, and `tools/resolve-pinned-ref.sh` is for consumers that already hold a

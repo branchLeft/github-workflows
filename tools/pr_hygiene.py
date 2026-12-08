@@ -19,7 +19,7 @@ from typing import IO, Callable, Dict, FrozenSet, List, Optional, Set, Tuple
 
 import pr_hygiene_markers as markers
 import pr_hygiene_review as reviews_mod
-from pr_hygiene_review import Review
+from pr_hygiene_review import ParsedReviews
 
 CHECKS = ("names-issue", "owner-decision-label", "reviewer-approval", "no-inline-markers")
 API = "https://api.github.com"
@@ -32,7 +32,10 @@ DEPENDABOT_BOT_ID = 49699333
 # ids, and are the defaults of the workflow's inputs.
 DEFAULT_AGENT_BOT_ID = 326212494
 DEFAULT_REVIEWER_BOT_ID = 334340710
+# The owner's accounts are matched by numeric user id and type User; the logins are
+# for messages only, because a renamed or deleted account frees its login.
 DEFAULT_OWNER_ACCOUNTS = ("Rob-branchLeft", "RobMurray98")
+DEFAULT_OWNER_ACCOUNT_IDS = (311375434, 20224212)
 PER_PAGE = 100
 # The pull-request files API lists at most 3000 files.
 FILES_API_CAP = 3000
@@ -178,21 +181,33 @@ def owner_decision_verdict(labels: List[str],
 
 @dataclass(frozen=True)
 class ReviewPolicy:
-    """Who counts as the author App, the reviewer App and the owner."""
+    """Who counts as the author App, the reviewer App and the owner. The owner is
+    matched by numeric user id; `owner_logins` is for messages only."""
 
     agent_bot_id: int
     reviewer_bot_id: int
-    owner_accounts: FrozenSet[str]  # logins, case-folded
+    owner_ids: FrozenSet[int]
+    owner_logins: Tuple[str, ...] = DEFAULT_OWNER_ACCOUNTS
     dependabot_needs_reviewer: bool = True
+
+
+ReadReviews = Callable[[], Optional[ParsedReviews]]
 
 
 def _short(sha: str) -> str:
     return sha[:8]
 
 
-def _reviewer_approves(reviews: List[Review], policy: ReviewPolicy, head: str) -> Verdict:
+def _reviewer_approves(parsed: ParsedReviews, policy: ReviewPolicy, head: str) -> Verdict:
+    """The reviewer App's latest standing review is an approval, at the head by its
+    `commit_id` and by exactly one `Reviewed-head:` line in its body."""
+    if any(reviews_mod.is_bot(a.user_id, a.user_type, policy.reviewer_bot_id)
+           for a in parsed.unreadable):
+        return Verdict("refused", "a review by the reviewer App has no readable state, "
+                       "commit or time")
     latest = reviews_mod.latest_standing(
-        reviews, lambda r: reviews_mod.is_bot(r.user_id, r.user_type, policy.reviewer_bot_id))
+        parsed.reviews, lambda r: reviews_mod.is_bot(r.user_id, r.user_type,
+                                                     policy.reviewer_bot_id))
     if latest is None:
         return Verdict("fail", "the reviewer App has not reviewed this pull request; ask for "
                        "a review of head %s" % _short(head))
@@ -202,22 +217,28 @@ def _reviewer_approves(reviews: List[Review], policy: ReviewPolicy, head: str) -
     if latest.commit_id != head:
         return Verdict("fail", "the reviewer App approved %s, not the current head %s; ask "
                        "for a review of the new head" % (_short(latest.commit_id), _short(head)))
+    heads = reviews_mod.reviewed_heads(latest.body)
+    if len(heads) != 1:
+        return Verdict("fail", "the approval's body carries %d `Reviewed-head:` lines, not "
+                       "exactly one; ask for a new review of head %s" % (len(heads), _short(head)))
+    if heads[0] != head:
+        return Verdict("fail", "the approval's body names %s, not the current head %s; ask "
+                       "for a review of the new head" % (_short(heads[0]), _short(head)))
     return Verdict("pass", "the reviewer App approved the current head %s" % _short(head))
 
 
-def reviewer_approval_verdict(view: PullView,
-                              read_reviews: Callable[[], Optional[List[Review]]],
+def reviewer_approval_verdict(view: PullView, read_reviews: ReadReviews,
                               policy: ReviewPolicy) -> Verdict:
     """The reviewer App has approved the current head of the agent App's (or
-    Dependabot's) pull request. An owner's own pull request passes: the ruleset's
-    approval rule governs it. Any other author fails."""
+    Dependabot's) pull request. An owner's own pull request passes: the caller's
+    ruleset approval rule governs it. Any other author fails."""
     if view.head_sha is None:
         return Verdict("refused", "the pull request names no head commit")
-    if view.author_type == "User" and view.author_login.casefold() in policy.owner_accounts:
-        return Verdict("pass", "opened by the owner (%s); the ruleset's own approval rule "
-                       "governs" % view.author_login)
     if view.author_id is None:
         return Verdict("refused", "the pull request's author has no numeric id")
+    if reviews_mod.is_person(view.author_id, view.author_type, policy.owner_ids):
+        return Verdict("pass", "opened by the owner (%s); the ruleset's own approval rule "
+                       "governs" % view.author_login)
     agent = reviews_mod.is_bot(view.author_id, view.author_type, policy.agent_bot_id)
     dependabot = (view.author_login == DEPENDABOT_LOGIN
                   and reviews_mod.is_bot(view.author_id, view.author_type, DEPENDABOT_BOT_ID))
@@ -239,6 +260,7 @@ class FileRow:
     previous_filename: Optional[str]
     patch: Optional[str]
     additions: Optional[int]
+    deletions: Optional[int] = None
 
 
 def parse_files(blob: object) -> Optional[List[FileRow]]:
@@ -258,7 +280,8 @@ def parse_files(blob: object) -> Optional[List[FileRow]]:
         if patch is not None and not isinstance(patch, str):
             return None
         rows.append(FileRow(name, status, previous, patch,
-                            reviews_mod.as_int(entry.get("additions"))))
+                            reviews_mod.as_int(entry.get("additions")),
+                            reviews_mod.as_int(entry.get("deletions"))))
     return rows
 
 
@@ -266,16 +289,23 @@ class _Unreadable(Exception):
     """A file the diff changes could not be read at the head or the base."""
 
 
+Hit = Tuple[str, int, str]
+
+
 def _row_hits(row: FileRow, view: PullView, read_text: Callable[[str, str], Optional[str]]
-              ) -> List[Tuple[str, int, str]]:
-    """The markers one file adds. With no patch to read (GitHub omits one for a very
-    large diff) the file is compared whole against its base."""
+              ) -> Tuple[List[Hit], bool]:
+    """The markers one file adds, and whether the file could not be read in full. A patch
+    whose added and removed line counts differ from the file's `additions` and
+    `deletions` is cut short, so it is unverified. With no patch (GitHub omits one for a
+    very large diff) the file is compared whole against its base."""
     if row.status == "removed":
-        return []
+        return [], False
     if row.patch is not None:
-        return markers.added_marker_hits(row.filename, row.patch)
+        if markers.patch_line_counts(row.patch) != (row.additions, row.deletions):
+            return [], True
+        return markers.added_marker_hits(row.filename, row.patch), False
     if row.additions == 0:
-        return []
+        return [], False
     if view.head_sha is None or view.base_sha is None:
         raise _Unreadable("the pull request names no head or base commit to read %s at"
                           % row.filename)
@@ -283,22 +313,23 @@ def _row_hits(row: FileRow, view: PullView, read_text: Callable[[str, str], Opti
     if head_text is None:
         raise _Unreadable("could not read %s at the head" % row.filename)
     if not markers.text_marker_lines(head_text):
-        return []
+        return [], False
     base_text: Optional[str] = None
     if row.status != "added":
         before = row.previous_filename or row.filename
         base_text = read_text(before, view.base_sha)
         if base_text is None:
             raise _Unreadable("could not read %s at the base" % before)
-    return markers.whole_file_hits(row.filename, head_text, base_text)
+    return markers.whole_file_hits(row.filename, head_text, base_text), False
 
 
-def owner_approval(reviews: List[Review], policy: ReviewPolicy, head: str) -> Optional[str]:
+def owner_approval(parsed: ParsedReviews, policy: ReviewPolicy, head: str) -> Optional[str]:
     """The login of an owner account whose latest standing review is an approval at
-    `head`, or None."""
-    for account in sorted(policy.owner_accounts):
+    `head`, or None. An account is its numeric id and type User; no login is read."""
+    for owner_id in sorted(policy.owner_ids):
         latest = reviews_mod.latest_standing(
-            reviews, lambda r: r.user_type == "User" and r.login.casefold() == account)
+            parsed.reviews, lambda r: reviews_mod.is_person(r.user_id, r.user_type,
+                                                            frozenset({owner_id})))
         if latest is not None and latest.state == "APPROVED" and latest.commit_id == head:
             return latest.login
     return None
@@ -306,37 +337,50 @@ def owner_approval(reviews: List[Review], policy: ReviewPolicy, head: str) -> Op
 
 def no_inline_markers_verdict(view: PullView, files: List[FileRow],
                               read_text: Callable[[str, str], Optional[str]],
-                              read_reviews: Callable[[], Optional[List[Review]]],
-                              policy: ReviewPolicy) -> Verdict:
-    """The diff adds no inline allow or ignore marker, unless an owner account has
-    approved the current head. Only added lines are read, so a marker already in a
-    file does not fail a change that leaves it."""
+                              read_reviews: ReadReviews, policy: ReviewPolicy) -> Verdict:
+    """The diff adds no inline allow or ignore marker, and every file could be read in
+    full, unless an owner account has approved the current head. Only added lines are
+    read, so a marker already in a file does not fail a change that leaves it."""
     if view.head_sha is None:
         return Verdict("refused", "the pull request names no head commit")
     if view.changed_files is None or view.changed_files != len(files):
         return Verdict("refused", "the file list read %d entries against %s changed files; "
                        "it is incomplete" % (len(files), view.changed_files))
-    hits: List[Tuple[str, int, str]] = []
+    hits: List[Hit] = []
+    unverified: List[str] = []
     try:
         for row in files:
-            hits += _row_hits(row, view, read_text)
+            found, cut_short = _row_hits(row, view, read_text)
+            hits += found
+            if cut_short:
+                unverified.append(row.filename)
     except _Unreadable as exc:
         return Verdict("refused", str(exc))
-    if not hits:
+    if not hits and not unverified:
         return Verdict("pass", "%d files read, none adds an inline allow or ignore marker"
                        % len(files))
-    named = markers.hits_text(hits)
-    found = read_reviews()
-    if found is None:
-        return Verdict("refused", "the diff adds a marker (%s) and the reviews could not be "
-                       "read to see whether an owner approved it" % named)
-    approver = owner_approval(found, policy, view.head_sha)
+    problems = []
+    if hits:
+        problems.append("the diff adds an inline allow or ignore marker (%s)"
+                        % markers.hits_text(hits))
+    if unverified:
+        problems.append("%d file(s) are too large to read in full (%s), so none can be shown "
+                        "free of markers" % (len(unverified), ", ".join(unverified[:5])))
+    found_reviews = read_reviews()
+    if found_reviews is None:
+        return Verdict("refused", "%s, and the reviews could not be read to see whether an "
+                       "owner approved it" % "; ".join(problems))
+    if any(reviews_mod.is_person(a.user_id, a.user_type, policy.owner_ids)
+           for a in found_reviews.unreadable):
+        return Verdict("refused", "an owner review has no readable state, commit or time")
+    approver = owner_approval(found_reviews, policy, view.head_sha)
     if approver is not None:
-        return Verdict("pass", "the diff adds an inline marker (%s), and %s approved head %s"
-                       % (named, approver, _short(view.head_sha)))
-    return Verdict("fail", "the diff adds an inline allow or ignore marker (%s). Remove it, "
-                   "or have an owner account (%s) approve head %s"
-                   % (named, ", ".join(sorted(policy.owner_accounts)), _short(view.head_sha)))
+        return Verdict("pass", "%s, and %s approved head %s"
+                       % ("; ".join(problems), approver, _short(view.head_sha)))
+    return Verdict("fail", "%s. Remove the marker or split the change, or have an owner "
+                   "account (%s) approve head %s"
+                   % ("; ".join(problems), ", ".join(policy.owner_logins),
+                      _short(view.head_sha)))
 
 
 # --- reads from GitHub ------------------------------------------------------
@@ -484,10 +528,15 @@ def policy_from_env(env: Dict[str, str]) -> Optional[ReviewPolicy]:
     agent = positive_int(env.get("PR_HYGIENE_AGENT_BOT_ID", ""), DEFAULT_AGENT_BOT_ID)
     reviewer = positive_int(env.get("PR_HYGIENE_REVIEWER_BOT_ID", ""), DEFAULT_REVIEWER_BOT_ID)
     flag = env.get("PR_HYGIENE_DEPENDABOT_NEEDS_REVIEWER", "true").strip().lower() or "true"
+    parts = csv(env.get("PR_HYGIENE_OWNER_ACCOUNT_IDS", ""))
+    owner_ids = [i for i in (positive_int(part, 0) for part in parts) if i]
     if agent is None or reviewer is None or flag not in ("true", "false"):
         return None
-    owners = csv(env.get("PR_HYGIENE_OWNER_ACCOUNTS", "")) or list(DEFAULT_OWNER_ACCOUNTS)
-    return ReviewPolicy(agent, reviewer, frozenset(o.casefold() for o in owners), flag == "true")
+    if len(owner_ids) != len(parts):
+        return None
+    ids = frozenset(owner_ids) or frozenset(DEFAULT_OWNER_ACCOUNT_IDS)
+    logins = tuple(csv(env.get("PR_HYGIENE_OWNER_ACCOUNTS", ""))) or DEFAULT_OWNER_ACCOUNTS
+    return ReviewPolicy(agent, reviewer, ids, logins, flag == "true")
 
 
 def blocking_labels_from_env(env: Dict[str, str]) -> FrozenSet[str]:
@@ -539,11 +588,11 @@ def run_check(check: str, view: PullView, repo: str, number: int, token: str,
         return owner_decision_verdict(view.labels, blocking_labels_from_env(env))
     policy = policy_from_env(env)
     if policy is None:
-        return Verdict("refused", "a bot id or the dependabot flag in the workflow inputs "
-                       "is malformed")
+        return Verdict("refused", "a bot id, an owner account id or the dependabot flag in "
+                       "the workflow inputs is malformed")
     pull = "%s/repos/%s/pulls/%d" % (API, repo, number)
 
-    def read_reviews() -> Optional[List[Review]]:
+    def read_reviews() -> Optional[ParsedReviews]:
         pages = fetch_pages(pull + "/reviews", token)
         return None if pages is None else reviews_mod.parse_reviews(pages)
 

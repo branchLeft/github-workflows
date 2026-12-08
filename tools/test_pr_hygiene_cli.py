@@ -31,7 +31,8 @@ REPO = "branchLeft/some-repo"
 NUMBER = 7
 PULL = "/repos/%s/pulls/%d" % (REPO, NUMBER)
 BOT_REVIEW_USER = {"login": "branchleft-reviewer[bot]", "id": 334340710, "type": "Bot"}
-OWNER_USER = {"login": "Rob-branchLeft", "id": 9, "type": "User"}
+OWNER_USER = {"login": "Rob-branchLeft", "id": 311375434, "type": "User"}
+SQUATTER = {"login": "Rob-branchLeft", "id": 999, "type": "User"}
 MARKER_PATCH = "@@ -1 +1,2 @@\n x\n+y  # no" + "sec B602"
 
 
@@ -45,7 +46,9 @@ def pull_object(changed: int = 1, author: Optional[Dict[str, object]] = None,
 
 def approval(rid: int, user: Dict[str, object], state: str = "APPROVED",
              commit: str = HEAD) -> Dict[str, object]:
-    return {"id": rid, "state": state, "commit_id": commit, "user": user}
+    return {"id": rid, "state": state, "commit_id": commit, "user": user,
+            "body": "Reviewed-head: " + commit,
+            "submitted_at": "2026-12-08T%02d:%02d:00Z" % (rid // 60, rid % 60)}
 
 
 class Api:
@@ -171,6 +174,17 @@ class ReviewerApproval(Cli):
         self.assertEqual(code, 0)
         self.assertFalse([p for p, _ in api.requests if "/reviews" in p])
 
+    def test_a_squatted_owner_login_authoring_the_pull_request_fails(self) -> None:
+        with self.api(view=pull_object(author=SQUATTER)) as api:
+            code, _ = self.run_cli(api, "reviewer-approval")
+        self.assertEqual(code, 1)
+
+    def test_a_malformed_owner_id_input_is_refused(self) -> None:
+        with self.api(view=pull_object(author=OWNER_USER)) as api:
+            code, _ = self.run_cli(api, "reviewer-approval",
+                                   env={"PR_HYGIENE_OWNER_ACCOUNT_IDS": "12,x"})
+        self.assertEqual(code, 2)
+
     def test_a_malformed_bot_id_input_is_refused(self) -> None:
         with self.api(reviews=[approval(1, BOT_REVIEW_USER)]) as api:
             code, _ = self.run_cli(api, "reviewer-approval",
@@ -186,9 +200,12 @@ class ReviewerApproval(Cli):
 
 
 class NoInlineMarkers(Cli):
-    def files(self, patch: Optional[str] = MARKER_PATCH, additions: int = 2,
+    def files(self, patch: Optional[str] = MARKER_PATCH, additions: Optional[int] = None,
               status: str = "modified") -> List[Dict[str, object]]:
-        entry: Dict[str, object] = {"filename": "a.py", "status": status, "additions": additions}
+        """One file row; a given patch adds one line and removes none unless told otherwise."""
+        entry: Dict[str, object] = {"filename": "a.py", "status": status,
+                                    "additions": 1 if additions is None else additions,
+                                    "deletions": 0}
         if patch is not None:
             entry["patch"] = patch
         return [entry]
@@ -208,6 +225,21 @@ class NoInlineMarkers(Cli):
         with self.api(files=self.files(), reviews=[approval(1, OWNER_USER)]) as api:
             code, out = self.run_cli(api, "no-inline-markers")
         self.assertEqual(code, 0, out)
+
+    def test_a_squatted_owner_login_does_not_clear_it(self) -> None:
+        with self.api(files=self.files(), reviews=[approval(1, SQUATTER)]) as api:
+            code, _ = self.run_cli(api, "no-inline-markers")
+        self.assertEqual(code, 1)
+
+    def test_a_cut_short_patch_fails_until_the_owner_approves(self) -> None:
+        with self.api(files=self.files("@@ -1 +1 @@\n+x", additions=900)) as api:
+            code, out = self.run_cli(api, "no-inline-markers")
+        self.assertEqual(code, 1)
+        self.assertIn("too large to read in full", out)
+        with self.api(files=self.files("@@ -1 +1 @@\n+x", additions=900),
+                      reviews=[approval(1, OWNER_USER)]) as api:
+            code, _ = self.run_cli(api, "no-inline-markers")
+        self.assertEqual(code, 0)
 
     def test_a_file_list_shorter_than_the_count_is_refused(self) -> None:
         with self.api(view=pull_object(changed=3), files=self.files()) as api:

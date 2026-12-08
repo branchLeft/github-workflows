@@ -24,8 +24,9 @@ import pr_hygiene_review as rev  # noqa: E402
 HEAD = "a" * 40
 OLD = "b" * 40
 BASE = "c" * 40
-OWNERS = frozenset({"rob-branchleft", "robmurray98"})
-POLICY = pr.ReviewPolicy(326212494, 334340710, OWNERS)
+OWNER_ID = 311375434
+OTHER_OWNER_ID = 20224212
+POLICY = pr.ReviewPolicy(326212494, 334340710, frozenset({OWNER_ID, OTHER_OWNER_ID}))
 
 CLAUSE_ALLOW = "standards" + "-allow" + "-next-line"
 DOCKERFILE = "services/broker/test/live/fixtures/systemd-boot/Dockerfile"
@@ -63,9 +64,15 @@ SAMPLES = (
 )
 
 
-def row(path: str, patch: Optional[str], status: str = "modified", additions: Optional[int] = 1,
-        previous: Optional[str] = None) -> pr.FileRow:
-    return pr.FileRow(path, status, previous, patch, additions)
+def row(path: str, patch: Optional[str], status: str = "modified",
+        additions: Optional[int] = None, previous: Optional[str] = None,
+        deletions: Optional[int] = None) -> pr.FileRow:
+    """A file row; the counts of a given patch are its own unless a test says otherwise."""
+    if patch is not None:
+        added, removed = im.patch_line_counts(patch)
+        additions = added if additions is None else additions
+        deletions = removed if deletions is None else deletions
+    return pr.FileRow(path, status, previous, patch, additions, deletions)
 
 
 def view(changed: Optional[int] = 1, head: Optional[str] = HEAD,
@@ -74,10 +81,11 @@ def view(changed: Optional[int] = 1, head: Optional[str] = HEAD,
                        head_sha=head, base_sha=base, changed_files=changed)
 
 
-def owner_review(rid: int, state: str, commit: str = HEAD,
+def owner_review(rid: int, state: str, commit: str = HEAD, uid: int = OWNER_ID,
                  login: str = "Rob-branchLeft") -> Dict[str, object]:
-    return {"id": rid, "state": state, "commit_id": commit,
-            "user": {"login": login, "id": 9, "type": "User"}}
+    return {"id": rid, "state": state, "commit_id": commit, "body": "",
+            "submitted_at": "2026-12-08T10:%02d:00Z" % rid,
+            "user": {"login": login, "id": uid, "type": "User"}}
 
 
 def run(rows: List[pr.FileRow], reviews: Optional[List[Dict[str, object]]] = None,
@@ -88,7 +96,7 @@ def run(rows: List[pr.FileRow], reviews: Optional[List[Dict[str, object]]] = Non
     def read_text(path: str, ref: str) -> Optional[str]:
         return table.get((path, ref))
 
-    def read_reviews() -> Optional[List[rev.Review]]:
+    def read_reviews() -> Optional[rev.ParsedReviews]:
         if reviews is None:
             raise AssertionError("the reviews should not have been read")
         return rev.parse_reviews(reviews)
@@ -263,15 +271,66 @@ class Verdicts(unittest.TestCase):
         self.assertEqual(run(rows, v=view(head=None)).status, "refused")
 
 
+class CutShortPatch(unittest.TestCase):
+    """GitHub may send a patch that shows fewer lines than the file changed."""
+
+    SHORT = "@@ -1 +1 @@\n+x = 1"
+
+    def test_a_patch_shorter_than_its_additions_needs_the_owners_approval(self) -> None:
+        v = run([row("a.py", self.SHORT, additions=5000)], reviews=[])
+        self.assertEqual(v.status, "fail")
+        self.assertIn("too large to read in full", v.detail)
+        self.assertIn("a.py", v.detail)
+        self.assertIn("approve head", v.detail)
+
+    def test_a_patch_shorter_than_its_deletions_needs_the_owners_approval(self) -> None:
+        v = run([row("a.py", self.SHORT, deletions=40)], reviews=[])
+        self.assertEqual(v.status, "fail")
+
+    def test_a_patch_with_unknown_counts_is_unverified(self) -> None:
+        unknown = pr.FileRow("a.py", "modified", None, self.SHORT, None, None)
+        self.assertEqual(run([unknown], reviews=[]).status, "fail")
+
+    def test_the_owners_approval_at_the_head_clears_it(self) -> None:
+        v = run([row("a.py", self.SHORT, additions=5000)], reviews=[owner_review(1, "APPROVED")])
+        self.assertEqual(v.status, "pass")
+
+    def test_an_owner_approval_of_an_older_head_does_not_clear_it(self) -> None:
+        v = run([row("a.py", self.SHORT, additions=5000)],
+                reviews=[owner_review(1, "APPROVED", commit=OLD)])
+        self.assertEqual(v.status, "fail")
+
+    def test_a_patch_that_matches_its_counts_is_read_and_passes(self) -> None:
+        self.assertEqual(run([row("a.py", self.SHORT)]).status, "pass")
+
+    def test_the_counts_ignore_the_no_newline_note_and_context_lines(self) -> None:
+        patch = "@@ -1,2 +1,2 @@\n a\n-b\n+c\n\\ No newline at end of file"
+        self.assertEqual(im.patch_line_counts(patch), (1, 1))
+
+    def test_a_cut_short_patch_and_a_marker_are_both_named(self) -> None:
+        rows = [row("a.py", self.SHORT, additions=5000), row(DOCKERFILE, dockerfile_patch())]
+        v = run(rows, reviews=[], v=view(changed=2))
+        self.assertIn("too large", v.detail)
+        self.assertIn(DOCKERFILE + ":14", v.detail)
+
+
 class OwnerApproval(unittest.TestCase):
     ROWS = [row(DOCKERFILE, dockerfile_patch())]
 
     def test_an_owner_approval_at_the_head_passes(self) -> None:
-        for login in ("Rob-branchLeft", "RobMurray98"):
+        for uid, login in ((OWNER_ID, "Rob-branchLeft"), (OTHER_OWNER_ID, "RobMurray98")):
             with self.subTest(login=login):
-                v = run(self.ROWS, reviews=[owner_review(1, "APPROVED", login=login)])
+                v = run(self.ROWS, reviews=[owner_review(1, "APPROVED", uid=uid, login=login)])
                 self.assertEqual(v.status, "pass")
                 self.assertIn(login, v.detail)
+
+    def test_an_owner_is_recognised_by_id_whatever_the_login_now_is(self) -> None:
+        v = run(self.ROWS, reviews=[owner_review(1, "APPROVED", login="renamed")])
+        self.assertEqual(v.status, "pass")
+
+    def test_an_approval_by_the_owners_login_with_another_id_does_not_count(self) -> None:
+        v = run(self.ROWS, reviews=[owner_review(1, "APPROVED", uid=999)])
+        self.assertEqual(v.status, "fail")
 
     def test_an_owner_approval_of_an_older_head_does_not_count(self) -> None:
         v = run(self.ROWS, reviews=[owner_review(1, "APPROVED", commit=OLD)])
@@ -279,13 +338,25 @@ class OwnerApproval(unittest.TestCase):
         self.assertIn(HEAD[:8], v.detail)
 
     def test_an_approval_by_someone_else_does_not_count(self) -> None:
-        v = run(self.ROWS, reviews=[owner_review(1, "APPROVED", login="someone")])
+        v = run(self.ROWS, reviews=[owner_review(1, "APPROVED", uid=7, login="someone")])
         self.assertEqual(v.status, "fail")
 
-    def test_the_reviewer_apps_approval_is_not_the_owners(self) -> None:
-        bot = {"id": 1, "state": "APPROVED", "commit_id": HEAD,
-               "user": {"login": "Rob-branchLeft", "id": 334340710, "type": "Bot"}}
+    def test_a_bot_with_the_owners_id_is_not_the_owner(self) -> None:
+        bot = owner_review(1, "APPROVED")
+        bot["user"] = {"login": "Rob-branchLeft", "id": OWNER_ID, "type": "Bot"}
         self.assertEqual(run(self.ROWS, reviews=[bot]).status, "fail")
+
+    def test_an_unreadable_owner_review_is_refused_not_ignored(self) -> None:
+        broken = owner_review(2, "CHANGES_REQUESTED")
+        broken["commit_id"] = None
+        v = run(self.ROWS, reviews=[owner_review(1, "APPROVED"), broken])
+        self.assertEqual(v.status, "refused")
+
+    def test_an_unreadable_review_by_a_stranger_is_ignored(self) -> None:
+        broken = owner_review(2, "CHANGES_REQUESTED", uid=7, login="stranger")
+        broken["commit_id"] = None
+        v = run(self.ROWS, reviews=[owner_review(1, "APPROVED"), broken])
+        self.assertEqual(v.status, "pass")
 
     def test_a_later_change_request_or_dismissal_withdraws_the_approval(self) -> None:
         for state in ("CHANGES_REQUESTED", "DISMISSED"):
@@ -295,8 +366,16 @@ class OwnerApproval(unittest.TestCase):
 
     def test_the_second_owner_account_can_approve_after_the_first_asked_for_changes(self) -> None:
         v = run(self.ROWS, reviews=[owner_review(1, "CHANGES_REQUESTED"),
-                                    owner_review(2, "APPROVED", login="RobMurray98")])
+                                    owner_review(2, "APPROVED", uid=OTHER_OWNER_ID,
+                                                 login="RobMurray98")])
         self.assertEqual(v.status, "pass")
+
+    def test_the_approval_is_the_latest_by_submission_time(self) -> None:
+        late = owner_review(10, "CHANGES_REQUESTED")
+        late["submitted_at"] = "2026-12-08T10:30:00Z"
+        early = owner_review(11, "APPROVED")
+        early["submitted_at"] = "2026-12-08T10:00:00Z"
+        self.assertEqual(run(self.ROWS, reviews=[late, early]).status, "fail")
 
     def test_unreadable_reviews_are_refused_when_a_marker_is_added(self) -> None:
         v = pr.no_inline_markers_verdict(view(), self.ROWS, lambda p, r: None, lambda: None,
@@ -305,7 +384,7 @@ class OwnerApproval(unittest.TestCase):
 
     def test_the_failure_names_the_fix(self) -> None:
         v = run(self.ROWS, reviews=[])
-        self.assertIn("Remove it", v.detail)
+        self.assertIn("Remove the marker", v.detail)
         self.assertIn("Rob-branchLeft".casefold(), v.detail.casefold())
 
 

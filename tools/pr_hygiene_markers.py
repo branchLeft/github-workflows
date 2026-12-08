@@ -71,6 +71,14 @@ def added_marker_hits(path: str, patch: str) -> List[Tuple[str, int, str]]:
     return hits
 
 
+def patch_line_counts(patch: str) -> Tuple[int, int]:
+    """`(added, removed)` lines a unified-diff patch shows, to set against the
+    file's `additions` and `deletions`: a patch that shows fewer is cut short."""
+    lines = patch.split("\n")
+    return (sum(1 for line in lines if line.startswith("+")),
+            sum(1 for line in lines if line.startswith("-")))
+
+
 def text_marker_lines(text: str) -> Dict[str, int]:
     """Each marker-bearing line of a whole file, stripped, with how many times it
     appears: what a file with no readable patch is compared by."""

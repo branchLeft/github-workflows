@@ -28,8 +28,13 @@ on:
         type: string
         required: false
         default: "334340710"
+      owner-account-ids:
+        description: "Comma-separated numeric user ids of the owner's accounts; the only thing that recognises the owner"
+        type: string
+        required: false
+        default: "311375434,20224212"
       owner-accounts:
-        description: "Comma-separated logins of the owner's accounts"
+        description: "Comma-separated logins of the owner's accounts, named in messages only"
         type: string
         required: false
         default: "Rob-branchLeft,RobMurray98"
@@ -208,6 +213,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           PR_HYGIENE_AGENT_BOT_ID: ${{ inputs.agent-bot-id }}
           PR_HYGIENE_REVIEWER_BOT_ID: ${{ inputs.reviewer-bot-id }}
+          PR_HYGIENE_OWNER_ACCOUNT_IDS: ${{ inputs.owner-account-ids }}
           PR_HYGIENE_OWNER_ACCOUNTS: ${{ inputs.owner-accounts }}
           PR_HYGIENE_DEPENDABOT_NEEDS_REVIEWER: ${{ inputs.dependabot-requires-reviewer }}
         run: python3 .pr-hygiene/tools/pr_hygiene.py reviewer-approval
@@ -263,5 +269,6 @@ jobs:
         if: github.event_name != 'merge_group'
         env:
           GH_TOKEN: ${{ github.token }}
+          PR_HYGIENE_OWNER_ACCOUNT_IDS: ${{ inputs.owner-account-ids }}
           PR_HYGIENE_OWNER_ACCOUNTS: ${{ inputs.owner-accounts }}
         run: python3 .pr-hygiene/tools/pr_hygiene.py no-inline-markers

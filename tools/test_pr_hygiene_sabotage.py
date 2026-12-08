@@ -22,7 +22,7 @@ WORKFLOW = TOOLS.parent / ".github" / "workflows" / "pr-hygiene.yml"
 DOC = TOOLS / "pr-hygiene.md"
 SOURCES = ("pr_hygiene.py", "pr_hygiene_markers.py", "pr_hygiene_review.py")
 TEST_MODULES = ("test_pr_hygiene", "test_pr_hygiene_review", "test_pr_hygiene_markers",
-                "test_pr_hygiene_cli")
+                "test_pr_hygiene_cli", "test_pr_hygiene_workflow")
 JOBS = ("names-issue", "owner-decision-label", "reviewer-approval", "no-inline-markers")
 BASE_REF = "ref: ${{ github.event.pull_request.base.sha }}"
 HEAD_REF = "ref: ${{ github.event.pull_request.head.sha }}"
@@ -76,7 +76,7 @@ CASES = [
          "test_a_blank_label_input_is_the_default_not_an_empty_list"),
     Case("an approval of an older head accepted", "pr_hygiene.py",
          "if latest.commit_id != head:", "if False:",
-         "test_an_approval_of_an_older_head_fails"),
+         "test_an_older_commit_id_fails_even_when_the_body_names_the_head"),
     Case("a bot matched by id alone, not by type", "pr_hygiene_review.py",
          'return user_type == "Bot" and user_id is not None and user_id == expected_id',
          "return user_id is not None and user_id == expected_id",
@@ -99,11 +99,50 @@ CASES = [
          "if view.changed_files is None or view.changed_files != len(files):", "if False:",
          "test_a_file_list_shorter_than_the_count_is_refused"),
     Case("an unreadable patchless file skipped", "pr_hygiene.py",
-         'raise _Unreadable("could not read %s at the head" % row.filename)', "return []",
+         'raise _Unreadable("could not read %s at the head" % row.filename)',
+         "return [], False",
          "test_a_file_with_no_patch_that_cannot_be_read_is_refused"),
     Case("a cut-short listing read as complete", "pr_hygiene.py",
          "            return out\n    return None", "            return out\n    return out",
          "test_a_listing_longer_than_the_cap_is_none_not_truncated"),
+    Case("an approval bound by commit_id alone, not its Reviewed-head line", "pr_hygiene.py",
+         "if heads[0] != head:", "if False:",
+         "test_a_commit_id_moved_to_the_head_does_not_bind_an_older_reviewed_head"),
+    Case("more than one Reviewed-head line accepted", "pr_hygiene.py",
+         "if len(heads) != 1:", "if len(heads) < 1:",
+         "test_two_reviewed_head_lines_fail_even_when_both_are_the_head"),
+    Case("the owner's pull request recognised by login", "pr_hygiene.py",
+         "if reviews_mod.is_person(view.author_id, view.author_type, policy.owner_ids):",
+         "if view.author_login.casefold() in {n.casefold() for n in policy.owner_logins}:",
+         "test_a_user_with_the_owners_login_but_another_id_is_not_the_owner"),
+    Case("an owner approval recognised without the id", "pr_hygiene_review.py",
+         'return user_type == "User" and user_id is not None and user_id in ids',
+         'return user_type == "User"',
+         "test_an_approval_by_the_owners_login_with_another_id_does_not_count"),
+    Case("reviews ordered by id, not submission time", "pr_hygiene_review.py",
+         "key=lambda r: (r.submitted_at, r.review_id)", "key=lambda r: r.review_id",
+         "test_a_change_request_submitted_later_wins_over_a_higher_id_approval"),
+    Case("a cut-short patch trusted", "pr_hygiene.py",
+         "if markers.patch_line_counts(row.patch) != (row.additions, row.deletions):",
+         "if False:",
+         "test_a_patch_shorter_than_its_additions_needs_the_owners_approval"),
+    Case("a review with a null user fails the whole check", "pr_hygiene_review.py",
+         "        if not isinstance(user, dict):\n            continue",
+         "        if not isinstance(user, dict):\n            return None",
+         "test_a_review_with_a_null_user_is_ignored_not_fatal"),
+    Case("an unreadable reviewer review ignored", "pr_hygiene.py",
+         "for a in parsed.unreadable):", "for a in []):",
+         "test_a_broken_review_by_the_reviewer_app_is_refused"),
+    Case("an unreadable owner review ignored", "pr_hygiene.py",
+         "for a in found_reviews.unreadable):", "for a in []):",
+         "test_an_unreadable_owner_review_is_refused_not_ignored"),
+    Case("the owner ids input default drops an account", "pr-hygiene.yml",
+         'default: "311375434,20224212"', 'default: "311375434"',
+         "test_the_declared_inputs_and_their_defaults"),
+    Case("an input wired to a misspelt environment variable", "pr-hygiene.yml",
+         "PR_HYGIENE_REVIEWER_BOT_ID: ${{ inputs.reviewer-bot-id }}",
+         "PR_HYGIENE_REVIEWER_BOT_IDD: ${{ inputs.reviewer-bot-id }}",
+         "test_the_bot_id_inputs_reach_the_tool"),
 ]
 
 
@@ -211,7 +250,10 @@ def main() -> int:
             tools = root / "tools"
             tools.mkdir(parents=True)
             (root / ".github" / "workflows").mkdir(parents=True)
-            shutil.copy(WORKFLOW, root / ".github" / "workflows" / WORKFLOW.name)
+            copied = workflow
+            if case.source == WORKFLOW.name:
+                copied = mutate(workflow, case.old, case.new)
+            (root / ".github" / "workflows" / WORKFLOW.name).write_text(copied, encoding="utf-8")
             shutil.copy(DOC, tools / DOC.name)
             for name, body in sources.items():
                 if name == case.source:
