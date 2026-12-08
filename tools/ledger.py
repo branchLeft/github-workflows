@@ -38,6 +38,12 @@ API = "https://api.github.com"
 # credential scoped to it. The target is deliberately not an input.
 ISSUE_REPO = "branchLeft/workspace"
 ISSUE_TITLE_PREFIX = "Ledger: "
+# The label every ledger issue carries, so the list read to find the caller's issue is only the
+# ledger's own, not every open issue of the workspace.
+ISSUE_LABEL = "ledger"
+# GitHub refuses an issue body or a comment of more than 65,536 characters; the table is cut well
+# before that and the rest of the text is short.
+TABLE_BUDGET = 60000
 
 KIND_NO_PR = "no-pull-request"
 KIND_REWRITTEN = "history-rewritten"
@@ -67,6 +73,8 @@ KINDS = (
 # A check run that ended in one of these is red. Neutral, skipped, stale and success are not.
 RED_CONCLUSIONS = frozenset({"failure", "cancelled", "timed_out", "startup_failure"})
 RED_STATES = frozenset({"failure", "error"})
+# A matrix job cancelled before it expanded keeps its name template.
+UNEXPANDED = "${{"
 # A review that changes where a reviewer stands. A comment does not.
 DECISIVE_REVIEW_STATES = frozenset({"APPROVED", "CHANGES_REQUESTED", "DISMISSED"})
 # Deployment status states that only appear once the gate has let the job start.
@@ -679,6 +687,8 @@ class RepoReport:
     commits: int = 0
     pulls: int = 0
     deployments: int = 0
+    not_required: int = 0
+    notes: list[str] = field(default_factory=list)
     exceptions: list[Exc] = field(default_factory=list)
 
 
@@ -779,12 +789,62 @@ def has_qualifying_approval(
 class CheckState:
     red: list[str]
     considered: int
+    ignored: int = 0
 
 
-def judge_check_runs(runs: Sequence[CheckRun], merged: datetime) -> CheckState:
+@dataclass(frozen=True)
+class Required:
+    """The checks the branch's rules require. `contexts` is None when no list could be read."""
+
+    contexts: frozenset[str] | None
+    merge_queue: bool
+    why: str = ""
+
+
+NO_REQUIRED = Required(None, False)
+
+
+def read_required(rules: Sequence[object]) -> Required:
+    """The union of the contexts of every required-status-checks rule that applies to the
+    branch, from `GET /rules/branches/{branch}`. No such rule means no list was read."""
+    contexts: set[str] = set()
+    found = False
+    queue = False
+    for rule in rules:
+        blob = as_obj(rule)
+        kind = text_of(blob, "type")
+        if blob is None or kind is None:
+            unreadable("a branch rule has no type")
+        if kind == "merge_queue":
+            queue = True
+        if kind != "required_status_checks":
+            continue
+        found = True
+        parameters = as_obj(blob.get("parameters"))
+        listed = as_list(parameters.get("required_status_checks")) if parameters else None
+        if listed is None:
+            unreadable("a required status checks rule lists no checks")
+        for item in listed:
+            context = text_of(as_obj(item), "context")
+            if context is None:
+                unreadable("a required status check has no context")
+            contexts.add(context)
+    if not found:
+        return Required(None, queue, "the branch has no required status checks rule")
+    return Required(frozenset(contexts), queue)
+
+
+def judge_check_runs(
+    runs: Sequence[CheckRun], merged: datetime, required: frozenset[str] | None = None
+) -> CheckState:
     """The state of each check as of the merge. Per check (name and app) the latest attempt that
     started no later than the merge counts; a later re-run cannot hide it. A check that had not
-    completed by the merge is red, and so is one that ended in a failing conclusion."""
+    completed by the merge is red, and so is one that ended in a failing conclusion.
+
+    With a list of required checks only those are judged, and the others are counted and never
+    red. Without one, every check is judged, except that a run cancelled before its matrix
+    expanded (its name still holds the unexpanded template) is ignored, and a check unfinished at
+    the merge is red only if it had not ended `success` by the time of reading."""
     latest: dict[tuple[str, int | None], CheckRun] = {}
     epoch = datetime.min.replace(tzinfo=UTC)
     for run in runs:
@@ -795,19 +855,43 @@ def judge_check_runs(runs: Sequence[CheckRun], merged: datetime) -> CheckState:
         if held is None or (run.started or epoch, run.id) > (held.started or epoch, held.id):
             latest[key] = run
     red: list[str] = []
+    ignored = 0
     for run in latest.values():
+        if required is not None and run.name not in required:
+            ignored += 1
+            continue
         unfinished = run.status != "completed" or run.completed is None or run.completed > merged
         if unfinished:
-            red.append(f"{run.name} (not finished at merge)")
+            ended_green = run.status == "completed" and run.conclusion == "success"
+            if required is None and ended_green:
+                continue
+            red.append(f"{run.name} (pending at merge)")
         elif run.conclusion in RED_CONCLUSIONS:
+            stub = run.conclusion == "cancelled" and UNEXPANDED in run.name
+            if required is None and stub:
+                continue
             red.append(f"{run.name} ({run.conclusion})")
-    return CheckState(red, len(latest))
+    return CheckState(red, len(latest), ignored)
 
 
-def judge_statuses(entries: Sequence[StatusEntry], merged: datetime) -> CheckState:
+def missing_required(
+    required: frozenset[str],
+    runs: Sequence[CheckRun],
+    statuses: Sequence[StatusEntry],
+    merged: datetime,
+) -> list[str]:
+    """Required contexts with no check run and no status that existed at the merge."""
+    seen = {r.name for r in runs if r.started is None or r.started <= merged}
+    seen |= {s.context for s in statuses if s.created <= merged}
+    return sorted(required - seen)
+
+
+def judge_statuses(
+    entries: Sequence[StatusEntry], merged: datetime, required: frozenset[str] | None = None
+) -> CheckState:
     """The same for commit statuses: the latest per context no later than the merge. A pending
     status at the merge is red. A context whose only statuses came after the merge counts only if
-    one of them failed."""
+    one of them failed. With a list of required checks, a context outside it is counted only."""
     before: dict[str, StatusEntry] = {}
     after_red: set[str] = set()
     for entry in entries:
@@ -817,9 +901,13 @@ def judge_statuses(entries: Sequence[StatusEntry], merged: datetime) -> CheckSta
                 before[entry.context] = entry
         elif entry.state in RED_STATES:
             after_red.add(entry.context)
-    red = [f"{c} ({e.state})" for c, e in before.items() if e.state != "success"]
-    red += [f"{c} (failed after merge)" for c in sorted(after_red) if c not in before]
-    return CheckState(red, len(before))
+    contexts = set(before) | after_red
+    judged = contexts if required is None else contexts & required
+    red = [f"{c} ({e.state})" for c, e in before.items() if c in judged and e.state != "success"]
+    red += [
+        f"{c} (failed after merge)" for c in sorted(after_red) if c in judged and c not in before
+    ]
+    return CheckState(red, len(before), len(contexts - judged))
 
 
 def commit_exception(repo: str, branch: str, commit: Commit) -> Exc:
@@ -1023,6 +1111,8 @@ class Auditor:
         self._since = stamp(self._since_dt)
         self._gating: dict[tuple[str, str], Gating] = {}
         self._on_default: dict[tuple[str, str], bool] = {}
+        self._required: dict[str, Required] = {}
+        self._seen: dict[str, set[int]] = {}
 
     @property
     def since(self) -> str:
@@ -1074,11 +1164,33 @@ class Auditor:
     def _read(self, repo: str, branch: str, report: RepoReport) -> None:
         judged: set[int] = set()
         covered: set[str] = set()
-        self._activity(repo, branch, report, judged, covered)
+        self._read_required(repo, branch, report)
+        feed_read = self._activity(repo, branch, report, judged, covered)
         self._cross_check(repo, branch, report, judged, covered)
+        if feed_read and report.activity == 0 and report.commits > 0:
+            self._note(
+                report,
+                f"the activity feed of {branch} is empty for the window, yet the commit list holds "
+                f"{report.commits} commit(s) in it: the feed is lagging or incomplete",
+            )
         report.pulls = len(judged)
         self._gated_environments(repo, report)
         self._deployments(repo, branch, report)
+
+    def _read_required(self, repo: str, branch: str, report: RepoReport) -> None:
+        """The checks the branch's rules require. If they cannot be read, every check is judged
+        under the fallback rule and the report says so."""
+        quoted = urllib.parse.quote(branch, safe="")
+        try:
+            rules = self._api.pages(f"/repos/{repo}/rules/branches/{quoted}?per_page=100")
+            required = read_required(rules)
+        except ApiError as error:
+            self._soft(error)
+            self._note(report, f"the required checks of {branch}: {error}")
+            required = Required(None, False, "the required checks could not be read")
+        if required.contexts is None:
+            report.notes.append(f"{required.why}, so every check was judged.")
+        self._required[repo] = required
 
     # -- the activity feed: the primary source ------------------------------------
 
@@ -1107,13 +1219,14 @@ class Auditor:
 
     def _activity(
         self, repo: str, branch: str, report: RepoReport, judged: set[int], covered: set[str]
-    ) -> None:
+    ) -> bool:
+        """Read the feed. False when it could not be read."""
         try:
             head, entries = self._entries(repo, branch)
         except ApiError as error:
             self._soft(error)
             self._note(report, f"the activity feed of {branch}: {error}")
-            return
+            return False
         if entries and entries[-1].after != head:
             self._note(
                 report,
@@ -1133,22 +1246,55 @@ class Auditor:
                 )
         windowed = [e for e in entries if e.moment >= self._since_dt]
         report.activity = len(windowed)
+        seen = self._seen.setdefault(repo, set())
         for entry in windowed:
-            covered.add(entry.after)
-            if entry.kind == PUSH_ACTIVITY:
-                self._push(repo, branch, entry, report, covered)
-            elif entry.kind in REWRITE_ACTIVITY:
-                report.exceptions.append(rewrite_exception(repo, branch, entry))
-            elif entry.kind in MERGE_ACTIVITY:
-                self._merge_entry(repo, branch, entry, report, judged)
-            else:
-                self._note(
-                    report,
-                    f"an activity entry of type {clean(entry.kind, 40)}, which this tool does not know",
-                    sha=entry.after,
-                    when=entry.when,
-                    who=actor_name(entry.actor),
-                )
+            seen.add(entry.id)
+            self._dispatch(repo, branch, entry, report, judged, covered)
+        return True
+
+    def _dispatch(
+        self,
+        repo: str,
+        branch: str,
+        entry: Activity,
+        report: RepoReport,
+        judged: set[int],
+        covered: set[str],
+    ) -> None:
+        covered.add(entry.after)
+        if entry.kind == PUSH_ACTIVITY:
+            self._push(repo, branch, entry, report, covered)
+        elif entry.kind in REWRITE_ACTIVITY:
+            report.exceptions.append(rewrite_exception(repo, branch, entry))
+        elif entry.kind in MERGE_ACTIVITY:
+            self._merge_entry(repo, branch, entry, report, judged)
+        else:
+            self._note(
+                report,
+                f"an activity entry of type {clean(entry.kind, 40)}, which this tool does not know",
+                sha=entry.after,
+                when=entry.when,
+                who=actor_name(entry.actor),
+            )
+
+    def _catch_up(
+        self, repo: str, branch: str, report: RepoReport, judged: set[int], covered: set[str]
+    ) -> None:
+        """Read the feed again, for a commit the first read did not account for may have landed
+        while this run was reading. Entries not seen before are judged like any other."""
+        try:
+            _, entries = self._entries(repo, branch)
+        except ApiError as error:
+            self._soft(error)
+            self._note(report, f"the activity feed of {branch}, read again: {error}")
+            return
+        seen = self._seen.setdefault(repo, set())
+        for entry in entries:
+            if entry.id in seen or entry.moment < self._since_dt:
+                continue
+            seen.add(entry.id)
+            report.activity += 1
+            self._dispatch(repo, branch, entry, report, judged, covered)
 
     def _push(
         self, repo: str, branch: str, entry: Activity, report: RepoReport, covered: set[str]
@@ -1239,6 +1385,7 @@ class Auditor:
             report.commits = len(covered)
             return
         report.commits = len(covered | {c.sha for c in commits})
+        unmatched: list[Commit] = []
         for commit in commits:
             if commit.sha in covered:
                 continue
@@ -1256,9 +1403,14 @@ class Auditor:
                 )
                 continue
             if not found:
-                report.exceptions.append(commit_exception(repo, branch, commit))
+                unmatched.append(commit)
             for assoc in found:
                 self._pull(repo, assoc.number, commit.sha, commit.url, commit.date, report, judged)
+        if unmatched:
+            self._catch_up(repo, branch, report, judged, covered)
+        for commit in unmatched:
+            if commit.sha not in covered:
+                report.exceptions.append(commit_exception(repo, branch, commit))
 
     # -- one pull request ---------------------------------------------------------
 
@@ -1305,11 +1457,17 @@ class Auditor:
                 when=when,
             )
             return
-        checks = judge_check_runs(runs, pull.merged)
+        required = self._required.get(repo, NO_REQUIRED)
+        checks = judge_check_runs(runs, pull.merged, required.contexts)
+        judged_statuses = judge_statuses(statuses, pull.merged, required.contexts)
+        if required.contexts is not None and not required.merge_queue:
+            # In a merge queue the checks run on the merge group's commit, so a required check
+            # with no run on the pull request's head is not a missing one.
+            for name in missing_required(required.contexts, runs, statuses, pull.merged):
+                checks.red.append(f"{name} (required check missing)")
+        report.not_required += checks.ignored + judged_statuses.ignored
         report.exceptions.extend(
-            pull_exceptions(
-                repo, pull, reviews, checks, judge_statuses(statuses, pull.merged), self._cfg
-            )
+            pull_exceptions(repo, pull, reviews, checks, judged_statuses, self._cfg)
         )
 
     # -- environments and deployments ---------------------------------------------
@@ -1399,9 +1557,7 @@ class Auditor:
         self, repo: str, branch: str, run: Run, env: str, approved: bool, report: RepoReport
     ) -> None:
         gating = Gating(True, "an approval", None) if approved else self._gating_of(repo, env)
-        if not gating.gated:
-            return
-        if not approved:
+        if gating.gated and not approved:
             report.exceptions.append(
                 Exc(
                     repo,
@@ -1519,14 +1675,20 @@ def render_markdown(report: Report) -> str:
     lines += [
         f"Window: since {report.since} ({report.window_hours:g} hours), read at {report.generated_at}.",
         "",
-        "| Repo | Default branch | Activity entries | Commits | Pull requests | Deployments | Exceptions |",
-        "| --- | --- | --- | --- | --- | --- | --- |",
+        (
+            "| Repo | Default branch | Activity entries | Commits | Pull requests "
+            "| Checks not required | Deployments | Exceptions |"
+        ),
+        "| --- | --- | --- | --- | --- | --- | --- | --- |",
     ]
     for r in report.repos:
         lines.append(
             f"| {cell(r.repo)} | {cell(r.default_branch or 'unknown')} | {r.activity} | {r.commits} "
-            f"| {r.pulls} | {r.deployments} | {len(r.exceptions)} |"
+            f"| {r.pulls} | {r.not_required} | {r.deployments} | {len(r.exceptions)} |"
         )
+    notes = [f"- {cell(r.repo)}: {cell(note)}" for r in report.repos for note in r.notes]
+    if notes:
+        lines += ["", "Notes:", "", *notes]
     return "\n".join(lines) + "\n"
 
 
@@ -1541,6 +1703,7 @@ def report_json(report: Report) -> dict[str, object]:
             "commits": commits,
             "pull_requests": pulls,
             "deployments": deployments,
+            "checks_not_required": sum(r.not_required for r in report.repos),
             "exceptions": len(report.exceptions()),
         },
         "repos": [
@@ -1550,7 +1713,9 @@ def report_json(report: Report) -> dict[str, object]:
                 "activity_entries": r.activity,
                 "commits": r.commits,
                 "pull_requests": r.pulls,
+                "checks_not_required": r.not_required,
                 "deployments": r.deployments,
+                "notes": r.notes,
                 "exceptions": len(r.exceptions),
             }
             for r in report.repos
@@ -1574,6 +1739,32 @@ def night_marker(day: str) -> str:
     return f"<!-- ledger-night: {day} -->"
 
 
+def capped_table(exceptions: Sequence[Exc], run_url: str, budget: int = TABLE_BUDGET) -> list[str]:
+    """The table of records, cut short when it would pass the size GitHub accepts for an issue
+    body or a comment. What is cut is counted and the run, whose report holds every record, is
+    linked."""
+    table = render_table(exceptions)
+    lines = table[:2]
+    used = sum(len(line) + 1 for line in lines)
+    shown = 0
+    for row in table[2:]:
+        if used + len(row) + 1 > budget:
+            break
+        lines.append(row)
+        used += len(row) + 1
+        shown += 1
+    hidden = len(exceptions) - shown
+    if hidden:
+        lines += [
+            "",
+            (
+                f"{hidden} more exception(s) are not shown here. Every record is in the report "
+                f"of the run: {run_url}"
+            ),
+        ]
+    return lines
+
+
 def issue_body(
     caller_repo: str, day: str, run_url: str, exceptions: Sequence[Exc], counts_line: str
 ) -> str:
@@ -1585,7 +1776,7 @@ def issue_body(
             "updated; each night with exceptions adds a comment."
         ),
         "",
-        *render_table(exceptions),
+        *capped_table(exceptions, run_url),
         "",
         f"Looked at: {counts_line.removeprefix('No exceptions in ')}.",
         "",
@@ -1599,7 +1790,7 @@ def night_comment(day: str, run_url: str, exceptions: Sequence[Exc], counts_line
         night_marker(day),
         f"{len(exceptions)} exception(s) on {day}.",
         "",
-        *render_table(exceptions),
+        *capped_table(exceptions, run_url),
         "",
         f"Looked at: {counts_line.removeprefix('No exceptions in ')}.",
         "",
@@ -1612,7 +1803,9 @@ def find_open_issue(api: Api, caller_repo: str) -> int | None:
     """The one open ledger issue of this caller: an exact title prefix and the marker line,
     read through the issues list (not the search index, which lags)."""
     marker = issue_marker(caller_repo)
-    for item in api.pages(f"/repos/{ISSUE_REPO}/issues?state=open&per_page=100"):
+    for item in api.pages(
+        f"/repos/{ISSUE_REPO}/issues?state=open&labels={ISSUE_LABEL}&per_page=100"
+    ):
         blob = as_obj(item)
         number = int_of(blob, "number")
         if number is None or (blob is not None and "pull_request" in blob):
@@ -1634,12 +1827,20 @@ def upsert_issue(
     body = issue_body(caller_repo, day, run_url, exceptions, counts_line)
     number = find_open_issue(api, caller_repo)
     if number is None:
-        created = int_of(
-            as_obj(api.send("POST", f"/repos/{ISSUE_REPO}/issues", {"title": title, "body": body})),
-            "number",
+        opened = as_obj(
+            api.send(
+                "POST",
+                f"/repos/{ISSUE_REPO}/issues",
+                {"title": title, "body": body, "labels": [ISSUE_LABEL]},
+            )
         )
+        created = int_of(opened, "number")
         if created is None:
             unreadable("the new issue answered no number")
+        labels = as_list(opened.get("labels")) if opened is not None else None
+        if not any(text_of(as_obj(item), "name") == ISSUE_LABEL for item in labels or []):
+            # Without the label tomorrow's run would not find this issue and would open another.
+            unreadable(f"the new issue {ISSUE_REPO}#{created} did not take the {ISSUE_LABEL} label")
         return f"opened {ISSUE_REPO}#{created}"
     api.send("PATCH", f"/repos/{ISSUE_REPO}/issues/{number}", {"title": title, "body": body})
     comment = night_comment(day, run_url, exceptions, counts_line)

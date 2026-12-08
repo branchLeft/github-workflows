@@ -27,7 +27,9 @@ The ledger does not trust commit dates, which the author of a commit chooses. It
 
 The chain must be continuous. Each entry's `before` must equal the previous entry's `after`, and the newest `after` must equal the branch's current head (read again once if the branch moved while the feed was read). A gap, or a feed that stops short of the head, is an `unreadable` record, because something moved the branch that the feed does not show.
 
-The commit list for the window is read as a cross-check only. A commit it lists that the feed does not account for is looked up the same way as a merge entry: no merged pull request into the branch makes it a `no-pull-request` record.
+The commit list for the window is read as a cross-check only. A commit it lists that the feed does not account for is looked up the same way as a merge entry: no merged pull request into the branch makes it a `no-pull-request` record. Before such a record is written the feed is read once more, because a merge may have landed while the run was reading; an entry that appears then is judged as any other.
+
+An empty feed for the window, while the commit list holds commits in it, is `unreadable`, not clean: the feed is lagging or incomplete.
 
 ## The checks
 
@@ -39,13 +41,19 @@ Each exception is one record: repository, kind, commit sha, pull request number 
 | `history-rewritten` | A `force_push`, `branch_deletion` or `branch_creation` entry. |
 | `unapproved-merge` | A merged pull request has no qualifying approval at its final head, given no later than `merged_at`. A reviewer's latest decisive review counts: a later change request or a dismissal withdraws an approval, a comment does not, an approval of an earlier head is not an approval of this one, and an approval submitted after the merge approves nothing that was merged. |
 | `unexpected-merger` | A pull request was merged by an account that is not allowed, or whose merger is not recorded. A login ending in `[bot]` is accepted only as a `Bot`, any other only as a `User`, and a numeric id must match when ids are given. Owner accounts are allowed mergers. |
-| `red-at-merge` | Judged as of `merged_at`, over every run read for the head (`filter=all`): per check name and app, the latest attempt that started no later than the merge counts. It is red if it had not completed by the merge, or ended `failure`, `cancelled`, `timed_out` or `startup_failure`. A re-run after the merge cannot hide it. A commit status counts the same way: the latest per context at the merge, red unless `success`; a status that failed only after the merge is red too. `neutral`, `skipped`, `stale` and `success` are fine. A job cancelled before its matrix expanded shows under its unexpanded name (`${{ matrix.x }}`) and is reported as cancelled; it is a record for a person to dismiss. |
+| `red-at-merge` | A check the branch's rules **require** (see below) was red as of `merged_at`: its latest attempt that started no later than the merge (per name and app, over every run read for the head with `filter=all`) had not completed by the merge ("pending at merge"), or ended `failure`, `cancelled`, `timed_out` or `startup_failure`. A re-run after the merge cannot hide it. A required context with no run and no status at the merge is red too ("required check missing"), except in a repository whose rules use a merge queue, where the checks run on the merge group's commit. A commit status counts the same way: the latest per context at the merge, red unless `success`; a status that failed only after the merge is red. `neutral`, `skipped`, `stale` and `success` are fine. A check that is not required never raises this record; the summary counts them instead. |
 | `no-checks` | The head had no check run and no status at the merge, and nothing was red. |
 | `deployment-without-approval` | A run of a configured deploy workflow deployed to an environment that is gated, and no `approved` entry of that run's approvals covers that environment. |
 | `deployment-by-unexpected-actor` | An `approved` approval of a run is by an account outside the allowed list: the reviewer bot, the allowed mergers and the owners, each by login, type and numeric id. |
-| `deployment-off-branch` | A run deployed to a gated environment at a commit that is not on the default branch. Runs are matched by the default branch and by manual dispatch, and the head commit is compared with the branch. |
+| `deployment-off-branch` | A run deployed to an environment, gated or not, at a commit that is not on the default branch. Runs are matched by the default branch and by manual dispatch, and the head commit is compared with the branch. |
 | `environment-ungated` | An environment the caller says must be gated has neither required reviewers nor an enabled custom protection rule. |
 | `unreadable` | Anything the ledger tried to read and could not, or could read but not understand: an API error, a shape it does not know, a repository the token cannot see, a gap in the feed. After bounded retries of a rate limit, the repository is one `unreadable` record. It is never skipped and never read as clean. |
+
+### Which checks are required
+
+The required checks are read from `GET /repos/{o}/{r}/rules/branches/{default}`: the union of the contexts of every `required_status_checks` rule that applies to the branch. The route is "the checks the branch's rules require were green", so only those are judged. A check that is not required (an advisory lint, a job still running when an owner merged, a matrix job cancelled before it expanded) is not an exception.
+
+If no list can be read, every check is judged and the report says so (a note under the summary table, and `notes` in the JSON): when the rules endpoint answers an error the repository also gets an `unreadable` record; when the branch has no `required_status_checks` rule there is only the note. In that fallback a run cancelled before its matrix expanded (its name still holds the unexpanded template) is ignored, and a check unfinished at the merge is red only if it had not ended `success` by the time of reading.
 
 The reviewer bot is identified by login, numeric user id and type `Bot` together. A user account with the bot's login cannot exist, and a bot with the right login but another id is not the reviewer.
 
@@ -76,6 +84,8 @@ A night with ordinary, approved deployments is green. The ledger does not read a
 - **An exception made inside an actor's permissions.** A merge by an allowed account, with a qualifying approval, green checks and a pull request that should not have been written, is clean. The ledger checks the route, not the judgement.
 - **An approval that left no record.** An administrator bypass of an environment is not listed in the approvals; the ledger reports the deployment as unapproved and notes that administrators could bypass, but cannot tell a bypass from an approval it did not receive.
 - **Anything outside the window, and the feed's own limits.** The window is 26 hours by default so a nightly run overlaps the one before it. The feed is asked for the smallest period that holds the window, and a run that was skipped for longer than the window leaves a gap nobody reads.
+- **A deployment waiting for approval (`action_required`).** A run held at its gate has no deployment yet and is not judged; it is read on a later night once it has started.
+- **A re-run of an old run.** A re-run (attempt 2) of a run created before the window is outside the `created` filter, and it shares the first attempt's approval record. A deployment made that way is not seen.
 - **Whether a pull request's head is the code that was reviewed.** It checks the approval's commit against the final head, not the diff between them.
 - **Repositories it was not given, and repositories the token cannot read.** The second is reported as `unreadable`; the first is invisible.
 - **The audit log.** It answers 404 on this plan, so nothing here depends on it.
@@ -118,7 +128,7 @@ A `429`, or a `403` that carries `Retry-After` or says the budget is spent, is w
 
 ## The issue
 
-With `open-issue: true`, a step after the audit keeps one open issue per caller, titled `Ledger: N exception(s) on YYYY-MM-DD`, listing the records. It is found by the exact title prefix and a marker line naming the caller in its body, through the issues list (not search, whose index lags). A night with exceptions edits the issue and adds one comment, marked with the night's date; a second run the same night edits that comment instead of adding another. A night with no exception writes nothing, neither an issue nor a comment, and the red job is the signal on its own.
+With `open-issue: true`, a step after the audit keeps one open issue per caller, titled `Ledger: N exception(s) on YYYY-MM-DD`, listing the records. It is created with the label `ledger` and found by that label, the exact title prefix and a marker line naming the caller in its body, through the issues list (not search, whose index lags), so the list read is the ledger's own and not every open issue of the workspace. An issue that comes back without the label is an error, because the next night would not find it and would open another. The table is cut before it passes the size GitHub accepts for an issue body or a comment; the cut rows are counted and the run, whose report holds every record, is linked. A night with exceptions edits the issue and adds one comment, marked with the night's date; a second run the same night edits that comment instead of adding another. A night with no exception writes nothing, neither an issue nor a comment, and the red job is the signal on its own.
 
 The issue goes in the workspace repository, never in the caller's: the organisation standard CI-15 says a workflow opens issues only there, through a credential scoped to it, and that a workflow never holds `issues: write`. So the step runs with the `issues_token` secret, and the job's permissions are read scopes only. The target is not an input.
 

@@ -98,7 +98,39 @@ class FakeApi:
 
     def send(self, method: str, path: str, body: dict[str, object]) -> object:
         self.calls.append((method, path))
-        return self.answers.get(method + " " + path, {"number": 900})
+        return self.answers.get(
+            method + " " + path, {"number": 900, "labels": [{"name": lg.ISSUE_LABEL}]}
+        )
+
+
+class LandingApi(FakeApi):
+    """A merge lands while the run is reading. The feed and the head are read before it, the
+    commit list after, and the merge's pull request is not yet associated at the first look."""
+
+    def __init__(
+        self, answers: dict[str, object], early: dict[str, object], lagging_path: str
+    ) -> None:
+        super().__init__()
+        self.answers = answers
+        self.early = early
+        self.lagging_path = lagging_path
+        self.listed = False
+        self.looks = 0
+
+    def _answer(self, path: str) -> object:
+        key = path.split("?", 1)[0]
+        if not self.listed and key in self.early:
+            self.calls.append(("GET", path))
+            return self.early[key]
+        if key == self.lagging_path:
+            self.looks += 1
+            if self.looks == 1:
+                self.calls.append(("GET", path))
+                return []
+        found = super()._answer(path)
+        if key.endswith("/commits"):
+            self.listed = True
+        return found
 
 
 def commit_json(
@@ -184,6 +216,20 @@ class World:
         self.head = START
         self._next = 1
         self.api.answers[f"/repos/{repo}/commits"] = self.commits
+        # No required-status-checks rule: every check is judged, under the fallback rule.
+        self.api.answers[f"/repos/{repo}/rules/branches/main"] = []
+
+    def require(self, contexts: Sequence[str], *, merge_queue: bool = False) -> None:
+        """The branch's rules require these checks (and, optionally, use a merge queue)."""
+        rules: list[Json] = [
+            {
+                "type": "required_status_checks",
+                "parameters": {"required_status_checks": [{"context": c} for c in contexts]},
+            }
+        ]
+        if merge_queue:
+            rules.append({"type": "merge_queue", "parameters": {}})
+        self.api.answers[f"/repos/{self.repo}/rules/branches/main"] = rules
 
     def _entry(
         self,
@@ -480,6 +526,25 @@ class HistoryRewritten(unittest.TestCase):
 
 
 class Continuity(unittest.TestCase):
+    def test_a_merge_that_lands_while_the_run_reads_is_found_by_a_second_read_of_the_feed(
+        self,
+    ) -> None:
+        full = World()
+        full.add_merged_pull(1, "a" * 40, "b" * 40)
+        full.add_merged_pull(2, "c" * 40, "d" * 40)
+        feed = f"/repos/{REPO}/activity"
+        head = f"/repos/{REPO}/branches/main"
+        full.api.answers[feed] = list(reversed(full.entries))
+        full.api.answers[head] = {"commit": {"sha": full.head}}
+        early: dict[str, object] = {
+            feed: list(reversed(full.entries[:1])),
+            head: {"commit": {"sha": "a" * 40}},
+        }
+        api = LandingApi(full.api.answers, early, f"/repos/{REPO}/commits/{'c' * 40}/pulls")
+        report = lg.Auditor(api, cfg(), NOW).audit(REPO)
+        self.assertEqual(report.exceptions, [])
+        self.assertEqual((report.activity, report.pulls), (2, 2))
+
     def test_a_gap_in_the_chain_is_unreadable(self) -> None:
         world = World()
         world.add_merged_pull(1, "a" * 40, "b" * 40)
@@ -706,6 +771,12 @@ class RedAtMerge(unittest.TestCase):
     ) -> list[lg.Exc]:
         world = World()
         world.add_merged_pull(6, "a" * 40, "b" * 40, check_runs=runs, statuses=statuses)
+        # Every check here is a required one, so each is judged.
+        listed = [check_run()] if runs is None else runs
+        world.require(
+            [str(r["name"]) for r in listed if "name" in r]
+            + [str(s["context"]) for s in statuses or []]
+        )
         return world.audit().exceptions
 
     def test_each_red_conclusion_is_reported(self) -> None:
@@ -720,7 +791,7 @@ class RedAtMerge(unittest.TestCase):
             with self.subTest(status=status):
                 found = self.found([check_run("ci", None, status=status, completed=None)])
                 self.assertEqual([e.kind for e in found], [lg.KIND_RED])
-                self.assertIn("not finished at merge", found[0].description)
+                self.assertIn("pending at merge", found[0].description)
 
     def test_a_check_that_finished_green_after_the_merge_was_not_finished_at_the_merge(
         self,
@@ -824,6 +895,198 @@ class NoChecks(unittest.TestCase):
         self.assertEqual(
             [e.kind for e in self.found([check_run("ci", "failure")], [])], [lg.KIND_RED]
         )
+
+
+class RequiredChecks(unittest.TestCase):
+    """red-at-merge judges the checks the branch's rules require, and only those."""
+
+    GATE = "standards / Standards gates"
+    PARTS = ("static", "checks", "slow", "units")
+
+    def found(
+        self,
+        required: Sequence[str] | None,
+        runs: Sequence[Json],
+        statuses: Sequence[Json] | None = None,
+        merge_queue: bool = False,
+    ) -> lg.RepoReport:
+        world = World()
+        world.add_merged_pull(6, "a" * 40, "b" * 40, check_runs=runs, statuses=statuses)
+        if required is not None:
+            world.require(required, merge_queue=merge_queue)
+        return world.audit()
+
+    def pr163(
+        self, conclusion: str | None = "success", completed: str | None = AFTER_MERGE
+    ) -> list[Json]:
+        """A required check that ended green, and another check still running at the merge."""
+        return [
+            check_run(self.GATE),
+            check_run(
+                "opv-lint",
+                conclusion,
+                status="completed" if completed else "in_progress",
+                started="2026-12-07T08:55:00Z",
+                completed=completed,
+            ),
+        ]
+
+    def stub(self) -> Json:
+        return check_run(
+            "Lint the Ansible inputs (${{ matrix.part }})",
+            "cancelled",
+            started="2026-12-07T07:00:00Z",
+            completed="2026-12-07T07:00:00Z",
+        )
+
+    def pr1277(self) -> list[Json]:
+        return [self.stub(), *[check_run(f"lint ({p})") for p in self.PARTS]]
+
+    # -- the shape of github-workflows PR 163 -------------------------------------
+
+    def test_a_non_required_check_still_running_at_the_merge_is_clean(self) -> None:
+        report = self.found([self.GATE], self.pr163())
+        self.assertEqual(report.exceptions, [])
+        self.assertEqual(report.not_required, 1)
+
+    def test_a_non_required_check_that_is_still_running_when_read_is_clean(self) -> None:
+        self.assertEqual(self.found([self.GATE], self.pr163(None, None)).exceptions, [])
+
+    def test_a_non_required_check_that_failed_is_clean(self) -> None:
+        self.assertEqual(
+            self.found([self.GATE], self.pr163("failure", "2026-12-07T08:30:00Z")).exceptions, []
+        )
+
+    # -- the shape of shared-infra PR 1277 ----------------------------------------
+
+    def test_a_cancelled_matrix_stub_that_is_not_required_is_clean(self) -> None:
+        required = [f"lint ({p})" for p in self.PARTS]
+        report = self.found(required, self.pr1277())
+        self.assertEqual(report.exceptions, [])
+        self.assertEqual(report.not_required, 1)
+
+    # -- a required check ---------------------------------------------------------
+
+    def test_a_required_check_unfinished_at_the_merge_is_red(self) -> None:
+        for runs in (self.pr163(None, None), self.pr163("success", AFTER_MERGE)):
+            with self.subTest(runs=runs[1]["status"]):
+                found = self.found(["opv-lint"], runs).exceptions
+                self.assertEqual([e.kind for e in found], [lg.KIND_RED])
+                self.assertIn("opv-lint (pending at merge)", found[0].description)
+
+    def test_a_required_check_that_failed_is_red_with_its_conclusion(self) -> None:
+        found = self.found([self.GATE], [check_run(self.GATE, "timed_out")]).exceptions
+        self.assertEqual([e.kind for e in found], [lg.KIND_RED])
+        self.assertIn("(timed_out)", found[0].description)
+
+    def test_a_required_check_with_no_run_is_red_as_missing(self) -> None:
+        found = self.found([self.GATE, "opv-lint"], [check_run(self.GATE)]).exceptions
+        self.assertEqual([e.kind for e in found], [lg.KIND_RED])
+        self.assertIn("opv-lint (required check missing)", found[0].description)
+
+    def test_a_required_check_that_began_only_after_the_merge_is_missing(self) -> None:
+        late = check_run(self.GATE, started=AFTER_MERGE, completed="2026-12-07T10:30:00Z")
+        found = self.found([self.GATE], [late, check_run("other")]).exceptions
+        self.assertEqual([e.kind for e in found], [lg.KIND_RED])
+        self.assertIn("required check missing", found[0].description)
+
+    def test_under_a_merge_queue_a_required_check_with_no_run_is_not_flagged(self) -> None:
+        report = self.found([self.GATE, "opv-lint"], [check_run(self.GATE)], merge_queue=True)
+        self.assertEqual(report.exceptions, [])
+
+    def test_a_required_status_context_is_judged_and_satisfies_the_requirement(self) -> None:
+        self.assertEqual(
+            self.found(
+                ["legacy/ci"], [check_run("x")], [status_json("legacy/ci", "success")]
+            ).exceptions,
+            [],
+        )
+        found = self.found(["legacy/ci"], [check_run("x")], [status_json("legacy/ci", "pending")])
+        self.assertEqual(kinds(found), [lg.KIND_RED])
+
+    def test_a_status_that_is_not_required_is_never_red(self) -> None:
+        report = self.found([self.GATE], [check_run(self.GATE)], [status_json("other", "failure")])
+        self.assertEqual(report.exceptions, [])
+        self.assertEqual(report.not_required, 1)
+
+    def test_the_union_of_every_required_status_checks_rule_is_read(self) -> None:
+        world = World()
+        world.add_merged_pull(
+            6, "a" * 40, "b" * 40, check_runs=[check_run("one", "failure"), check_run("two")]
+        )
+
+        def rule(name: str) -> Json:
+            return {
+                "type": "required_status_checks",
+                "parameters": {"required_status_checks": [{"context": name}]},
+            }
+
+        world.api.answers[f"/repos/{REPO}/rules/branches/main"] = [
+            rule("one"),
+            {"type": "deletion"},
+            rule("two"),
+        ]
+        self.assertEqual(kinds(world.audit()), [lg.KIND_RED])
+
+    def test_a_required_list_that_is_empty_requires_nothing(self) -> None:
+        self.assertEqual(self.found([], [check_run("x", "failure")]).exceptions, [])
+
+    def test_no_checks_at_all_is_still_reported_when_nothing_is_required_to_exist(self) -> None:
+        self.assertEqual(kinds(self.found([], [])), [lg.KIND_NO_CHECKS])
+
+    # -- when the required list cannot be read -----------------------------------
+
+    def fallback(self, runs: Sequence[Json], rules: object | None = None) -> lg.RepoReport:
+        world = World()
+        world.add_merged_pull(6, "a" * 40, "b" * 40, check_runs=runs)
+        if rules is not None:
+            world.api.answers[f"/repos/{REPO}/rules/branches/main"] = rules
+        return world.audit()
+
+    def test_with_no_required_rule_a_cancelled_matrix_stub_is_ignored(self) -> None:
+        report = self.fallback(self.pr1277())
+        self.assertEqual(report.exceptions, [])
+        self.assertTrue(any("every check was judged" in n for n in report.notes))
+
+    def test_with_no_required_rule_a_check_unfinished_at_merge_but_green_when_read_is_clean(
+        self,
+    ) -> None:
+        self.assertEqual(self.fallback(self.pr163()).exceptions, [])
+
+    def test_with_no_required_rule_a_check_still_unfinished_when_read_is_red(self) -> None:
+        self.assertEqual(kinds(self.fallback(self.pr163(None, None))), [lg.KIND_RED])
+
+    def test_with_no_required_rule_a_check_unfinished_at_merge_that_failed_is_red(self) -> None:
+        self.assertEqual(kinds(self.fallback(self.pr163("failure", AFTER_MERGE))), [lg.KIND_RED])
+
+    def test_with_no_required_rule_an_ordinary_cancelled_check_is_still_red(self) -> None:
+        self.assertEqual(kinds(self.fallback([check_run("build", "cancelled")])), [lg.KIND_RED])
+
+    def test_a_rules_endpoint_that_errors_is_unreadable_and_falls_back_with_a_note(self) -> None:
+        report = self.fallback(self.pr1277(), lg.ApiError("GET rules answered HTTP 500"))
+        self.assertEqual(kinds(report), [lg.KIND_UNREADABLE])
+        self.assertIn("required checks", report.exceptions[0].description)
+        self.assertTrue(any("could not be read" in n for n in report.notes))
+
+    def test_a_rule_with_no_type_or_a_malformed_list_is_unreadable(self) -> None:
+        bad: list[list[Json]] = [
+            [{"parameters": {}}],
+            [{"type": "required_status_checks", "parameters": {}}],
+        ]
+        for rules in bad:
+            with self.subTest(rules=rules):
+                self.assertEqual(kinds(self.fallback([check_run()], rules)), [lg.KIND_UNREADABLE])
+
+    def test_the_note_reaches_the_summary_and_the_json(self) -> None:
+        world = World()
+        world.add_merged_pull(6, "a" * 40, "b" * 40)
+        world.audit()
+        report = lg.audit_all(world.api, cfg(), NOW)
+        self.assertIn("Notes:", lg.render_markdown(report))
+        self.assertIn("Checks not required", lg.render_markdown(report))
+        blob = json.loads(json.dumps(lg.report_json(report)))
+        self.assertTrue(blob["repos"][0]["notes"])
+        self.assertEqual(blob["totals"]["checks_not_required"], 0)
 
 
 class Deployments(unittest.TestCase):
@@ -995,6 +1258,15 @@ class Deployments(unittest.TestCase):
                 (found,) = world.audit(self.config()).exceptions
                 self.assertEqual(found.kind, lg.KIND_OFF_BRANCH)
 
+    def test_a_deployment_to_an_environment_that_needs_no_approval_is_still_checked_for_its_commit(
+        self,
+    ) -> None:
+        world = self.world([self.run_of()])
+        world.api.answers[f"/repos/{REPO}/compare/main...{self.SHA}"] = {"status": "diverged"}
+        self.approvals(world, [])
+        self.deployed(world, "plan", rules=[{"type": "branch_policy"}])
+        self.assertEqual(kinds(world.audit(self.config())), [lg.KIND_OFF_BRANCH])
+
     def test_an_identical_commit_is_on_the_default_branch(self) -> None:
         world = self.world([self.run_of()])
         world.api.answers[f"/repos/{REPO}/compare/main...{self.SHA}"] = {"status": "identical"}
@@ -1118,7 +1390,42 @@ class Unreadable(unittest.TestCase):
             "GET pulls answered HTTP 502"
         )
         world.api.answers[f"/repos/{REPO}/commits/{'1' * 39}b/pulls"] = []
-        self.assertEqual(sorted(kinds(world.audit())), [lg.KIND_NO_PR, lg.KIND_UNREADABLE])
+        # The unreadable pulls, and the feed that is empty while the commit list is not.
+        self.assertEqual(
+            sorted(kinds(world.audit())), [lg.KIND_NO_PR, lg.KIND_UNREADABLE, lg.KIND_UNREADABLE]
+        )
+
+    def test_an_empty_feed_with_commits_in_the_window_is_unreadable_not_clean(self) -> None:
+        world = World()
+        world.commits.append(commit_json("1" * 39 + "a", OWNER, OWNER))
+        world.api.answers[f"/repos/{REPO}/commits/{'1' * 39}a/pulls"] = [
+            {
+                "number": 3,
+                "merged_at": MERGED_AT,
+                "base": {"ref": "main"},
+                "merge_commit_sha": "1" * 39 + "a",
+            }
+        ]
+        world.api.answers[f"/repos/{REPO}/pulls/3"] = {
+            "number": 3,
+            "html_url": "u",
+            "head": {"sha": "b" * 40},
+            "merged_at": MERGED_AT,
+            "merged_by": AGENT,
+        }
+        world.api.answers[f"/repos/{REPO}/pulls/3/reviews"] = [
+            review_json(REVIEWER, "APPROVED", "b" * 40)
+        ]
+        world.api.answers[f"/repos/{REPO}/commits/{'b' * 40}/check-runs"] = {
+            "check_runs": [check_run()]
+        }
+        world.api.answers[f"/repos/{REPO}/commits/{'b' * 40}/statuses"] = []
+        (found,) = world.audit().exceptions
+        self.assertEqual(found.kind, lg.KIND_UNREADABLE)
+        self.assertIn("feed", found.description)
+
+    def test_a_quiet_repository_with_an_empty_feed_and_no_commits_is_clean(self) -> None:
+        self.assertEqual(World().audit().exceptions, [])
 
     def test_each_read_of_a_pull_request_fails_closed(self) -> None:
         head = "b" * 40
@@ -1216,7 +1523,14 @@ class Output(unittest.TestCase):
         blob = lg.report_json(self.report(world))
         self.assertEqual(
             blob["totals"],
-            {"repos": 1, "commits": 1, "pull_requests": 0, "deployments": 0, "exceptions": 1},
+            {
+                "repos": 1,
+                "commits": 1,
+                "pull_requests": 0,
+                "deployments": 0,
+                "checks_not_required": 0,
+                "exceptions": 1,
+            },
         )
         listed = lg.as_list(blob["exceptions"])
         self.assertIsNotNone(listed)
@@ -1434,6 +1748,40 @@ class Issue(unittest.TestCase):
         self.assertIsNone(lg.find_open_issue(api, "o/r"))
         api.answers[f"/repos/{lg.ISSUE_REPO}/issues"] = [pull, wrong_title, embedded, self.mine(10)]
         self.assertEqual(lg.find_open_issue(api, "o/r"), 10)
+
+    def test_only_the_ledger_label_is_listed_not_every_open_issue(self) -> None:
+        api = FakeApi()
+        api.answers[f"/repos/{lg.ISSUE_REPO}/issues"] = []
+        lg.find_open_issue(api, "o/r")
+        (listed,) = [p for m, p in api.calls if m == "GET"]
+        self.assertIn(f"labels={lg.ISSUE_LABEL}", listed)
+
+    def test_a_new_issue_is_created_with_the_label_and_one_that_lacks_it_is_an_error(self) -> None:
+        api = FakeApi()
+        api.answers[f"/repos/{lg.ISSUE_REPO}/issues"] = []
+        api.answers[f"POST /repos/{lg.ISSUE_REPO}/issues"] = {"number": 12, "labels": []}
+        with self.assertRaises(lg.ApiError):
+            lg.upsert_issue(api, "o/r", "2026-12-07", "https://run", self.exceptions(), self.COUNTS)
+
+    def test_a_night_with_a_great_many_exceptions_stays_under_the_size_github_accepts(self) -> None:
+        many = [
+            lg.Exc(
+                REPO, lg.KIND_NO_PR, f"{i:040x}", None, "owner-one", "t", "https://x/c", "d" * 250
+            )
+            for i in range(600)
+        ]
+        run = "https://github.com/o/r/actions/runs/1"
+        for text in (
+            lg.issue_body("o/r", "2026-12-07", run, many, self.COUNTS),
+            lg.night_comment("2026-12-07", run, many, self.COUNTS),
+        ):
+            self.assertLess(len(text), 65536)
+            self.assertRegex(text, r"\d+ more exception\(s\) are not shown here")
+            self.assertIn(run, text.split("not shown here")[1])
+
+    def test_a_few_exceptions_are_all_shown(self) -> None:
+        text = lg.issue_body("o/r", "2026-12-07", "https://run", self.exceptions(), self.COUNTS)
+        self.assertNotIn("not shown here", text)
 
     def test_the_search_index_is_never_used(self) -> None:
         api = FakeApi()

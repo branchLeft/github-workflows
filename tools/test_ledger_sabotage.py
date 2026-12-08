@@ -77,6 +77,11 @@ SABOTAGES = (
         "if True:",
     ),
     Sabotage(
+        "a merge that lands while the run reads is found by a second read of the feed",
+        "        if unmatched:\n            self._catch_up(repo, branch, report, judged, covered)\n",
+        "",
+    ),
+    Sabotage(
         "a commit list that cannot be read is a record",
         'self._note(report, f"the commit list of {branch}: {error}")',
         "pass",
@@ -156,15 +161,66 @@ SABOTAGES = (
     ),
     Sabotage(
         "a status that was not success at the merge is red",
-        'if e.state != "success"]',
-        "if False]",
+        'and e.state != "success"]',
+        "and False]",
     ),
     Sabotage(
         "a merge with no check and no status is an exception",
         "if checks.considered + statuses.considered == 0 and not red:",
         "if False:",
     ),
+    # --- the required checks -----------------------------------------------------------------
+    Sabotage(
+        "the required checks are read from the branch's rules",
+        "required = read_required(rules)",
+        "required = NO_REQUIRED",
+    ),
+    Sabotage(
+        "a check that is not required never raises red-at-merge",
+        "if required is not None and run.name not in required:",
+        "if False:",
+    ),
+    Sabotage(
+        "a status that is not required never raises red-at-merge",
+        "judged = contexts if required is None else contexts & required",
+        "judged = contexts",
+    ),
+    Sabotage(
+        "a required check with no run is red",
+        "for name in missing_required(required.contexts, runs, statuses, pull.merged):",
+        "for name in ():",
+    ),
+    Sabotage(
+        "under a merge queue a required check with no run is not flagged",
+        "if required.contexts is not None and not required.merge_queue:",
+        "if required.contexts is not None:",
+    ),
+    Sabotage(
+        "every required-status-checks rule counts, not only the last",
+        "contexts.add(context)",
+        "contexts = {context}",
+    ),
+    Sabotage(
+        "without a required list a cancelled matrix stub is ignored",
+        "if required is None and stub:",
+        "if False:",
+    ),
+    Sabotage(
+        "without a required list a check that ended green by the time of reading is clean",
+        "if required is None and ended_green:",
+        "if False:",
+    ),
+    Sabotage(
+        "an empty feed with commits in the window is not clean",
+        "if feed_read and report.activity == 0 and report.commits > 0:",
+        "if False:",
+    ),
     # --- deployments -------------------------------------------------------------------------
+    Sabotage(
+        "a deployment to an ungated environment is checked for its commit",
+        "        if gating.gated and not approved:",
+        "        if not gating.gated:\n            return\n        if not approved:",
+    ),
     Sabotage(
         "an approval by an account outside the allowed list is reported",
         "if approver_allowed(actor, cfg):",
@@ -192,7 +248,7 @@ SABOTAGES = (
     ),
     Sabotage(
         "a gated environment with no approval is reported",
-        "if not approved:",
+        "if gating.gated and not approved:",
         "if False:",
     ),
     Sabotage(
@@ -286,6 +342,21 @@ SABOTAGES = (
         "an issue is found by its marker line, not by title alone",
         "and marker in body.splitlines()",
         "and True",
+    ),
+    Sabotage(
+        "the caller's issue is found among the ledger label's issues only",
+        "state=open&labels={ISSUE_LABEL}&per_page=100",
+        "state=open&per_page=100",
+    ),
+    Sabotage(
+        "an issue that did not take the label is an error, not a duplicate tomorrow",
+        'if not any(text_of(as_obj(item), "name") == ISSUE_LABEL for item in labels or []):',
+        "if False:",
+    ),
+    Sabotage(
+        "the issue body and the comment stay under the size GitHub accepts",
+        "if used + len(row) + 1 > budget:",
+        "if False:",
     ),
     Sabotage(
         "a clean night writes no issue and no comment",
