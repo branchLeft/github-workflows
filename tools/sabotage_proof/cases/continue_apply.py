@@ -15,8 +15,13 @@ CASES: list[Case] = [
         [
             Edit(
                 GATED_APPLY,
-                'if [ "$CONTINUE_PAST_FAILED_APPLY" = true ]; then\n              apply_job "$i" "$dest" &',
-                'if false; then\n              apply_job "$i" "$dest" &',
+                'if [ "$CONTINUE_PAST_FAILED_APPLY" = true ]; then\n              : # started in its wave, below',
+                'if false; then\n              : # started in its wave, below',
+            ),
+            Edit(
+                GATED_APPLY,
+                'if [ "$CONTINUE_PAST_FAILED_APPLY" = true ]; then\n            for wave in 1 2 3; do',
+                'if false; then\n            for wave in 1 2 3; do',
             ),
         ],
         [APPLY(CONTINUING)],
@@ -79,8 +84,8 @@ CASES: list[Case] = [
         [
             Edit(
                 GATED_APPLY,
-                "across hosts, because a host after a failed one then runs without it.\n        type: boolean\n        required: false\n        default: false",
-                "across hosts, because a host after a failed one then runs without it.\n        type: boolean\n        required: false\n        default: true",
+                "because a host after a failed one then runs without it.\n        type: boolean\n        required: false\n        default: false",
+                "because a host after a failed one then runs without it.\n        type: boolean\n        required: false\n        default: true",
             ),
         ],
         [APPLY("test_the_continue_input_is_declared_boolean_and_off_by_default")],

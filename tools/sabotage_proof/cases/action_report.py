@@ -162,7 +162,7 @@ CASES: list[Case] = [
         [
             Edit(GATED_APPLY, '-- "$dest" "$SHA" < /dev/null 2> "$errfile")', '-- "$dest" "$SHA" 2> "$errfile")'),
             Edit(GATED_APPLY, '2>&1 < /dev/null\n            code=$?', '2>&1\n            code=$?'),
-            Edit(GATED_APPLY, 'apply_job "$i" "$dest" &', 'apply_job "$i" "$dest"'),
+            Edit(GATED_APPLY, 'apply_job "$j" "$dest" &', 'apply_job "$j" "$dest"'),
         ],
         [APPLY("test_every_planned_host_is_applied_and_checked_again_when_the_call_reads_its_standard_input")],
     ),

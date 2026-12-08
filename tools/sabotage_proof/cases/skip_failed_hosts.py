@@ -156,12 +156,8 @@ CASES: list[Case] = [
     Case(
         "skip-failed-hosts: the apply loop renumbers the hosts it asks, so a host takes another host's key",
         [
-            Edit(
-                GATED_APPLY,
-                'apply_job "$i" "$dest"',
-                'apply_job "$applied" "$dest"',
-                count=2,
-            ),
+            Edit(GATED_APPLY, 'apply_job "$i" "$dest"\n', 'apply_job "$applied" "$dest"\n'),
+            Edit(GATED_APPLY, 'apply_job "$j" "$dest" &', 'apply_job "$applied" "$dest" &'),
         ],
         [APPLY_HOST_KEY("test_a_skipped_host_does_not_renumber_the_ones_after_it_so_each_keeps_its_own_key_file")],
     ),
