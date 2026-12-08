@@ -1,6 +1,7 @@
 """Report what each host's job did, after every host has finished: one block, one row, one verdict.
 
-See host_fanout.comments.md, block 1.
+Also puts the hosts of an apply in waves, so a host that is a hop for others goes last.
+See host_fanout.comments.md, blocks 1 and 2.
 """
 
 from __future__ import annotations
@@ -10,7 +11,7 @@ import json
 import os
 import re
 import sys
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -28,6 +29,9 @@ NOT_RUN = "not-run"
 KEPT_COMMANDS = ("::error::", "::warning::", "::notice::")
 PREFIX = re.compile(r"^Host [0-9]+, ")
 EXIT_STATUS = re.compile(r"^[0-9]+$")
+# A destination, `user@host` or `host`: the group is the host part. No space, one `@` at most.
+HOST_PART = re.compile(r"(?:[^@\s]+@)?([A-Za-z0-9](?:[A-Za-z0-9.-]{0,251}[A-Za-z0-9])?)")
+WAVE_COUNT = 3
 
 
 @dataclass(frozen=True)
@@ -152,45 +156,48 @@ def block(result: HostResult, text: str, ok_label: str = OK) -> str:
     return "\n".join([header, *lines, "::endgroup::"]) + "\n"
 
 
-def table(results: Sequence[HostResult], ok_label: str = OK) -> list[str]:
-    rows = [
-        "| Host | Started (UTC) | Ended (UTC) | Seconds | Result | Detail |",
-        "| --- | --- | --- | ---: | --- | --- |",
-    ]
+def table(results: Sequence[HostResult], ok_label: str = OK, waves: Mapping[int, int] | None = None) -> list[str]:
+    """One row for each host. Given the waves, a last column says which wave each host was in."""
+    head = "| Host | Started (UTC) | Ended (UTC) | Seconds | Result | Detail |"
+    rule = "| --- | --- | --- | ---: | --- | --- |"
+    if waves is not None:
+        head, rule = head + " Wave |", rule + " ---: |"
+    rows = [head, rule]
     for result in results:
         shown = result.status != NOT_RUN and result.started > 0
         started = moment(result.started) if shown else "-"
         ended = moment(result.ended) if shown else "-"
         detail = result.detail.replace("|", "?")
-        rows.append(f"| {result.number} | {started} | {ended} | {result.seconds} | {label(result, ok_label)} | {detail} |")
+        row = f"| {result.number} | {started} | {ended} | {result.seconds} | {label(result, ok_label)} | {detail} |"
+        if waves is not None:
+            row += f" {waves.get(result.number, '-')} |"
+        rows.append(row)
     return rows
 
 
-def summary_text(title: str, results: Sequence[HostResult], bad: Sequence[int], ok_label: str = OK) -> str:
+def summary_text(
+    title: str, results: Sequence[HostResult], bad: Sequence[int], ok_label: str = OK, waves: Mapping[int, int] | None = None
+) -> str:
     line = "Every host succeeded." if not bad else "Not every host succeeded: " + ", ".join(str(n) for n in bad) + "."
-    return "\n".join([f"### {title}", "", *table(results, ok_label), "", line, ""])
+    return "\n".join([f"### {title}", "", *table(results, ok_label, waves), "", line, ""])
 
 
-def record_of(requested: Sequence[int], results: Sequence[HostResult], bad: Sequence[int]) -> str:
-    return json.dumps(
-        {
-            "requested": list(requested),
-            "failed": list(bad),
-            "hosts": [
-                {
-                    "number": result.number,
-                    "status": result.status,
-                    "code": result.code,
-                    "started": datetime.fromtimestamp(result.started, UTC).isoformat(),
-                    "ended": datetime.fromtimestamp(result.ended, UTC).isoformat(),
-                    "seconds": result.seconds,
-                    "detail": result.detail,
-                }
-                for result in results
-            ],
-        },
-        indent=2,
-    )
+def record_of(requested: Sequence[int], results: Sequence[HostResult], bad: Sequence[int], waves: Mapping[int, int] | None = None) -> str:
+    hosts: list[dict[str, object]] = []
+    for result in results:
+        entry: dict[str, object] = {
+            "number": result.number,
+            "status": result.status,
+            "code": result.code,
+            "started": datetime.fromtimestamp(result.started, UTC).isoformat(),
+            "ended": datetime.fromtimestamp(result.ended, UTC).isoformat(),
+            "seconds": result.seconds,
+            "detail": result.detail,
+        }
+        if waves is not None:
+            entry["wave"] = waves.get(result.number)
+        hosts.append(entry)
+    return json.dumps({"requested": list(requested), "failed": list(bad), "hosts": hosts}, indent=2)
 
 
 def report(
@@ -202,19 +209,138 @@ def report(
     out: TextIO,
     serial: bool = False,
     ok_label: str = OK,
+    waves: Mapping[int, int] | None = None,
 ) -> int:
     """Print every host's block, then the table; the exit status is 0 only if every host succeeded."""
     results, logs = collect(directory, numbers, serial=serial)
     bad = verdict(numbers, results)
     out.writelines(block(result, logs[result.number], ok_label) for result in results)
-    text = summary_text(title, results, bad, ok_label)
+    text = summary_text(title, results, bad, ok_label, waves)
     out.write(f"::group::{title}\n{text}::endgroup::\n")
     out.flush()
     if summary is not None:
         summary.write(text)
         summary.flush()
-    (directory / "fanout.json").write_text(record_of(numbers, results, bad) + "\n", encoding="utf-8")
+    (directory / "fanout.json").write_text(record_of(numbers, results, bad, waves) + "\n", encoding="utf-8")
     return FAILED_EXIT if bad else 0
+
+
+WAVE_MESSAGES: Mapping[str, str] = {
+    "destination": "A destination is not of the form user@host.",
+    "hop": "{} is set but is not of the form user@host, so the hosts cannot be ordered around it.",
+    "second-alone": "ssh_jump2_host is set but ssh_jump_host is empty: a second hop is reached through the first.",
+    "no-selection": "No host is selected.",
+    "place": "A selected host number is not a place in the hosts list.",
+    "host": "Host {} is not of the form user@host, so it cannot be compared with the hops.",
+    "file": "The waves file is not made of `number wave` lines.",
+    "empty-file": "The waves file is empty or unreadable.",
+}
+
+
+class WaveError(ValueError):
+    """The hosts cannot be put in waves: a hop or a host cannot be compared, so nothing is to be run.
+
+    The reason is a short word; the message holds no host name, only a number or a secret's name.
+    """
+
+    def __init__(self, reason: str, detail: object = "") -> None:
+        super().__init__(WAVE_MESSAGES[reason].format(detail))
+
+
+def host_part(destination: str) -> str:
+    """The host part of `user@host` or `host`, in lower case.
+
+    Raises:
+        WaveError: there is no host part to read.
+    """
+    found = HOST_PART.fullmatch(destination)
+    if found is None:
+        raise WaveError("destination")
+    return found.group(1).lower()
+
+
+def hop_address(value: str, name: str) -> str | None:
+    """The address of a hop, or None when its secret is unset (empty). A set value must be readable.
+
+    Raises:
+        WaveError: the value is set and cannot be read.
+    """
+    if value == "":
+        return None
+    try:
+        return host_part(value)
+    except WaveError:
+        raise WaveError("hop", name) from None
+
+
+def assign_waves(hosts: Sequence[str], selected: Sequence[int], jump: str, jump2: str) -> dict[int, int]:
+    """The wave of each selected host: 1 unless it is a hop, 2 if it is the second hop, 3 if it is the first.
+
+    `hosts` is the hosts list without its empty lines and `selected` holds places in it, counted from 1.
+    A hop is told by its host part after any `user@`, in lower case. Nothing is a hop only when the
+    secret of the hop is empty. A host that is both hops is in wave 3.
+
+    Raises:
+        WaveError: a set hop cannot be read, a second hop has no first, nothing or a place not in the
+            list is selected, or a selected host cannot be read while a hop is set. Never a host is
+            left in wave 1 for that.
+    """
+    first = hop_address(jump, "ssh_jump_host")
+    second = hop_address(jump2, "ssh_jump2_host")
+    if second is not None and first is None:
+        raise WaveError("second-alone")
+    if not selected:
+        raise WaveError("no-selection")
+    waves: dict[int, int] = {}
+    for number in selected:
+        if not 1 <= number <= len(hosts):
+            raise WaveError("place")
+        wave = 1
+        if first is not None:
+            try:
+                address = host_part(hosts[number - 1])
+            except WaveError:
+                raise WaveError("host", number) from None
+            if second is not None and address == second:
+                wave = 2
+            if address == first:
+                wave = 3
+        waves[number] = wave
+    return waves
+
+
+def wave_counts(waves: Mapping[int, int]) -> list[str]:
+    """One line for each wave that holds a host, by count only: a host name is a secret."""
+    lines: list[str] = []
+    for wave in range(1, WAVE_COUNT + 1):
+        count = sum(1 for number in waves if waves[number] == wave)
+        if count:
+            lines.append(f"wave {wave}: {count} host" + ("" if count == 1 else "s"))
+    return lines
+
+
+def waves_text(waves: Mapping[int, int]) -> str:
+    """The waves as lines of `number wave`, in host order."""
+    return "".join(f"{number} {waves[number]}\n" for number in sorted(waves))
+
+
+def read_waves(path: Path) -> dict[int, int]:
+    """The waves a `waves` run wrote.
+
+    Raises:
+        WaveError: the file is unreadable, empty, or holds anything but `number wave` lines.
+    """
+    waves: dict[int, int] = {}
+    for line in read_text(path).split("\n"):
+        if line == "":
+            continue
+        words = line.split(" ")
+        if len(words) != 2 or not all(EXIT_STATUS.match(word) for word in words) or not 1 <= int(words[1]) <= WAVE_COUNT:
+            raise WaveError("file")
+        waves[int(words[0])] = int(words[1])
+    if not waves:
+        raise WaveError("empty-file")
+    return waves
 
 
 class HostNumbersError(ValueError):
@@ -228,23 +354,62 @@ def parse_numbers(text: str) -> list[int]:
     return numbers
 
 
-def main(argv: Sequence[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="Report the jobs of the hosts, after all have finished.")
-    parser.add_argument("action", choices=["report"])
-    parser.add_argument("--dir", required=True, type=Path)
-    parser.add_argument("--numbers", required=True)
+def waves_command(out_file: Path, environ: Mapping[str, str], out: TextIO) -> int:
+    """Put the selected hosts in waves, from HOSTS, APPLY_HOSTS, JUMP_HOST and JUMP2_HOST of the environment.
+
+    Writes the waves to out_file and one line a wave, by count, to out. A refusal prints one error line
+    that holds no host name and writes nothing.
+    """
+    hosts = [line for line in environ.get("HOSTS", "").split("\n") if line]
+    try:
+        waves = assign_waves(hosts, parse_numbers(environ.get("APPLY_HOSTS", "")), environ.get("JUMP_HOST", ""), environ.get("JUMP2_HOST", ""))
+    except HostNumbersError:
+        print("::error::The hosts to apply must be one or more positive integers, ascending, with no repeat.", file=sys.stderr)
+        return USAGE_ERROR
+    except WaveError as error:
+        print(f"::error::{error}", file=sys.stderr)
+        return USAGE_ERROR
+    out_file.write_text(waves_text(waves), encoding="utf-8")
+    out.write("".join(line + "\n" for line in wave_counts(waves)))
+    out.flush()
+    return 0
+
+
+def main(argv: Sequence[str] | None = None, environ: Mapping[str, str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="Report the jobs of the hosts, after all have finished, or put them in waves.")
+    parser.add_argument("action", choices=["report", "waves"])
+    parser.add_argument("--dir", type=Path)
+    parser.add_argument("--numbers")
     parser.add_argument("--title", default="Hosts")
     parser.add_argument("--summary", type=Path)
     parser.add_argument("--serial", action="store_true")
     parser.add_argument("--ok-label", default=OK)
+    parser.add_argument("--waves", type=Path)
+    parser.add_argument("--out", type=Path)
     args = parser.parse_args(argv)
+    if args.action == "waves":
+        if args.out is None:
+            parser.error("waves needs --out")
+        return waves_command(args.out, os.environ if environ is None else environ, sys.stdout)
+    if args.dir is None or args.numbers is None:
+        parser.error("report needs --dir and --numbers")
     try:
         numbers = parse_numbers(args.numbers)
     except ValueError:
         print("::error::The host numbers must be one or more positive integers, ascending, with no repeat.", file=sys.stderr)
         return USAGE_ERROR
+    waves: dict[int, int] | None = None
+    if args.waves is not None:
+        try:
+            waves = read_waves(args.waves)
+        except WaveError as error:
+            print(f"::error::{error}", file=sys.stderr)
+            return USAGE_ERROR
     with (args.summary or Path(os.devnull)).open("a", encoding="utf-8") as summary:
-        return report(args.dir, numbers, title=args.title, summary=summary, out=sys.stdout, serial=args.serial, ok_label=clean(args.ok_label, 20))
+        return report(
+            args.dir, numbers, title=args.title, summary=summary, out=sys.stdout, serial=args.serial,
+            ok_label=clean(args.ok_label, 20), waves=waves,
+        )
 
 
 if __name__ == "__main__":

@@ -15,7 +15,7 @@ JOB_NOT_ENDED = "test_a_plan_job_that_does_not_run_to_its_end_turns_the_step_red
 CASES: list[Case] = [
     Case(
         "hosts at once: the apply asks the hosts in turn though the input is on",
-        [Edit(GATED_APPLY, 'apply_job "$i" "$dest" &', 'apply_job "$i" "$dest"')],
+        [Edit(GATED_APPLY, 'apply_job "$j" "$dest" &', 'apply_job "$j" "$dest"')],
         [HOSTS_AT_ONCE(AT_THE_SAME_TIME_APPLY)],
     ),
     Case(
@@ -28,8 +28,8 @@ CASES: list[Case] = [
         [
             Edit(
                 GATED_APPLY,
-                'done <<< "$HOSTS"\n          wait\n          # Every listed host is reported',
-                'done <<< "$HOSTS"\n          # Every listed host is reported',
+                'done <<< "$HOSTS"\n              wait\n              if [ "$in_wave" -gt 0 ]; then',
+                'done <<< "$HOSTS"\n              if [ "$in_wave" -gt 0 ]; then',
             ),
         ],
         [HOSTS_AT_ONCE(AT_THE_SAME_TIME_APPLY)],
