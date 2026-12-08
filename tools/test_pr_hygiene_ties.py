@@ -187,7 +187,7 @@ class TrailerParser(unittest.TestCase):
             self.assertEqual(closes, ["workspace#7"], word)
 
     def test_quoted_fenced_other_org_and_mentions_are_not_ties(self) -> None:
-        body = ("> Refs #1\n```\nRefs #2\n```\nRefs other/repo#3\n"
+        body = ("Refs other/repo#3\n> Refs #1\n```\nRefs #2\n```\n"
                 "See Refs below #4\nrelates to #5\n")
         self.assertEqual(pr.parse_ties("t", body, "workspace"), ([], []))
 
