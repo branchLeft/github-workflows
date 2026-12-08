@@ -8,9 +8,9 @@
 #     checks, files that switch a check off or lower it, trust roots, and the
 #     instructions agents are given.
 #   - The owner's own prose: the README and the licence.
-#   - Not the owner's: the tests and fixtures of a gate, lint-only and convenience
-#     workflows, engineering docs, release fragments, lockfiles and version pins.
-# There is deliberately no catch-all line and no line for all of /.github/.
+#   - Not the owner's: the tests and fixtures of a gate, engineering docs, release
+#     fragments, lockfiles, version pins, and lint, format and type settings.
+# There is deliberately no catch-all line.
 #
 # GitHub applies the LAST matching line, and a line with no owner removes the
 # owner from what it matches. So a directory the owner holds is followed by
@@ -39,37 +39,19 @@
 # path.
 /.opv-lint*                                    @branchLeft/branchleft-admin
 
-# Reusable workflows that other repos call to judge a merge, an image, an apply
-# or a publish: docs lint and opv lint (required checks there), image scan and the
-# nightly rescan that applies the same critical-and-high gate to a live image, the
-# gated apply and gated step (they choose the deployment environment and run the
-# apply), the host drift check (it holds the host-check key), and the pull request
-# hygiene checks. standards.yml and docs-lint.yml come from the shared lines at
-# the end.
-/.github/workflows/ansible-gated-apply.yml     @branchLeft/branchleft-admin
-/.github/workflows/ansible-gated-step.yml      @branchLeft/branchleft-admin
-/.github/workflows/ansible-drift-check.yml     @branchLeft/branchleft-admin
-/.github/workflows/opv-lint.yml                @branchLeft/branchleft-admin
-/.github/workflows/image-scan.yml              @branchLeft/branchleft-admin
-/.github/workflows/nightly-image-rescan.yml    @branchLeft/branchleft-admin
-/.github/workflows/pr-hygiene.yml              @branchLeft/branchleft-admin
+# Every workflow file, and any new one from the day it is added. A workflow can
+# define a required check, call or release a gate, hold a secret, or attach an
+# environment, and a new file would otherwise be unowned. That covers the reusable
+# workflows other repos call to judge a merge, an image, an apply or a publish
+# (docs lint, opv lint, image scan, the nightly live-image rescan, the gated apply
+# and step, the drift check, pull request hygiene), this repo's release workflows,
+# and the self-tests. Only the prose files beside them are released.
+/.github/workflows/                            @branchLeft/branchleft-admin
+/.github/workflows/*.md
 
-# This repo's own release workflows: the release workflow opens the release pull
-# request with a write permission and an App key, and the self-test workflow runs
-# the fragment gate. Only a release pull request changes the changelog (a change
-# pull request adds a release fragment instead), so owning it makes a release an
-# owner merge.
-/.github/workflows/release.yml                 @branchLeft/branchleft-admin
-/.github/workflows/release-gate-self.yml       @branchLeft/branchleft-admin
+# Only a release pull request changes the changelog (a change pull request adds a
+# release fragment instead), so owning it makes a release an owner merge.
 /CHANGELOG.md                                  @branchLeft/branchleft-admin
-
-# Self-test workflows that run with an environment, which reaches its secrets, and
-# the one that emits the docs-lint check. Every other self-test workflow only runs
-# a gate's tests and is not listed.
-/.github/workflows/ansible-gated-apply-self.yml @branchLeft/branchleft-admin
-/.github/workflows/assert-environment-gated-self.yml @branchLeft/branchleft-admin
-/.github/workflows/ssh-check-hosts-self.yml    @branchLeft/branchleft-admin
-/.github/workflows/docs-lint-self.yml          @branchLeft/branchleft-admin
 
 # Composite actions: every one judges something a caller's merge, apply or publish
 # depends on (spend gate, delete guard, gated-apply checks, image scan, attestation

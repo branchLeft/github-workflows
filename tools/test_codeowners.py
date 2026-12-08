@@ -79,9 +79,10 @@ SAMPLES: tuple[Sample, ...] = (
     _released(".github/actions/_testing/script_import.py", "released: test helper"),
     _released(".github/actions/image-scan/report-images.txt", "released: manual report list"),
     _owned(".github/CODEOWNERS", "criterion 1, shared line"),
-    _released(".github/workflows/spend-gate-self.yml", "released: self-test, not required"),
-    _released(".github/workflows/opv-lint-self.yml", "released: self-test, not required"),
-    _released(".github/workflows/codeowners-self.yml", "released: self-test, not required"),
+    _owned(".github/workflows/spend-gate-self.yml", "every workflow file is owned"),
+    _owned(".github/workflows/opv-lint-self.yml", "every workflow file is owned"),
+    _owned(".github/workflows/codeowners-self.yml", "every workflow file is owned"),
+    _owned(".github/workflows/brand-new-workflow.yml", "a new workflow is owned from birth"),
     _owned(".github/workflows/ansible-drift-check.yml", "criterion 3, holds secrets and a write"),
     _owned(".github/workflows/ansible-gated-apply-self.yml", "criterion 3, carries an environment"),
     _owned(".github/workflows/assert-environment-gated-self.yml", "criterion 3, environment"),
@@ -89,7 +90,7 @@ SAMPLES: tuple[Sample, ...] = (
     _owned(".github/workflows/release.yml", "criterion 3, holds a write permission"),
     _owned(".github/workflows/release-gate-self.yml", "criterion 3, runs the release fragment gate"),
     _owned("CHANGELOG.md", "only a release pull request changes it, so it is an owner merge"),
-    _released(".github/workflows/image-scan-report.yml", "released: manual report"),
+    _owned(".github/workflows/image-scan-report.yml", "every workflow file is owned"),
     _released("sub/.github/workflows/a.yml", "released: a nested path is no workflow"),
     _released(".github/dependabot.yml", "released: update settings"),
     _owned("x/CODEOWNERS", "criterion 1"),
@@ -133,9 +134,9 @@ SAMPLES: tuple[Sample, ...] = (
     _owned("sub/CLAUDE.md", "agent instructions"),
     _owned(".claude/settings.json", "agent instructions"),
     _owned(".github/workflows/pr-hygiene.yml", "barrier: reusable hygiene checks"),
-    _released(".github/workflows/lint-self.yml", "released: lint-only"),
-    _released(".github/workflows/kics-self.yml", "released: lint-only"),
-    _released(".github/workflows/attest-and-verify-image-ci.yml", "released: gate test"),
+    _owned(".github/workflows/lint-self.yml", "every workflow file is owned"),
+    _owned(".github/workflows/kics-self.yml", "every workflow file is owned"),
+    _owned(".github/workflows/attest-and-verify-image-ci.yml", "every workflow file is owned"),
     _released(".github/workflows/ansible-gated-step.md", "released: engineering doc"),
     _released(".github/fixtures/ansible-gated-apply/README.md", "released: gate fixture"),
     _released(".yamllint.yml", "released: lint settings of this repo"),
@@ -296,6 +297,10 @@ def automation_files(root: Path) -> list[Path]:
 def workflow_problems(lines: Sequence[str], root: Path = ROOT) -> list[str]:
     entries = parse(lines)
     problems: list[str] = []
+    for file in sorted((root / ".github" / "workflows").glob("*")):
+        rel = file.relative_to(root).as_posix()
+        if file.suffix != ".md" and not owners_of(rel, entries):
+            problems.append(f"{rel} is a workflow file and must be owned")
     for file in automation_files(root):
         rel = file.relative_to(root).as_posix()
         reasons = hold_reasons(file.read_text(encoding="utf-8"), "/actions/" in rel)
