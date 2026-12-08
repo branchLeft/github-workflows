@@ -41,12 +41,14 @@ jobs:
         run: >-
           ruff check --force-exclude --extend-exclude tools/sabotage_proof/runner.py
           tools/sabotage_proof tools/sabotage.py tools/look_results.py
+          tools/ledger.py tools/test_ledger.py tools/test_ledger_sabotage.py
           .github/fixtures/ansible-gated-apply/ansible/roles/fixture_config/module_utils/fixture_util.py
 
       - name: mypy over the typed Python set
         run: >-
           mypy --config-file mypy.ini
           tools/sabotage_proof tools/sabotage.py tools/look_results.py
+          tools/ledger.py tools/test_ledger.py tools/test_ledger_sabotage.py
           .github/fixtures/ansible-gated-apply/ansible/roles/fixture_config/module_utils/fixture_util.py
 
       - name: shellcheck

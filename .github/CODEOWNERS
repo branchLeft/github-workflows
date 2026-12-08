@@ -27,6 +27,7 @@
 # report and Dependabot settings are released: nothing requires them and none
 # gates a deploy.
 /.github/workflows/ansible-drift-check.yml     @branchLeft/branchleft-admin
+/.github/workflows/ledger.yml                  @branchLeft/branchleft-admin
 /.github/workflows/ansible-gated-apply-self.yml @branchLeft/branchleft-admin
 /.github/workflows/assert-environment-gated-self.yml @branchLeft/branchleft-admin
 /.github/workflows/ssh-check-hosts-self.yml    @branchLeft/branchleft-admin
