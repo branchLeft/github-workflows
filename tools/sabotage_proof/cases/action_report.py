@@ -32,7 +32,7 @@ CASES: list[Case] = [
     ),
     Case(
         "the per-host plan files are numbered with two digits again, so past 99 hosts they sort out of order",
-        [Edit(ACTION, "n=$(printf '%05d' \"$i\")", "n=$(printf '%02d' \"$i\")")],
+        [Edit(ACTION, "n=$(printf '%05d' \"$i\")", "n=$(printf '%02d' \"$i\")", count=2)],
         [PLAN("test_the_apply_hosts_stay_ascending_past_99_hosts")],
     ),
     Case(
@@ -253,7 +253,7 @@ CASES: list[Case] = [
                 GATED_APPLY,
                 indented(
                     r"""
-                    trap 'rm -f "$work/id" "$work/known_hosts" "$work"/id.* "$work/host.err" "$work/keylines"' EXIT
+                    trap 'rm -f "$work/id" "$work/known_hosts" "$work"/id.* "$work/host.err" "$work"/host.err.* "$work/keylines"' EXIT
                     """,
                     10,
                 ),
@@ -269,7 +269,7 @@ CASES: list[Case] = [
                 GATED_APPLY,
                 indented(
                     r"""
-                    trap 'rm -f "$work/id" "$work/known_hosts" "$work"/id.* "$work/host.err" "$work/keylines"' EXIT
+                    trap 'rm -f "$work/id" "$work/known_hosts" "$work"/id.* "$work/host.err" "$work"/host.err.* "$work/keylines"' EXIT
                     """,
                     10,
                 ),

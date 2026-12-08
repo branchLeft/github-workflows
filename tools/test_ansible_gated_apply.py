@@ -33,6 +33,8 @@ SHA = "a" * 40
 OTHER_SHA = "b" * 40
 HOST_ONE = "deploy@host-one"
 HOST_TWO = "deploy@host-two"
+# The test hosts in the order the tests list them, which is how the calls of the hosts are put in order.
+LISTED_HOSTS = [HOST_ONE, HOST_TWO, "deploy@host-three", "deploy@host-four"]
 
 DRIFT_WORKFLOW = Path(os.environ.get("ANSIBLE_DRIFT_CHECK_WORKFLOW", REPO / ".github/workflows/ansible-drift-check.yml"))
 ACTION = Path(os.environ.get("SSH_CHECK_HOSTS_ACTION", REPO / ".github/actions/ssh-check-hosts/action.yml"))
@@ -219,6 +221,9 @@ def real_refusal(verdict: str, code: int, mode: str, reason: str, floor: str = "
     return summary_line(verdict, code, mode, "@SHA@", "-", reason, floor)
 
 
+PER_HOST_ERROR_FILE = re.compile(r"/host\.err\.[0-9]{5}$")
+
+
 class Sandbox(SandboxBase):
     """A scratch directory with stubs on PATH and the files the runner provides."""
 
@@ -239,8 +244,19 @@ class Sandbox(SandboxBase):
             self.stubs.joinpath(f"{dest}.2.err").write_text(second[2])
 
     def ssh_log(self) -> list[str]:
+        """The calls, grouped by destination (in the order the tests list the hosts), each host's own calls in order.
+
+        The hosts are asked at once, so the order of their first calls is not fixed.
+        """
         path = self.stubs / "ssh.log"
-        return path.read_text().splitlines() if path.exists() else []
+        lines = path.read_text().splitlines() if path.exists() else []
+
+        def rank(line: str) -> tuple[int, str]:
+            found = re.search(r" -- (\S+)", line)
+            dest = found.group(1) if found else ""
+            return (LISTED_HOSTS.index(dest) if dest in LISTED_HOSTS else len(LISTED_HOSTS), dest)
+
+        return sorted(lines, key=rank)
 
     def calls(self, dest: str) -> int:
         path = self.stubs / f"{dest}.count"
@@ -248,6 +264,10 @@ class Sandbox(SandboxBase):
 
     def removals(self) -> list[str]:
         """The mode and path of each existing file `rm` was asked to remove, when the rm stand-in is on PATH."""
+        return [line for line in self.all_removals() if not PER_HOST_ERROR_FILE.search(line)]
+
+    def all_removals(self) -> list[str]:
+        """Every removal, including the error file of each host's job (host.err.NNNNN), which the apply makes."""
         path = self.stubs / "rm.log"
         return path.read_text().splitlines() if path.exists() else []
 
@@ -262,6 +282,15 @@ class Sandbox(SandboxBase):
         self.stubs.joinpath("date.times").write_text("".join(f"{t}\n" for t in times))
 
     def run(self, step: dict[str, Any], values: dict[str, str], extra: dict[str, str] | None = None) -> Result:
+        extra = dict(extra or {})
+        if "ssh-check-hosts/host_fanout.py" in step.get("run", "") and "GITHUB_WORKSPACE" not in extra:
+            # The apply job's checkout of the shared actions, which holds the script that reports the hosts.
+            extra.update(shared_actions_workspace(self))
+        if "ssh-check-hosts/host_fanout.py" in step.get("run", ""):
+            # A workspace the test made (a clone of a source tree) gets the same checkout of the actions.
+            link = Path(extra["GITHUB_WORKSPACE"]) / ".gw"
+            if not link.exists():
+                link.symlink_to(REPO)
         declared = set(step.get("env", {}))
         given = set(values)
         if declared != given:
@@ -275,7 +304,7 @@ class Sandbox(SandboxBase):
             # Where the runner puts the action's own files, the scan script among them.
             "GITHUB_ACTION_PATH": str(ACTION.parent),
             "STUB_DIR": str(self.stubs),
-            **(extra or {}),
+            **extra,
             **values,
         }
         return self.run_script(step["run"], env, self.dir)
@@ -2637,7 +2666,10 @@ class ApplyTests(unittest.TestCase):
     def test_a_missing_script_leaves_the_failure_as_it_was_with_only_the_playbook_added(self) -> None:
         sandbox = Sandbox(self)
         sandbox.host(HOST_ONE, 30, PLAYBOOK_FAILED, FAILED_TASK_ERROR)
-        result = sandbox.run(find_step_named("apply", "Apply on each host"), apply_env(HOSTS=f"{HOST_ONE}\n"))
+        workspace = sandbox.dir / "report-only-workspace"
+        (workspace / ".gw/.github/actions/ssh-check-hosts").mkdir(parents=True)
+        shutil.copy(ACTION.parent / "host_fanout.py", workspace / ".gw/.github/actions/ssh-check-hosts/host_fanout.py")
+        result = sandbox.run(find_step_named("apply", "Apply on each host"), apply_env(HOSTS=f"{HOST_ONE}\n"), {"GITHUB_WORKSPACE": str(workspace)})
         self.assertNotEqual(result.code, 0, result.log)
         self.assertIn("exit 30; playbook=ansible/playbooks/host.yml.", result.log)
         self.assertNotIn("Install the package", result.log)
@@ -3185,6 +3217,7 @@ class SkippedHostNoteTests(unittest.TestCase):
         workspace = sandbox.dir / "bare-workspace"
         (workspace / ".gw/.github/actions/ssh-check-hosts").mkdir(parents=True)
         shutil.copy(ACTION.parent / "host_output_scan.py", workspace / ".gw/.github/actions/ssh-check-hosts/host_output_scan.py")
+        shutil.copy(ACTION.parent / "host_fanout.py", workspace / ".gw/.github/actions/ssh-check-hosts/host_fanout.py")
         result = sandbox.run(find_step_named("apply", "Apply on each host"), apply_env(APPLY_HOSTS="1", FAILED_TASKS=json.dumps({"2": "task X"})), {"GITHUB_WORKSPACE": str(workspace)})
         self.assertEqual(result.code, 0, result.log)
         self.assertIn("Host 2: skipped, its plan failed.\n", result.summary)
@@ -3928,7 +3961,7 @@ class ApplyJumpTests(unittest.TestCase):
         def normal(text: str) -> str:
             # The apply step's trap also removes the file the host's error output goes to and the
             # lines of the keys; the action's plan step has neither in its trap.
-            text = text.replace(' "$work/host.err" "$work/keylines"', "")
+            text = text.replace(' "$work/host.err" "$work"/host.err.* "$work/keylines"', "")
             return text.replace("$plan_dir", "$DIR").replace("$work", "$DIR")
 
         def stanza(text: str) -> list[str]:
@@ -5407,7 +5440,7 @@ class SshJumpProofFixtureTests(unittest.TestCase):
     def test_the_proof_loads_the_run_text_of_the_action_unchanged(self) -> None:
         defaults, steps = ssh_jump_proof.load_action(ACTION)
         self.assertEqual([step.step_id for step in steps], ["validate", "check", "report"])
-        self.assertEqual([step.script for step in steps], [step["run"] for step in ACTION_STEPS if "run" in step])
+        self.assertEqual([step.script for step in steps], [step["run"] for step in ACTION_STEPS if "run" in step and step.get("id") != "timing"])
         self.assertEqual((defaults["jump-host"], defaults["jump-key"]), ("", ""))
 
     def test_the_stand_in_target_prints_a_summary_line_the_report_step_reads_as_clean(self) -> None:
@@ -8768,6 +8801,187 @@ class DeliveryDoesNotStarveTests(unittest.TestCase):
                 (group,) = scheduler.running
                 self.assertEqual(scheduler.running[group], f"{name}:run-1")
                 self.assertEqual(scheduler.cancelled, [f"{name}:run-2"])
+
+
+# The stand-in for ssh that makes every host wait, on its first call, until all the others have made theirs:
+# only hosts that are asked at the same time get through, so a step that asks them in turn fails here.
+_RENDEZVOUS_WAIT = (
+    'if [ "$n" = 1 ]; then\n'
+    '  : > "$STUB_DIR/arrived.$dest"\n'
+    "  for _ in $(seq 1 100); do\n"
+    '    [ "$(ls "$STUB_DIR" | grep -c "^arrived[.]")" -ge "$(cat "$STUB_DIR/rendezvous.count")" ] && break\n'
+    "    sleep 0.1\n"
+    "  done\n"
+    '  [ "$(ls "$STUB_DIR" | grep -c "^arrived[.]")" -ge "$(cat "$STUB_DIR/rendezvous.count")" ] || { echo "no rendezvous" >&2; exit 97; }\n'
+    "  sleep 1\n"
+    "fi\n"
+)
+assert SSH_STUB.count('base="$STUB_DIR/$dest"\n') == 1
+RENDEZVOUS_SSH_STUB = SSH_STUB.replace('base="$STUB_DIR/$dest"\n', _RENDEZVOUS_WAIT + 'base="$STUB_DIR/$dest"\n', 1)
+
+# A `timeout` that stops the call of one host at once, as the real one does at its limit (exit 124).
+STOPPING_TIMEOUT_STUB = """#!/usr/bin/env bash
+echo "$1" >> "$STUB_DIR/timeout.log"
+shift
+case " $* " in
+  *" deploy@host-three "*) exit 124 ;;
+esac
+exec "$@"
+"""
+
+# A host whose answer leaves a directory where the plan step will write that host's exit status, so the
+# job of that host cannot run to its end.
+BREAKING_SSH_STUB = SSH_STUB.replace(
+    'base="$STUB_DIR/$dest"\n',
+    'case "$dest" in *host-two) mkdir "$RUNNER_TEMP/ansible-plan/00002.rc" ;; esac\nbase="$STUB_DIR/$dest"\n',
+    1,
+)
+THREE = [HOST_ONE, HOST_TWO, "deploy@host-three"]
+FOUR = [*THREE, "deploy@host-four"]
+
+
+def hosts_text(hosts: list[str]) -> str:
+    return "".join(f"{host}\n" for host in hosts)
+
+
+def table_row(text: str, number: int) -> list[str]:
+    row = next(line for line in text.splitlines() if line.startswith(f"| {number} | "))
+    return [cell.strip() for cell in row.strip("|").split("|")]
+
+
+class HostsAtOnceTests(unittest.TestCase):
+    def rendezvous(self, hosts: list[str]) -> Sandbox:
+        sandbox = Sandbox(self)
+        sandbox.stub("ssh", RENDEZVOUS_SSH_STUB)
+        sandbox.stubs.joinpath("rendezvous.count").write_text(f"{len(hosts)}\n")
+        return sandbox
+
+    def apply(self, sandbox: Sandbox, hosts: list[str], **changes: str) -> Result:
+        values = {"HOSTS": hosts_text(hosts), "CONTINUE_PAST_FAILED_APPLY": "true", **changes}
+        return sandbox.run(find_step_named("apply", "Apply on each host"), apply_env(**values), shared_actions_workspace(sandbox))
+
+    def test_the_apply_asks_every_host_at_the_same_time(self) -> None:
+        sandbox = self.rendezvous(THREE)
+        for host in THREE:
+            sandbox.host(host, 10, APPLIED, second=(0, UNCHANGED, ""))
+        result = self.apply(sandbox, THREE)
+        self.assertEqual(result.code, 0, result.log)
+        self.assertEqual([sandbox.calls(host) for host in THREE], [2, 2, 2])
+
+    def test_the_plan_asks_every_host_at_the_same_time(self) -> None:
+        sandbox = self.rendezvous(THREE)
+        for host in THREE:
+            sandbox.host(host, 0, CLEAN)
+        result = sandbox.run(action_step("check"), check_env(HOSTS=hosts_text(THREE)))
+        self.assertEqual(result.code, 0, result.log)
+        self.assertEqual([sandbox.calls(host) for host in THREE], [1, 1, 1])
+        # A host that was asked in turn would have waited in vain for the others and ended with exit 97.
+        answers = [(sandbox.temp / "ansible-plan" / f"{n:05d}.rc").read_text().strip() for n in (1, 2, 3)]
+        self.assertEqual(answers, ["0", "0", "0"])
+
+    def test_one_failed_and_one_stopped_host_turn_the_apply_red_and_every_host_is_reported(self) -> None:
+        sandbox = Sandbox(self)
+        sandbox.stub("timeout", STOPPING_TIMEOUT_STUB)
+        sandbox.host(HOST_ONE, 10, APPLIED, second=(0, UNCHANGED, ""))
+        sandbox.host(HOST_TWO, 20, summary_line("refused", 20, "apply", "@SHA@", 0, "rollback"))
+        sandbox.host("deploy@host-three", 10, APPLIED, second=(0, UNCHANGED, ""))
+        sandbox.host("deploy@host-four", 10, APPLIED, second=(0, UNCHANGED, ""))
+        result = self.apply(sandbox, FOUR)
+        self.assertNotEqual(result.code, 0, result.log)
+        self.assertEqual([table_row(result.summary, n)[4] for n in (1, 2, 3, 4)], ["ok", "failed", "timeout", "ok"], result.summary)
+        for number in (1, 2, 3, 4):
+            self.assertIn(f"::group::Host {number}: ", result.log)
+        self.assertIn("Host 1: applied, then a second run that changed nothing.", result.summary)
+        self.assertIn("Host 4: applied, then a second run that changed nothing.", result.summary)
+        self.assertIn("Host 2: FAILED, ", result.summary)
+        self.assertIn("Host 3: FAILED, ", result.summary)
+        self.assertEqual([sandbox.calls(HOST_ONE), sandbox.calls(HOST_TWO), sandbox.calls("deploy@host-four")], [2, 1, 2])
+        self.assertIn("2 host(s) failed their apply: 2, 3.", result.log)
+        self.assertIn("Not every host succeeded: 2, 3.", result.summary)
+
+    def test_the_summary_gives_each_host_a_start_an_end_and_the_seconds_it_took(self) -> None:
+        sandbox = Sandbox(self)
+        for host in (HOST_ONE, HOST_TWO):
+            sandbox.host(host, 10, APPLIED, second=(0, UNCHANGED, ""))
+        result = self.apply(sandbox, [HOST_ONE, HOST_TWO])
+        self.assertEqual(result.code, 0, result.log)
+        for number in (1, 2):
+            _, started, ended, seconds, outcome, _ = table_row(result.summary, number)
+            self.assertRegex(started, r"^\d\d:\d\d:\d\d$")
+            self.assertRegex(ended, r"^\d\d:\d\d:\d\d$")
+            self.assertRegex(seconds, r"^\d+$")
+            self.assertEqual(outcome, "ok")
+        self.assertIn("Every host succeeded.", result.summary)
+        self.assertNotIn("deploy@", result.log + result.summary)
+
+    def test_each_hosts_lines_are_one_group_and_the_groups_do_not_overlap(self) -> None:
+        sandbox = Sandbox(self)
+        for host in FOUR:
+            sandbox.host(host, 20, summary_line("refused", 20, "apply", "@SHA@", 0, "rollback"))
+        result = self.apply(sandbox, FOUR)
+        self.assertNotEqual(result.code, 0, result.log)
+        owner = ""
+        order: list[str] = []
+        for line in result.log.splitlines():
+            if line.startswith("::group::Host "):
+                self.assertEqual(owner, "", result.log)
+                owner = line.removeprefix("::group::Host ").split(":")[0]
+                order.append(owner)
+            elif line.startswith("::group::"):
+                owner = "-"
+            elif line == "::endgroup::":
+                owner = ""
+            elif line.startswith("::error::Host ") and owner not in ("", "-"):
+                self.assertTrue(line.startswith(f"::error::Host {owner}, "), line)
+        self.assertEqual(order, ["1", "2", "3", "4"])
+
+    def test_the_time_limit_of_a_call_still_applies_to_every_host_and_both_of_its_runs(self) -> None:
+        sandbox = Sandbox(self)
+        for host in THREE:
+            sandbox.host(host, 10, APPLIED, second=(0, UNCHANGED, ""))
+        result = self.apply(sandbox, THREE, HOST_TIMEOUT_MINUTES="7")
+        self.assertEqual(result.code, 0, result.log)
+        self.assertEqual(sandbox.timeouts(), ["7m"] * 6)
+
+    def test_without_the_input_the_hosts_are_asked_in_turn_and_the_first_failure_stops_the_rest(self) -> None:
+        sandbox = Sandbox(self)
+        sandbox.host(HOST_ONE, 20, summary_line("refused", 20, "apply", "@SHA@", 0, "rollback"))
+        sandbox.host(HOST_TWO, 10, APPLIED, second=(0, UNCHANGED, ""))
+        sandbox.host("deploy@host-three", 10, APPLIED, second=(0, UNCHANGED, ""))
+        result = self.apply(sandbox, THREE, CONTINUE_PAST_FAILED_APPLY="false")
+        self.assertNotEqual(result.code, 0, result.log)
+        self.assertEqual([sandbox.calls(host) for host in THREE], [1, 0, 0])
+        self.assertEqual([table_row(result.summary, n)[4] for n in (1, 2, 3)], ["failed", "not-run", "not-run"], result.summary)
+
+    def test_a_plan_job_that_does_not_run_to_its_end_turns_the_step_red_and_the_host_is_listed(self) -> None:
+        sandbox = Sandbox(self)
+        sandbox.stub("ssh", BREAKING_SSH_STUB)
+        sandbox.host(HOST_ONE, 0, CLEAN)
+        sandbox.host(HOST_TWO, 0, CLEAN)
+        sandbox.host("deploy@host-three", 0, CLEAN)
+        result = sandbox.run(action_step("check"), check_env(HOSTS=hosts_text(THREE)))
+        self.assertNotEqual(result.code, 0, result.log)
+        self.assertIn("::group::Host 2: failed", result.log)
+        self.assertIn("::group::Host 1: done", result.log)
+        self.assertIn("::group::Host 3: done", result.log)
+        timing = (sandbox.temp / "ansible-plan-fanout" / "timing.md").read_text()
+        self.assertEqual([table_row(timing, n)[4] for n in (1, 2, 3)], ["done", "failed", "done"], timing)
+        self.assertIn("Not every host succeeded: 2.", timing)
+
+    def test_the_plan_writes_a_time_for_each_host_that_the_job_summary_shows_after_the_plan(self) -> None:
+        sandbox = Sandbox(self)
+        sandbox.host(HOST_ONE, 0, CLEAN)
+        sandbox.host(HOST_TWO, 11, WOULD_CHANGE, "--- before\n+++ after\n-a = 1\n+a = 2\n")
+        self.assertEqual(sandbox.run(action_step("check"), check_env()).code, 0)
+        self.assertEqual(sandbox.summary.read_text(), "")
+        report = sandbox.run(action_step("report"), report_env())
+        self.assertEqual(report.code, 0, report.log)
+        shown = sandbox.run(action_step("timing"), {})
+        self.assertEqual(shown.code, 0, shown.log)
+        lines = sandbox.summary.read_text().splitlines()
+        self.assertFalse(lines[0].startswith("### Check"), lines[0])
+        self.assertTrue(any(line.startswith("### Check, host by host") for line in lines))
+        self.assertEqual(table_row(sandbox.summary.read_text(), 2)[5], "ssh exit 11")
 
 
 if __name__ == "__main__":

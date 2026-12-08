@@ -496,12 +496,40 @@ digits, space and `_ . / : ; , ( ) = -` never reach a summary, a log line or the
   of host number to note, which the apply job reads. A host's number is its place in the host
   list, so a record compares only runs with the same list.
 
+#### Hosts at the same time
+
+The plan step and the apply step ask every selected host at once, from the one job, and
+wait for the last. The job takes as long as its slowest host, not the sum of them.
+
+- Each host's call is a job of its own, a subshell of the step, so it holds exactly the
+  values the step holds and no value is written to a file for it. It gets its own log and
+  its own error file, and no host reads another's.
+- A host's lines are printed as one group once it has ended, so the log is never
+  interleaved; the groups are in the hosts list's order. A group holds the job's own
+  messages and never the raw output of the host, which stays in a private file read only
+  by the scan (see "What the scan reads").
+- The job summary gets a table with one row for each host: its number, when it started
+  and ended (UTC), the seconds it took and its result. The same table is in the log.
+- The step is red if any host failed, after every host has ended. A host whose job did not
+  run to its end is failed, never missing. `host-timeout-minutes` still stops each call.
+- The plan step reports `done` for a host whose call ran to its end, whatever it answered:
+  the answers are judged in the next step, which is also where `skip-failed-hosts` takes
+  effect. The step itself is red only when a host's job did not run to its end.
+- The apply of one host is still its apply and then the second run that must change
+  nothing, in that order. Only the hosts are at once.
+- Calls to the jump host start 0.2 seconds apart, so it is not asked for every connection
+  in one instant. A jump host whose `MaxStartups` is below the number of hosts can still
+  refuse a connection; the host that was refused fails with exit 255 and is reported.
+- Without `continue-past-failed-apply` the hosts are asked in turn, as before, because
+  the first failure must stop the hosts after it. See the next section.
+
 #### When one host fails its apply (`continue-past-failed-apply`)
 
 By default the apply step stops at the first host whose apply fails (the call, or the
-second run that must change nothing), and the hosts after it get nothing in that run.
-With `continue-past-failed-apply: true` the step records that host and goes on to the
-hosts that remain:
+second run that must change nothing), and the hosts after it get nothing in that run. The
+hosts are asked in turn then, so the order can hold.
+With `continue-past-failed-apply: true` every listed host is asked at once (see "Hosts at the
+same time"), the step records each host that failed and waits for the rest:
 
 - Each host's verdict goes to the step summary: `Host N: applied, then a second run that
   changed nothing.` or `Host N: FAILED, <the reason the step prints>`. The same reason is
@@ -518,8 +546,8 @@ another host depends on. A caller whose commits can have such a dependency shoul
 the input off. The approver reads the plan table, which shows which hosts are skipped,
 before approving.
 
-Named limits: an apply that fails on one host still stops the hosts after it (the first
-failure ends the run, as before); the hosts before it were applied.
+Named limits: without this input an apply that fails on one host still stops the hosts
+after it (the first failure ends the run, as before); the hosts before it were applied.
 
 #### How the plan job loads the host check
 
@@ -1070,7 +1098,7 @@ jobs:
 | `host-label` | required | A short name for this set of hosts: letters, digits, dot, underscore and dash, at most 32 characters. It names no issue, since the check opens none. It is not a host name, because the hosts are secrets. |
 | `host-timeout-minutes` | 65 | One host call is stopped after this long. A whole number from 1. |
 | `push-playbook` | empty | With `ssh_push_hosts`, the playbook a pushed host's receiver is asked to check. See "Pushed hosts" under `ansible-gated-apply.yml`. |
-| `check-timeout-minutes` | 90 | Bound of the check job, from 10 to 350 (GitHub ends a job at 360). The hosts are asked one after another and share this time less five minutes: a call is stopped at the smaller of `host-timeout-minutes` and what is left, and a host reached after that is not asked and is judged `no-answer`. So a run of hung hosts ends red with an outcome; it does not wait for the job bound. |
+| `check-timeout-minutes` | 90 | Bound of the check job, from 10 to 350 (GitHub ends a job at 360). The hosts are asked at once and share this time less five minutes: a call is stopped at the smaller of `host-timeout-minutes` and what is left, and a host is not asked at all when none is left, and is judged `no-answer`. So a run of hung hosts ends red with an outcome; it does not wait for the job bound. |
 
 Three secrets are the same secrets as the plan job's: `ssh_hosts`,
 `ssh_known_hosts` and `ssh_check_key`. They are secrets of the `environment`

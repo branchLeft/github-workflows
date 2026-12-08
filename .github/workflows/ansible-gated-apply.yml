@@ -1366,8 +1366,11 @@ jobs:
           # --- hostkeys-validate end
           work="$RUNNER_TEMP/ansible-apply"
           mkdir "$work"
+          # Beside the work directory, not in it: it holds only the lines each host's job printed.
+          fanout="$RUNNER_TEMP/ansible-apply-fanout"
+          mkdir "$fanout"
           # The key copies go on every way out of the step, a refusal included.
-          trap 'rm -f "$work/id" "$work/known_hosts" "$work"/id.* "$work/host.err" "$work/keylines"' EXIT
+          trap 'rm -f "$work/id" "$work/known_hosts" "$work"/id.* "$work/host.err" "$work"/host.err.* "$work/keylines"' EXIT
           (umask 077 && printf '%s\n' "$SSH_KEY" > "$work/id" && printf '%s\n' "$KNOWN_HOSTS" > "$work/known_hosts")
           # What a host writes to standard error goes to this private file and nowhere else. It is
           # read only by the scan script, and only for a host whose playbook failed; it is never
@@ -1430,7 +1433,7 @@ jobs:
             # again, with the jump files, before either file exists. This stanza is
             # a copy of the one in the ssh-check-hosts action; a test holds the two
             # equal.
-            trap 'rm -f "$work/id" "$work/known_hosts" "$work"/id.* "$work/host.err" "$work/keylines" "$work/jump_id" "$work/jump_config"' EXIT
+            trap 'rm -f "$work/id" "$work/known_hosts" "$work"/id.* "$work/host.err" "$work"/host.err.* "$work/keylines" "$work/jump_id" "$work/jump_config"' EXIT
             (
               umask 077
               printf '%s\n' "$JUMP_KEY" > "$work/jump_id"
@@ -1454,7 +1457,7 @@ jobs:
             # The second hop. A copy of the block in the ssh-check-hosts action
             # (the key file is jump2_id there too); a test holds the two equal.
             if [ -n "$JUMP2_HOST" ]; then
-              trap 'rm -f "$work/id" "$work/known_hosts" "$work"/id.* "$work/host.err" "$work/keylines" "$work/jump_id" "$work/jump_config" "$work/jump2_id"' EXIT
+              trap 'rm -f "$work/id" "$work/known_hosts" "$work"/id.* "$work/host.err" "$work"/host.err.* "$work/keylines" "$work/jump_id" "$work/jump_config" "$work/jump2_id"' EXIT
               (
                 umask 077
                 printf '%s\n' "$JUMP2_KEY" > "$work/jump2_id"
@@ -1545,6 +1548,7 @@ jobs:
 
           scan_script="$GITHUB_WORKSPACE/.gw/.github/actions/ssh-check-hosts/host_output_scan.py"
           task_script="$GITHUB_WORKSPACE/.gw/.github/actions/ssh-check-hosts/ssh_task_record.py"
+          fanout_script="$GITHUB_WORKSPACE/.gw/.github/actions/ssh-check-hosts/host_fanout.py"
           # Only letters, digits, space and _ . / : ; , ( ) = - reach the log; any other
           # character becomes a question mark, as in the ssh-check-hosts action.
           plain() {
@@ -1690,19 +1694,35 @@ jobs:
             ask "$1" "$2" "the second run, which must change nothing" "0:unchanged"
             printf 'Host %s: %s, then a second run that changed nothing.\n' "$1" "$first" >> "$GITHUB_STEP_SUMMARY"
           }
+          # One host's job, in a subshell of this step: its lines go to its own log, and the
+          # times of its .start and .exit files and its exit status are what host_fanout.py
+          # reports once the last host has ended. fail ends only this job. See the README,
+          # "Hosts at the same time".
+          apply_job() {
+            local number="$1" dest="$2" stem code=0
+            stem=$(printf '%05d' "$number")
+            : > "$fanout/$stem.fanout.start"
+            set +e
+            (
+              set -e
+              errfile="$work/host.err.$stem"
+              (umask 077 && : > "$errfile")
+              apply_host "$number" "$dest"
+            ) > "$fanout/$stem.fanout.log" 2>&1 < /dev/null
+            code=$?
+            set -e
+            printf '%s\n' "$code" > "$fanout/$stem.fanout.exit"
+          }
           # i counts every host of the list, so a host's number, its key file id.NN and
           # its route keep their meaning whether or not the hosts before it are
           # skipped. A host the guard did not list failed its plan: it is not asked at
           # all, and a later plan will find it clean before it receives this commit.
-          # By default the first host that fails ends the step (fail exits it). With
-          # continue-past-failed-apply the host runs in a command substitution, where
-          # fail ends only that host: its message is printed, its verdict goes to the
-          # step summary, the next host is asked, and the step ends red at the end.
-          # set -e is set again inside the substitution, which bash clears there.
+          # With continue-past-failed-apply every listed host is started at once and the
+          # step ends red after the last one if any failed. Without it the hosts are asked
+          # in turn and the first failure stops the hosts after it, which keeps the order.
           i=0
           applied=0
-          failed=0
-          failed_hosts=""
+          stopped=false
           while IFS= read -r dest; do
             [ -n "$dest" ] || continue
             i=$((i + 1))
@@ -1719,23 +1739,43 @@ jobs:
                 ;;
             esac
             applied=$((applied + 1))
-            if [ "$CONTINUE_PAST_FAILED_APPLY" != true ]; then
-              apply_host "$i" "$dest"
-              continue
-            fi
-            host_rc=0
-            host_out=$(set -e; apply_host "$i" "$dest" 2>&1 < /dev/null) || host_rc=$?
-            [ -z "$host_out" ] || printf '%s\n' "$host_out"
-            if [ "$host_rc" -ne 0 ]; then
-              failed=$((failed + 1))
-              failed_hosts="${failed_hosts:+$failed_hosts, }$i"
-              host_why=$(printf '%s\n' "$host_out" | grep -m 1 '^::error::' || true)
-              host_why="${host_why#::error::}"
-              host_why="${host_why#Host "$i", }"
-              [ -n "$host_why" ] || host_why="the apply stopped (exit $host_rc)."
-              printf 'Host %s: FAILED, %s\n' "$i" "$host_why" >> "$GITHUB_STEP_SUMMARY"
+            if [ "$CONTINUE_PAST_FAILED_APPLY" = true ]; then
+              apply_job "$i" "$dest" &
+              # A short gap, so the jump host is not asked for every connection in one instant.
+              sleep 0.2
+            elif [ "$stopped" = false ]; then
+              apply_job "$i" "$dest"
+              [ "$(cat "$fanout/$(printf '%05d' "$i").fanout.exit")" = 0 ] || stopped=true
             fi
           done <<< "$HOSTS"
+          wait
+          # Every listed host is reported, whatever happened to it; the exit status is the
+          # script's, and the step goes red unless every host succeeded.
+          report_args=(report --dir "$fanout" --numbers "$APPLY_HOSTS" --title "Apply, host by host" --summary "$GITHUB_STEP_SUMMARY")
+          if [ "$CONTINUE_PAST_FAILED_APPLY" != true ]; then
+            report_args+=(--serial)
+          fi
+          fanout_rc=0
+          python3 "$fanout_script" "${report_args[@]}" || fanout_rc=$?
+          [ -s "$fanout/fanout.json" ] || fail "The report of the hosts could not be made (exit $fanout_rc)."
+          failed=$(jq -r '.failed | length' "$fanout/fanout.json")
+          failed_hosts=$(jq -r '.failed | map(tostring) | join(", ")' "$fanout/fanout.json")
+          if [ "$fanout_rc" -ne 0 ] && [ "$failed" -eq 0 ]; then
+            fail "The report of the hosts ended with exit $fanout_rc but named no failed host."
+          fi
+          if [ "$fanout_rc" -eq 0 ] && [ "$failed" -ne 0 ]; then
+            fail "The report of the hosts named failed hosts but ended with exit 0."
+          fi
+          if [ "$CONTINUE_PAST_FAILED_APPLY" != true ] && [ "$failed" -ne 0 ]; then
+            exit 1
+          fi
+          for failed_number in $(jq -r '.failed[]' "$fanout/fanout.json"); do
+            host_why=$(grep -m 1 '^::error::' "$fanout/$(printf '%05d' "$failed_number").fanout.log" || true)
+            host_why="${host_why#::error::}"
+            host_why="${host_why#Host "$failed_number", }"
+            [ -n "$host_why" ] || host_why="the apply stopped."
+            printf 'Host %s: FAILED, %s\n' "$failed_number" "$host_why" >> "$GITHUB_STEP_SUMMARY"
+          done
           if [ "$failed" -eq 0 ]; then
             echo "Applied commit $SHA on $applied host(s)."
           else
