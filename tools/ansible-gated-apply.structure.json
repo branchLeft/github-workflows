@@ -220,7 +220,7 @@
           },
           "id": "check",
           "name": "Check every host in check mode",
-          "run-sha256": "dd164e457ba4d83200463c6b6c6b909641eb73a5bf9ebe54e67d1202609e6a19",
+          "run-sha256": "083cbf88641d67b06e23b7cb290196dfb2bd6b04334d8c19e668e6fde0c4fe10",
           "shell": "bash"
         },
         {
@@ -239,6 +239,13 @@
           "id": "report",
           "name": "Judge the answers, scan the diff and write the result",
           "run-sha256": "61bb42be3e139c7dc7cf82a7b11f323dd3334f29f31b7212ffa24fa76c98649e",
+          "shell": "bash"
+        },
+        {
+          "id": "timing",
+          "if": "always()",
+          "name": "Show the time of each host in the job summary",
+          "run-sha256": "d99bfd74e61df7067a2abd9149154b32e2ed9cafd1182289d3e2b73b627a9212",
           "shell": "bash"
         },
         {
@@ -501,7 +508,7 @@
             },
             "id": "guard",
             "name": "Refuse outside a schedule or a manual run on the default branch",
-            "run-sha256": "49ac9ed3f2028d8ad8bc9a679af7861f0a61e0385aa1cd3b6b08026068a94df6"
+            "run-sha256": "4873ae6cd924fde6c4bb783ebdcce852d59340d06c677a754398faca7d971b51"
           },
           {
             "env": {
@@ -664,7 +671,7 @@
           "group": "ansible-apply-${{ github.repository }}-${{ inputs.environment }}"
         },
         "environment": "${{ inputs.environment }}",
-        "if": "!cancelled() && !failure() && needs.discover.outputs.delivery == 'true' && (needs.lint.result == 'success' || needs.lint.result == 'skipped') && (needs.shard.result == 'success' || needs.shard.result == 'skipped') && needs.plan.result == 'success' && needs.plan.outputs.has_changes != 'false' && inputs.dry-run == false && inputs.environment != ''",
+        "if": "!cancelled() && !failure() && needs.discover.outputs.delivery == 'true' && (needs.lint.result == 'success' || (needs.lint.result == 'skipped' && needs.discover.outputs.lint_runs == 'false')) && (needs.shard.result == 'success' || (needs.shard.result == 'skipped' && needs.discover.outputs.shards_run == 'false')) && needs.plan.result == 'success' && needs.plan.outputs.has_changes != 'false' && inputs.dry-run == false && inputs.environment != ''",
         "name": "Apply the planned commit (after approval)",
         "needs": [
           "discover",
@@ -756,7 +763,7 @@
               "SSH_KEY": "${{ secrets.ssh_apply_key }}"
             },
             "name": "Apply on each host, then run it again to prove nothing is left to change",
-            "run-sha256": "8cd7a8e6fc4f158a4cedf1794d5e72cebdb331dc79d283749380d0ed4fdd04dd"
+            "run-sha256": "6452cb8a7bca4ce24c6be4c766c5e5aa3d151ef9c3a90615a5e959ad1920bf56"
           }
         ],
         "timeout-minutes": "${{ inputs.apply-timeout-minutes }}"
@@ -782,12 +789,14 @@
               "FAILED_HOSTS": "${{ needs.plan.outputs.failed_hosts }}",
               "HAS_CHANGES": "${{ needs.plan.outputs.has_changes }}",
               "LINT": "${{ needs.lint.result }}",
+              "LINT_RUNS": "${{ needs.discover.outputs.lint_runs }}",
               "PLAN": "${{ needs.plan.result }}",
-              "RERUN": "${{ needs.discover.outputs.recheck }}",
-              "SHARD": "${{ needs.shard.result }}"
+              "RUN_SHARDS_ON_DELIVERY": "${{ inputs.run-shards-on-delivery }}",
+              "SHARD": "${{ needs.shard.result }}",
+              "SHARDS_RUN": "${{ needs.discover.outputs.shards_run }}"
             },
             "name": "Require every job to have ended as expected",
-            "run-sha256": "e98a02d31a51a7ef8c80d6b33275941b0c781b8280fb31f91999606ad1949365"
+            "run-sha256": "4f0422b9a8b596f97372612e0f01a29ffb4d51ccdcb97377dfb8c656577b55db"
           }
         ],
         "timeout-minutes": 5
@@ -800,8 +809,9 @@
         "name": "Discover the Ansible checks",
         "outputs": {
           "delivery": "${{ steps.context.outputs.delivery }}",
+          "lint_runs": "${{ steps.rerun.outputs.lint }}",
           "matrix": "${{ steps.shards.outputs.matrix }}",
-          "recheck": "${{ steps.rerun.outputs.rerun }}"
+          "shards_run": "${{ steps.rerun.outputs.shards }}"
         },
         "permissions": {
           "actions": "read",
@@ -850,13 +860,14 @@
             "env": {
               "DELIVERY": "${{ steps.context.outputs.delivery }}",
               "PREPARE_COMMAND": "${{ inputs.prepare-command }}",
+              "RUN_SHARDS_ON_DELIVERY": "${{ inputs.run-shards-on-delivery }}",
               "SHARDS": "${{ steps.prepare.outputs.shards }}",
               "SKIP_RERUN": "${{ inputs.skip-rerun-after-merge-group }}",
               "TESTED": "${{ steps.prepare.outputs.tested }}"
             },
             "id": "rerun",
             "name": "Decide whether lint and Molecule run",
-            "run-sha256": "cb902bdf19451687110fe5f8dc647ea17ba741350b69e9fcb2d3ac0ede961467"
+            "run-sha256": "5e55aa7cb0584556ca38c8f7ef9f8e36aeb8f0ed7cb6f6823fc4cdcffdf1b61b"
           },
           {
             "env": {
@@ -893,7 +904,7 @@
             "working-directory": "${{ inputs.working-directory }}"
           }
         },
-        "if": "needs.discover.outputs.recheck == 'true'",
+        "if": "needs.discover.outputs.lint_runs == 'true'",
         "name": "Lint the Ansible inputs",
         "needs": [
           "discover"
@@ -1112,7 +1123,7 @@
         "env": {
           "ROLE_TEST_RUN_ID": "${{ github.run_id }}-${{ github.run_attempt }}-${{ strategy.job-index }}"
         },
-        "if": "needs.discover.outputs.recheck == 'true'",
+        "if": "needs.discover.outputs.shards_run == 'true'",
         "name": "Molecule: ${{ matrix.name }}",
         "needs": [
           "discover"
@@ -1176,7 +1187,7 @@
           },
           "continue-past-failed-apply": {
             "default": false,
-            "description": "false (the default) stops the apply at the first host whose apply fails: the hosts after it get nothing in that run. true goes on to the hosts that remain after one host's apply fails (a failed first run, a second run that changed something, a lost connection, an answer that is not the expected line): each host's verdict is written to the step summary, the log and the summary name every host that failed and the reason, and the job still ends red. A host whose plan failed or was withheld is never applied either way. Leave it false when a commit can depend on an order across hosts, because a host after a failed one then runs without it.",
+            "description": "false (the default) stops the apply at the first host whose apply fails: the hosts after it get nothing in that run. true goes on to the hosts that remain after one host's apply fails (a failed first run, a second run that changed something, a lost connection, an answer that is not the expected line): each host's verdict is written to the step summary, the log and the summary name every host that failed and the reason, and the job still ends red. A host whose plan failed or was withheld is never applied either way. The hosts are applied at once in waves: a selected host that is the address of ssh_jump2_host is applied after the others have ended, and one that is the address of ssh_jump_host after that, so a host that other hosts are reached through is not applied while they are. Leave it false when a commit can depend on an order across hosts, because a host after a failed one then runs without it.",
             "required": false,
             "type": "boolean"
           },
@@ -1261,6 +1272,12 @@
             "description": "A Python script, relative to ansible-directory, that tests one role directory: it is run as `python <script> <role directory>` from ansible-directory and its exit status is the role's result. Set it to the entry point the repository's pull request gate runs, so delivery and the gate run one sequence. Empty (the default) runs `molecule test` and then `molecule check` in the role directory.",
             "required": false,
             "type": "string"
+          },
+          "run-shards-on-delivery": {
+            "default": true,
+            "description": "true (the default) runs the Molecule shard matrix on a delivery as it runs on every other run. false never runs it on a delivery, a push to the default branch that reaches a host, and then lint always runs there, on the merge queue's proof too: the delivery goes from discover and lint to the plan. Pull requests and every run that reaches no host are unchanged and run the shards. The gate `Ansible checks passed` then expects the shard job skipped on a delivery and judges lint, plan and apply as before.",
+            "required": false,
+            "type": "boolean"
           },
           "shard-timeout-minutes": {
             "default": 30,
@@ -1483,6 +1500,10 @@
             "run-sha256": "adcb33f6d78ee31ebb9c140491129a4b3b73aaf9efad2e7227202f6b9571eac6"
           },
           {
+            "name": "Run the tests of the script that reports what each host's job did",
+            "run-sha256": "c02c86ab3688e2e3e26c2a4ae3bf8e7876bb0c65233850e9e90d10dc108cff0f"
+          },
+          {
             "name": "Run the tests of the script that scans a host's output",
             "run-sha256": "616d72aec95dde46a63a864ab7470832b153ea2b6d67769cb14a2ec601ba05c7"
           },
@@ -1507,6 +1528,7 @@
           ".github/fixtures/ansible-gated-apply/**",
           ".github/dependabot.yml",
           "tools/test_ansible_gated_apply.py",
+          "tools/test_host_fanout.py",
           "tools/test_host_output_scan.py",
           "tools/test_ssh_task_record.py",
           "tools/sabotage.py",
@@ -1530,6 +1552,7 @@
           ".github/fixtures/ansible-gated-apply/**",
           ".github/dependabot.yml",
           "tools/test_ansible_gated_apply.py",
+          "tools/test_host_fanout.py",
           "tools/test_host_output_scan.py",
           "tools/test_ssh_task_record.py",
           "tools/sabotage.py",

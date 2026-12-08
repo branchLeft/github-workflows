@@ -199,6 +199,17 @@ on:
         type: string
         required: false
         default: ''
+      run-shards-on-delivery:
+        description: >-
+          true (the default) runs the Molecule shard matrix on a delivery as it runs on every
+          other run. false never runs it on a delivery, a push to the default branch that
+          reaches a host, and then lint always runs there, on the merge queue's proof too: the
+          delivery goes from discover and lint to the plan. Pull requests and every run that
+          reaches no host are unchanged and run the shards. The gate `Ansible checks passed`
+          then expects the shard job skipped on a delivery and judges lint, plan and apply as before.
+        type: boolean
+        required: false
+        default: true
       prepare-command:
         description: >-
           A Python file of the caller's repository, relative to working-directory
@@ -238,8 +249,12 @@ on:
           expected line): each host's verdict is written to the step summary, the
           log and the summary name every host that failed and the reason, and the
           job still ends red. A host whose plan failed or was withheld is never
-          applied either way. Leave it false when a commit can depend on an order
-          across hosts, because a host after a failed one then runs without it.
+          applied either way. The hosts are applied at once in waves: a selected
+          host that is the address of ssh_jump2_host is applied after the others
+          have ended, and one that is the address of ssh_jump_host after that, so
+          a host that other hosts are reached through is not applied while they
+          are. Leave it false when a commit can depend on an order across hosts,
+          because a host after a failed one then runs without it.
         type: boolean
         required: false
         default: false
@@ -358,7 +373,8 @@ jobs:
       cancel-in-progress: false
     outputs:
       delivery: ${{ steps.context.outputs.delivery }}
-      recheck: ${{ steps.rerun.outputs.rerun }}
+      lint_runs: ${{ steps.rerun.outputs.lint }}
+      shards_run: ${{ steps.rerun.outputs.shards }}
       matrix: ${{ steps.shards.outputs.matrix }}
     # actions: read is for prepare-command, which reads the run history through the API. The
     # plan job already asks for the same grant, so a caller that can run this workflow has it.
@@ -477,8 +493,14 @@ jobs:
           PREPARE_COMMAND: ${{ inputs.prepare-command }}
           SHARDS: ${{ steps.prepare.outputs.shards }}
           TESTED: ${{ steps.prepare.outputs.tested }}
+          RUN_SHARDS_ON_DELIVERY: ${{ inputs.run-shards-on-delivery }}
         run: |
           set -euo pipefail
+          case "$RUN_SHARDS_ON_DELIVERY" in true | false) ;; *)
+            echo "::error::run-shards-on-delivery must be true or false."
+            exit 1
+            ;;
+          esac
           rerun=true
           if [ "$DELIVERY" = true ] && [ "$SKIP_RERUN" = true ]; then
             rerun=false
@@ -486,8 +508,19 @@ jobs:
               rerun=true
             fi
           fi
+          # Lint and the shards each have their own answer. A delivery that runs no shards still
+          # runs lint, whatever the merge queue proved, and no other run is touched.
+          lint=$rerun
+          shards=$rerun
+          if [ "$DELIVERY" = true ] && [ "$RUN_SHARDS_ON_DELIVERY" = false ]; then
+            lint=true
+            shards=false
+          fi
           echo "rerun=$rerun" >> "$GITHUB_OUTPUT"
-          echo "This run runs lint and Molecule: $rerun"
+          echo "lint=$lint" >> "$GITHUB_OUTPUT"
+          echo "shards=$shards" >> "$GITHUB_OUTPUT"
+          echo "This run runs lint: $lint"
+          echo "This run runs Molecule: $shards"
 
       # The proof that lets a delivery run skip lint and Molecule. The merge
       # queue runs this workflow on the tree it then pushes, so the same commit
@@ -671,7 +704,7 @@ jobs:
   lint:
     name: Lint the Ansible inputs
     needs: [discover]
-    if: needs.discover.outputs.recheck == 'true'
+    if: needs.discover.outputs.lint_runs == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     concurrency:
@@ -744,7 +777,7 @@ jobs:
   shard:
     name: 'Molecule: ${{ matrix.name }}'
     needs: [discover]
-    if: needs.discover.outputs.recheck == 'true'
+    if: needs.discover.outputs.shards_run == 'true'
     strategy:
       fail-fast: false
       matrix: ${{ fromJSON(needs.discover.outputs.matrix) }}
@@ -1074,15 +1107,17 @@ jobs:
   apply:
     name: Apply the planned commit (after approval)
     needs: [discover, lint, shard, plan]
-    # lint and shard are skipped when the merge queue already ran them; an implicit
-    # success() would then skip this job, so the condition names the statuses.
+    # lint and shard are skipped when the merge queue already ran them, and the shards when the
+    # caller runs none on a delivery; an implicit success() would then skip this job, so the
+    # condition names the statuses. A job that discover said runs must have succeeded: a skipped
+    # one that should have run does not pass.
     # The plan no longer waits for them, so this job is the one that does: a lint or a
     # shard that failed, was cancelled or timed out stops the apply here.
     if: >-
       !cancelled() && !failure()
       && needs.discover.outputs.delivery == 'true'
-      && (needs.lint.result == 'success' || needs.lint.result == 'skipped')
-      && (needs.shard.result == 'success' || needs.shard.result == 'skipped')
+      && (needs.lint.result == 'success' || (needs.lint.result == 'skipped' && needs.discover.outputs.lint_runs == 'false'))
+      && (needs.shard.result == 'success' || (needs.shard.result == 'skipped' && needs.discover.outputs.shards_run == 'false'))
       && needs.plan.result == 'success'
       && needs.plan.outputs.has_changes != 'false'
       && inputs.dry-run == false
@@ -1399,8 +1434,20 @@ jobs:
           # --- hostkeys-validate end
           work="$RUNNER_TEMP/ansible-apply"
           mkdir "$work"
+          # Beside the work directory, not in it: it holds only the lines each host's job printed.
+          fanout="$RUNNER_TEMP/ansible-apply-fanout"
+          mkdir "$fanout"
+          fanout_script="$GITHUB_WORKSPACE/.gw/.github/actions/ssh-check-hosts/host_fanout.py"
+          # With continue-past-failed-apply the hosts are applied in waves, so a host that is a hop for
+          # others is applied only after the hosts reached through it have ended. The waves are made
+          # here, before any key is written or host contacted, and a refusal stops the step: a hop that
+          # cannot be compared is never taken for no hop. The names stay in the environment; the log
+          # gets counts only.
+          if [ "$CONTINUE_PAST_FAILED_APPLY" = true ]; then
+            python3 "$fanout_script" waves --out "$fanout/waves.txt" || fail "The hosts could not be put in waves."
+          fi
           # The key copies go on every way out of the step, a refusal included.
-          trap 'rm -f "$work/id" "$work/known_hosts" "$work"/id.* "$work/host.err" "$work/keylines"' EXIT
+          trap 'rm -f "$work/id" "$work/known_hosts" "$work"/id.* "$work/host.err" "$work"/host.err.* "$work/keylines"' EXIT
           (umask 077 && printf '%s\n' "$SSH_KEY" > "$work/id" && printf '%s\n' "$KNOWN_HOSTS" > "$work/known_hosts")
           # What a host writes to standard error goes to this private file and nowhere else. It is
           # read only by the scan script, and only for a host whose playbook failed; it is never
@@ -1463,7 +1510,7 @@ jobs:
             # again, with the jump files, before either file exists. This stanza is
             # a copy of the one in the ssh-check-hosts action; a test holds the two
             # equal.
-            trap 'rm -f "$work/id" "$work/known_hosts" "$work"/id.* "$work/host.err" "$work/keylines" "$work/jump_id" "$work/jump_config"' EXIT
+            trap 'rm -f "$work/id" "$work/known_hosts" "$work"/id.* "$work/host.err" "$work"/host.err.* "$work/keylines" "$work/jump_id" "$work/jump_config"' EXIT
             (
               umask 077
               printf '%s\n' "$JUMP_KEY" > "$work/jump_id"
@@ -1487,7 +1534,7 @@ jobs:
             # The second hop. A copy of the block in the ssh-check-hosts action
             # (the key file is jump2_id there too); a test holds the two equal.
             if [ -n "$JUMP2_HOST" ]; then
-              trap 'rm -f "$work/id" "$work/known_hosts" "$work"/id.* "$work/host.err" "$work/keylines" "$work/jump_id" "$work/jump_config" "$work/jump2_id"' EXIT
+              trap 'rm -f "$work/id" "$work/known_hosts" "$work"/id.* "$work/host.err" "$work"/host.err.* "$work/keylines" "$work/jump_id" "$work/jump_config" "$work/jump2_id"' EXIT
               (
                 umask 077
                 printf '%s\n' "$JUMP2_KEY" > "$work/jump2_id"
@@ -1731,19 +1778,36 @@ jobs:
             ask "$1" "$2" "the second run, which must change nothing" "0:unchanged"
             printf 'Host %s: %s, then a second run that changed nothing.\n' "$1" "$first" >> "$GITHUB_STEP_SUMMARY"
           }
+          # One host's job, in a subshell of this step: its lines go to its own log, and the
+          # times of its .start and .exit files and its exit status are what host_fanout.py
+          # reports once the last host has ended. fail ends only this job. See the README,
+          # "Hosts at the same time".
+          apply_job() {
+            local number="$1" dest="$2" stem code=0
+            stem=$(printf '%05d' "$number")
+            : > "$fanout/$stem.fanout.start"
+            set +e
+            (
+              set -e
+              errfile="$work/host.err.$stem"
+              (umask 077 && : > "$errfile")
+              apply_host "$number" "$dest"
+            ) > "$fanout/$stem.fanout.log" 2>&1 < /dev/null
+            code=$?
+            set -e
+            printf '%s\n' "$code" > "$fanout/$stem.fanout.exit"
+          }
           # i counts every host of the list, so a host's number, its key file id.NN and
           # its route keep their meaning whether or not the hosts before it are
           # skipped. A host the guard did not list failed its plan: it is not asked at
           # all, and a later plan will find it clean before it receives this commit.
-          # By default the first host that fails ends the step (fail exits it). With
-          # continue-past-failed-apply the host runs in a command substitution, where
-          # fail ends only that host: its message is printed, its verdict goes to the
-          # step summary, the next host is asked, and the step ends red at the end.
-          # set -e is set again inside the substitution, which bash clears there.
+          # With continue-past-failed-apply the listed hosts are started at once, in waves (see
+          # below), and the step ends red after the last one if any failed. Without it the
+          # hosts are asked in turn and the first failure stops the hosts after it, which
+          # keeps the order.
           i=0
           applied=0
-          failed=0
-          failed_hosts=""
+          stopped=false
           while IFS= read -r dest; do
             [ -n "$dest" ] || continue
             i=$((i + 1))
@@ -1760,23 +1824,64 @@ jobs:
                 ;;
             esac
             applied=$((applied + 1))
-            if [ "$CONTINUE_PAST_FAILED_APPLY" != true ]; then
-              apply_host "$i" "$dest"
-              continue
-            fi
-            host_rc=0
-            host_out=$(set -e; apply_host "$i" "$dest" 2>&1 < /dev/null) || host_rc=$?
-            [ -z "$host_out" ] || printf '%s\n' "$host_out"
-            if [ "$host_rc" -ne 0 ]; then
-              failed=$((failed + 1))
-              failed_hosts="${failed_hosts:+$failed_hosts, }$i"
-              host_why=$(printf '%s\n' "$host_out" | grep -m 1 '^::error::' || true)
-              host_why="${host_why#::error::}"
-              host_why="${host_why#Host "$i", }"
-              [ -n "$host_why" ] || host_why="the apply stopped (exit $host_rc)."
-              printf 'Host %s: FAILED, %s\n' "$i" "$host_why" >> "$GITHUB_STEP_SUMMARY"
+            if [ "$CONTINUE_PAST_FAILED_APPLY" = true ]; then
+              : # started in its wave, below
+            elif [ "$stopped" = false ]; then
+              apply_job "$i" "$dest"
+              [ "$(cat "$fanout/$(printf '%05d' "$i").fanout.exit")" = 0 ] || stopped=true
             fi
           done <<< "$HOSTS"
+          # The waves: each wave is started at once and waited for to its end, whatever its hosts'
+          # results, before the next begins, so a failure in a wave never stops the next. A host
+          # of wave 1 is no hop; wave 2 is the second hop; wave 3 is the first hop.
+          if [ "$CONTINUE_PAST_FAILED_APPLY" = true ]; then
+            for wave in 1 2 3; do
+              j=0
+              in_wave=0
+              while IFS= read -r dest; do
+                [ -n "$dest" ] || continue
+                j=$((j + 1))
+                grep -qxF -- "$j $wave" "$fanout/waves.txt" || continue
+                apply_job "$j" "$dest" &
+                in_wave=$((in_wave + 1))
+                # A short gap, so the jump host is not asked for every connection in one instant.
+                sleep 0.2
+              done <<< "$HOSTS"
+              wait
+              if [ "$in_wave" -gt 0 ]; then
+                echo "wave $wave has ended."
+              fi
+            done
+          fi
+          # Every listed host is reported, whatever happened to it; the exit status is the
+          # script's, and the step goes red unless every host succeeded.
+          report_args=(report --dir "$fanout" --numbers "$APPLY_HOSTS" --title "Apply, host by host" --summary "$GITHUB_STEP_SUMMARY")
+          if [ "$CONTINUE_PAST_FAILED_APPLY" != true ]; then
+            report_args+=(--serial)
+          else
+            report_args+=(--waves "$fanout/waves.txt")
+          fi
+          fanout_rc=0
+          python3 "$fanout_script" "${report_args[@]}" || fanout_rc=$?
+          [ -s "$fanout/fanout.json" ] || fail "The report of the hosts could not be made (exit $fanout_rc)."
+          failed=$(jq -r '.failed | length' "$fanout/fanout.json")
+          failed_hosts=$(jq -r '.failed | map(tostring) | join(", ")' "$fanout/fanout.json")
+          if [ "$fanout_rc" -ne 0 ] && [ "$failed" -eq 0 ]; then
+            fail "The report of the hosts ended with exit $fanout_rc but named no failed host."
+          fi
+          if [ "$fanout_rc" -eq 0 ] && [ "$failed" -ne 0 ]; then
+            fail "The report of the hosts named failed hosts but ended with exit 0."
+          fi
+          if [ "$CONTINUE_PAST_FAILED_APPLY" != true ] && [ "$failed" -ne 0 ]; then
+            exit 1
+          fi
+          for failed_number in $(jq -r '.failed[]' "$fanout/fanout.json"); do
+            host_why=$(grep -m 1 '^::error::' "$fanout/$(printf '%05d' "$failed_number").fanout.log" || true)
+            host_why="${host_why#::error::}"
+            host_why="${host_why#Host "$failed_number", }"
+            [ -n "$host_why" ] || host_why="the apply stopped."
+            printf 'Host %s: FAILED, %s\n' "$failed_number" "$host_why" >> "$GITHUB_STEP_SUMMARY"
+          done
           if [ "$failed" -eq 0 ]; then
             echo "Applied commit $SHA on $applied host(s)."
           else
@@ -1812,7 +1917,9 @@ jobs:
           HAS_CHANGES: ${{ needs.plan.outputs.has_changes }}
           FAILED_HOSTS: ${{ needs.plan.outputs.failed_hosts }}
           DRY_RUN: ${{ inputs.dry-run }}
-          RERUN: ${{ needs.discover.outputs.recheck }}
+          LINT_RUNS: ${{ needs.discover.outputs.lint_runs }}
+          SHARDS_RUN: ${{ needs.discover.outputs.shards_run }}
+          RUN_SHARDS_ON_DELIVERY: ${{ inputs.run-shards-on-delivery }}
         run: |
           set -euo pipefail
           problems=0
@@ -1823,20 +1930,46 @@ jobs:
             fi
           }
           expect discover "$DISCOVER" success
-          case "$RERUN" in
-            true)
-              expect lint "$LINT" success
-              expect shard "$SHARD" success
-              ;;
-            false)
-              expect lint "$LINT" skipped
-              expect shard "$SHARD" skipped
-              ;;
+          # Each of lint and the shards must have ended as discover said it would: success if it
+          # was to run, skipped if not. A skipped job never reads as a pass for one that was to run.
+          case "$LINT_RUNS" in
+            true) expect lint "$LINT" success ;;
+            false) expect lint "$LINT" skipped ;;
             *)
-              echo "The discover job did not say whether lint and Molecule run: '$RERUN'."
+              echo "The discover job did not say whether lint runs: '$LINT_RUNS'."
               problems=1
               ;;
           esac
+          case "$SHARDS_RUN" in
+            true) expect shard "$SHARD" success ;;
+            false) expect shard "$SHARD" skipped ;;
+            *)
+              echo "The discover job did not say whether Molecule runs: '$SHARDS_RUN'."
+              problems=1
+              ;;
+          esac
+          # What discover may skip is bound here too, so a wrong answer there cannot excuse a skip:
+          # only a delivery skips anything; lint is skipped only on the merge queue's proof, and the
+          # shards also when the caller runs none on a delivery.
+          case "$RUN_SHARDS_ON_DELIVERY" in true | false) ;; *)
+            echo "The run-shards-on-delivery input is neither true nor false: '$RUN_SHARDS_ON_DELIVERY'."
+            problems=1
+            ;;
+          esac
+          if [ "$DELIVERY" != true ]; then
+            if [ "$LINT_RUNS" != true ] || [ "$SHARDS_RUN" != true ]; then
+              echo "A run that reaches no host must run lint and Molecule."
+              problems=1
+            fi
+          elif [ "$RUN_SHARDS_ON_DELIVERY" = false ]; then
+            if [ "$LINT_RUNS" != true ] || [ "$SHARDS_RUN" != false ]; then
+              echo "A delivery without shards must run lint and no Molecule shard."
+              problems=1
+            fi
+          elif [ "$LINT_RUNS" != "$SHARDS_RUN" ]; then
+            echo "A delivery with shards must run lint and Molecule together or skip both."
+            problems=1
+          fi
           case "$DELIVERY" in
             true)
               expect plan "$PLAN" success

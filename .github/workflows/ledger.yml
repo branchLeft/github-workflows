@@ -1,0 +1,253 @@
+name: Ledger (reusable)
+
+# A detective control. It reads the activity feed of each repository's default branch in
+# the last window (written by GitHub, so it does not depend on commit dates) and compares it
+# with what the delivery route produces, then reports every exception: a push with no pull
+# request, a rewrite of the branch's history, a merge without a qualifying approval given
+# before the merge, a merge by an account outside the allowed list, a merge with a red or
+# missing check, a deployment to a gated environment with no approval or approved by an
+# account outside the allowed list, an environment that must be gated and is not, and
+# anything it could not read. It judges nothing and changes nothing. The rules, what it
+# sees and what it cannot are in tools/ledger.md; the code is tools/ledger.py and the modules
+# beside it.
+#
+# One job, `ledger`. It holds read scopes only and writes nothing to any repository. The
+# token that reads the repositories is the caller's `ledger_token` secret when given, else the
+# job's own token, which can read only the caller's repository. The job writes the exceptions
+# to its run summary and a JSON report, and goes red when there is one, an unreadable
+# repository included. The red run is the signal.
+
+on:
+  workflow_call:
+    inputs:
+      repos:
+        description: >-
+          The repositories to read, owner/name, separated by commas, spaces or
+          new lines. Empty reads the caller's own repository.
+        type: string
+        required: false
+        default: ''
+      window-hours:
+        description: >-
+          How far back to read, in hours. 26 by default, so a nightly run overlaps
+          the one before it and a late schedule loses nothing.
+        type: string
+        required: false
+        default: '26'
+      allowed-mergers:
+        description: >-
+          Logins that may merge a pull request, separated by commas. A login ending
+          in [bot] is accepted only as a Bot account.
+        type: string
+        required: false
+        default: 'branchleft-agent[bot]'
+      allowed-merger-ids:
+        description: >-
+          Numeric user ids of the accounts in allowed-mergers. When set, a merger
+          named in allowed-mergers must have one of these ids as well as its login
+          and the type its login implies. Empty checks login and type only.
+        type: string
+        required: false
+        default: '326212494'
+      reviewer-bot-login:
+        description: The login of the bot whose approval the route requires.
+        type: string
+        required: false
+        default: 'branchleft-reviewer[bot]'
+      reviewer-bot-id:
+        description: >-
+          The numeric user id of that bot. An approval counts only from this login,
+          this id and the type Bot.
+        type: string
+        required: false
+        default: '334340710'
+      owner-logins:
+        description: >-
+          Owner accounts, separated by commas. An approval by one counts, and an
+          approval of a deployment by one is allowed. Empty means none.
+        type: string
+        required: false
+        default: ''
+      owner-ids:
+        description: >-
+          Numeric user ids of the accounts in owner-logins. When set, an owner
+          must have one of these ids as well as its login. Empty checks login
+          and type only. There is no default: the caller names its owners.
+        type: string
+        required: false
+        default: ''
+      deploy-workflows:
+        description: >-
+          A JSON object of repository to the deploy workflow file names to read,
+          for example {"owner/name": ["deploy.yml"]}. Empty object reads none.
+        type: string
+        required: false
+        default: '{}'
+      gated-environments:
+        description: >-
+          A JSON object of repository to the environment names that must be
+          gated by required reviewers or an enabled custom protection rule, for
+          example {"owner/name": ["production"]}. One found ungated is reported.
+          Empty object checks none.
+        type: string
+        required: false
+        default: '{}'
+      timeout-minutes:
+        description: The job is stopped after this many minutes.
+        type: number
+        required: false
+        default: 30
+    secrets:
+      ledger_token:
+        description: >-
+          Optional. A token that can read the listed repositories: contents, pull
+          requests, checks, statuses, deployments, actions and environments, read
+          only. Without it the job's own token is used, which reads only the
+          caller's repository, and a private repository elsewhere is unreadable.
+        required: false
+
+permissions: {}
+
+jobs:
+  ledger:
+    name: Read the default branches against the route
+    runs-on: ubuntu-24.04
+    timeout-minutes: ${{ inputs.timeout-minutes }}
+    concurrency:
+      group: ledger-${{ github.repository }}
+      cancel-in-progress: false
+    permissions:
+      actions: read
+      checks: read
+      contents: read
+      deployments: read
+      pull-requests: read
+      statuses: read
+    steps:
+      # The commit this workflow was called at is read from the run record, which names
+      # the commit of every reusable workflow the run called. The runner gives no value
+      # for it here (github.job_workflow_sha is empty), and an empty ref would make the
+      # checkout below take the default branch and run unpinned code with the token. So
+      # exactly one full commit id must be found, and the path must be free of any file
+      # of the caller. Needs actions: read. A caller pinned to a signed release tag is
+      # recorded under the id of the tag object, so that id is peeled to its commit, and
+      # only a verified tag is accepted.
+      - name: Resolve the commit this workflow was called at
+        id: pin
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.run_id }}
+          CALLED_WORKFLOW: branchLeft/github-workflows/.github/workflows/ledger.yml
+        run: |
+          set -euo pipefail
+          fail() {
+            echo "::error::$1"
+            exit 1
+          }
+          run_re='^[0-9]+$'
+          sha_re='^[0-9a-f]{40}$'
+          [[ "$RUN_ID" =~ $run_re ]] || fail "The run id is not a number."
+          record=$(gh api "repos/$REPO/actions/runs/$RUN_ID") \
+            || fail "The run record could not be read, so the commit this workflow was called at is unknown. The caller must grant actions: read. Refusing to fall back to the default branch."
+          called_select='(.referenced_workflows // [])[] | select(.path | startswith($prefix))'
+          called=$(printf '%s' "$record" | jq -r --arg prefix "$CALLED_WORKFLOW@" "$called_select"' | "\(.sha) \(.path)"' | sort -u)
+          tag_ref=$(printf '%s' "$record" | jq -r --arg prefix "$CALLED_WORKFLOW@" "$called_select"' | (.ref // empty | strings) | select(test("(^|\n)refs/tags/"))' | tr -cd 'A-Za-z0-9._/\n-' | sort -u)
+          count=$(printf '%s' "$called" | grep -c . || true)
+          [ "$count" -eq 1 ] || fail "The run record names $count commits for $CALLED_WORKFLOW, not exactly one. Refusing to fall back to the default branch."
+          pinned="${called%% *}"
+          [[ "$pinned" =~ $sha_re ]] || fail "The commit the run record names is not 40 lowercase hex digits. Refusing to fall back to the default branch."
+          if [ -e "$GITHUB_WORKSPACE/.gw" ] || [ -L "$GITHUB_WORKSPACE/.gw" ]; then
+            fail "The path .gw already exists in the workspace, so the shared tool cannot be checked out into a clean directory."
+          fi
+          commit="$pinned"
+          shared=branchLeft/github-workflows
+          err_file=$(mktemp)
+          trap 'rm -f "$err_file"' EXIT
+          first_line() { head -n 1 "$err_file" | tr -cd 'A-Za-z0-9 ().:_/-' | cut -c1-80; }
+          if tag_json=$(gh api "repos/$shared/git/tags/$pinned" 2> "$err_file"); then
+            fields=$(printf '%s' "$tag_json" | jq -r '
+              def shown: if type == "string" and length > 0 then gsub("[^A-Za-z0-9._-]"; "?") | .[0:41] else "missing" end;
+              [(.object.type | shown), (.object.sha | shown), (.verification.verified | if . == true then "true" elif . == false then "false" else "missing" end)] | @tsv') \
+              || fail "The answer for the tag object $pinned could not be read. Refusing to fall back to the default branch."
+            IFS=$'\t' read -r object_type peeled verified <<< "$fields"
+            [ "$object_type" = commit ] || fail "The run record names the tag object $pinned, which points at an object of type $object_type, not a commit. Refusing to fall back to the default branch."
+            [[ "$peeled" =~ $sha_re ]] || fail "The tag object $pinned points at a commit whose id is not 40 lowercase hex digits (found $peeled). Refusing to fall back to the default branch."
+            [ "$verified" = true ] || fail "The tag object $pinned is not a verified tag (verified: $verified). Refusing to fall back to the default branch."
+            commit="$peeled"
+          elif grep -qxF 'gh: Not Found (HTTP 404)' "$err_file"; then
+            tag_name=$(printf '%s\n' "$tag_ref" | head -n 1 | cut -c1-80)
+            [ -z "$tag_ref" ] || fail "The run record names $pinned for the tag $tag_name, and that id is no tag object, so the tag is lightweight and carries no signature. Refusing to fall back to the default branch."
+            plain=$(gh api "repos/$shared/git/commits/$pinned" --jq .sha 2> "$err_file") \
+              || fail "The id $pinned is neither a tag object nor a commit of $shared (the commit read answered: $(first_line)). Refusing to fall back to the default branch."
+            [ "$plain" = "$pinned" ] || fail "The commit read for $pinned answered a different id. Refusing to fall back to the default branch."
+          else
+            fail "The tag object $pinned could not be read (answered: $(first_line)). Refusing to fall back to the default branch."
+          fi
+          echo "The ledger tool is taken from commit $commit."
+          echo "sha=$commit" >> "$GITHUB_OUTPUT"
+
+      - name: Check out the ledger tool at that commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: branchLeft/github-workflows
+          ref: ${{ steps.pin.outputs.sha }}
+          path: .gw
+          sparse-checkout: tools
+          persist-credentials: false
+
+      - name: Verify the checkout is that commit
+        env:
+          PINNED_SHA: ${{ steps.pin.outputs.sha }}
+        run: |
+          set -euo pipefail
+          head=$(git -C "$GITHUB_WORKSPACE/.gw" rev-parse HEAD)
+          if [ "$head" != "$PINNED_SHA" ]; then
+            echo "::error::The ledger tool is at $head, not at the commit $PINNED_SHA this workflow was called at."
+            exit 1
+          fi
+          if [ ! -f "$GITHUB_WORKSPACE/.gw/tools/ledger.py" ]; then
+            echo "::error::The checkout holds no tools/ledger.py."
+            exit 1
+          fi
+          echo "The ledger tool is at $head."
+
+      # Every input reaches the tool through the environment, never into the script text.
+      - name: Read each repository and report the exceptions
+        id: audit
+        env:
+          GH_TOKEN: ${{ secrets.ledger_token || github.token }}
+          REPOS: ${{ inputs.repos || github.repository }}
+          WINDOW_HOURS: ${{ inputs.window-hours }}
+          ALLOWED_MERGERS: ${{ inputs.allowed-mergers }}
+          ALLOWED_MERGER_IDS: ${{ inputs.allowed-merger-ids }}
+          REVIEWER_LOGIN: ${{ inputs.reviewer-bot-login }}
+          REVIEWER_ID: ${{ inputs.reviewer-bot-id }}
+          OWNERS: ${{ inputs.owner-logins }}
+          OWNER_IDS: ${{ inputs.owner-ids }}
+          DEPLOY_WORKFLOWS: ${{ inputs.deploy-workflows }}
+          GATED_ENVIRONMENTS: ${{ inputs.gated-environments }}
+        run: |
+          set -euo pipefail
+          python3 "$GITHUB_WORKSPACE/.gw/tools/ledger.py" audit \
+            --repos "$REPOS" \
+            --window-hours "$WINDOW_HOURS" \
+            --allowed-mergers "$ALLOWED_MERGERS" \
+            --allowed-merger-ids "$ALLOWED_MERGER_IDS" \
+            --reviewer-login "$REVIEWER_LOGIN" \
+            --reviewer-id "$REVIEWER_ID" \
+            --owners "$OWNERS" \
+            --owner-ids "$OWNER_IDS" \
+            --deploy-workflows "$DEPLOY_WORKFLOWS" \
+            --gated-environments "$GATED_ENVIRONMENTS" \
+            --json-out "$RUNNER_TEMP/ledger.json" \
+            --summary-out "$GITHUB_STEP_SUMMARY"
+
+      - name: Keep the report
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ledger-report
+          path: ${{ runner.temp }}/ledger.json
+          if-no-files-found: ignore
+          retention-days: 30

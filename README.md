@@ -144,61 +144,90 @@ instances already there, fixed caller by caller rather than in bulk.
 
 ### `pr-hygiene.yml`
 
-Two required checks on a pull request. They mirror the workspace merge gates 9
-and 7 (`branchLeft/workspace`, `.claude/hooks/programme_merge.py`), and the rule
-lives in one place: [`tools/pr_hygiene.py`](tools/pr_hygiene.py).
+Four required checks on a pull request. They mirror the workspace merge gates
+(`branchLeft/workspace`, `.claude/hooks/programme_merge.py`), and the rule lives
+in one place: [`tools/pr_hygiene.py`](tools/pr_hygiene.py). What each check
+enforces, its inputs and what it cannot enforce are in
+[`tools/pr-hygiene.md`](tools/pr-hygiene.md).
 
 - **`names-issue`** passes when the title or body names a `branchLeft/workspace`
-  issue as a trailer (`Refs`, or `Closes`, `Fixes` or `Resolves`), and that issue
-  exists and is not a pull request. Only `workspace` counts: a reference to
-  another repo does not. A bare `#N` counts only inside the workspace. Fenced,
-  quoted, indented and HTML-comment text does not count. Dependabot pull requests
-  pass. A read that fails is a refusal, never a pass.
+  issue as a trailer (`Refs`, or `Closes`, `Fixes` or `Resolves`). Only
+  `workspace` counts: a reference to another repo does not. A bare `#N` counts
+  only inside the workspace. Fenced, quoted, indented, back-ticked and
+  HTML-comment text does not count. Dependabot pull requests pass. With no
+  `issues_read_token` it checks that form alone and says so ("form only:
+  existence not checked (no token)"); with the token it also requires that the
+  issue exists and is not a pull request, and a read that fails is a refusal,
+  never a pass.
 - **`owner-decision-label`** fails while `needs-rob-judgment` or `owner:decision`
   is on the pull request. The match is case-insensitive.
+- **`reviewer-approval`** passes when the reviewer App's latest review of the
+  author App's pull request is an approval of the current head, by its
+  `commit_id` and by exactly one `Reviewed-head:` line in its body, or when an
+  owner account opened the pull request. Dependabot is held to the same approval.
+  The owner is recognised by numeric user id, never by login.
+- **`no-inline-markers`** fails when the diff adds an inline allow or ignore
+  marker, or a file is too large to be read in full, unless an owner account
+  approved the current head.
 
-The pull request's title, body and labels are read live from the REST API, so a
-label change is seen on the re-run. Each check is its own job, so a caller sees
-two check runs.
+The pull request's title, body, labels and reviews are read live from the REST
+API, so a label change or a late approval is seen on the re-run. Each check is
+its own job, so a caller sees four check runs.
 
 **Caller usage** — add to the target repo as
 `.github/workflows/pr-hygiene.yml`. The caller job id is `pr-hygiene`, which
-gives the check contexts `pr-hygiene / names-issue` and
-`pr-hygiene / owner-decision-label`:
+gives the check contexts `pr-hygiene / names-issue`,
+`pr-hygiene / owner-decision-label`, `pr-hygiene / reviewer-approval` and
+`pr-hygiene / no-inline-markers`:
 
 ```yaml
 name: pr-hygiene
 
 on:
   pull_request:
-    types: [opened, edited, reopened, synchronize, labeled, unlabeled]
+    types: [opened, edited, reopened, synchronize, labeled, unlabeled, ready_for_review]
+  pull_request_review:
+    types: [submitted, dismissed]
+  merge_group:
+  push:
+    branches: [main]
 
 permissions: {}
 
 jobs:
   pr-hygiene:
+    # No pull request exists on a push, so there is nothing for these checks to read.
+    if: github.event_name != 'push'
     permissions:
       contents: read
       pull-requests: read
     uses: branchLeft/github-workflows/.github/workflows/pr-hygiene.yml@vX.Y.Z
-    secrets:
-      issues_read_token: ${{ secrets.ISSUES_READ_TOKEN }}
 ```
 
 The `labeled` and `unlabeled` types re-run the checks when an owner decision
-label is added or removed, so the second check goes green without a new push.
+label is added or removed, so that check goes green without a new push. The
+`pull_request_review` types do the same for a late approval or a dismissal.
 
-`issues_read_token` must read `branchLeft/workspace` issues. The workspace
-itself needs no secret, and a caller outside it that omits the secret has every
-pull request naming a workspace issue refused. A fork's pull request gets no
-secrets, so it is refused the same way.
+The `push` trigger and the `if:` are there for the standards gate `CI-3`, which
+reads the file as text and wants a `push:` key beside `pull_request:`. The
+checks read one pull request, so on a push to `main` the job is skipped. Why,
+and what an approval looks like in the checks list (each context listed twice,
+the later run the one that counts), is in
+[`tools/pr-hygiene.md`](tools/pr-hygiene.md).
+
+No secret is needed. The workspace is private, so a caller outside it cannot read
+its issues without a token, and without one `names-issue` checks the trailer's
+form only. To have it also confirm the issue exists, pass `issues_read_token`
+under the job's `uses:` (`secrets:` with `issues_read_token: ${{ secrets.ISSUES_READ_TOKEN }}`);
+it must read `branchLeft/workspace` issues. A fork's pull request gets no
+secrets, so it gets the form check.
 
 The script is [`tools/pr_hygiene.py`](tools/pr_hygiene.py), stdlib only, typed
 and checked with `mypy --strict`, with its unit tests in
 [`tools/test_pr_hygiene.py`](tools/test_pr_hygiene.py), both run by
 `pr-hygiene-self.yml`. [`tools/test_pr_hygiene_sabotage.py`](tools/test_pr_hygiene_sabotage.py)
-breaks each guard in a copy (the existence check, the refusal, the label set, the base-sha checkout,
-the exactly-one pin check) and requires its check red, then requires the intact tree green. The script reads `GH_TOKEN`, `ISSUES_READ_TOKEN` (optional, else `GH_TOKEN`),
+breaks each guard in a copy (the existence check, the refusal, the form check and its trailer grammar, the label set, the base-sha checkout,
+the exactly-one pin check) and requires its check red, then requires the intact tree green. The script reads `GH_TOKEN`, `ISSUES_READ_TOKEN` (optional; without it names-issue checks form only),
 `GITHUB_REPOSITORY` and `GITHUB_EVENT_PATH`. It exits 0 on pass, 1 on fail and 2
 on refusal, and a refusal is never a pass. The checker is the revision the caller's base commit
 pins, so a pull request cannot choose it. The workflow reads only the caller's
@@ -213,9 +242,10 @@ puts the title, body or labels into a shell; the script reads them from the API.
   these checks, and the base-commit pin does not cover the reusable workflow YAML.
   Put every caller's `.github/workflows/pr-hygiene.yml` under CODEOWNERS with the
   owner or a team, or use `pull_request_target` with the same base-commit reads.
-- **`issues_read_token` is readable by any same-repo pull request author on
-  `pull_request`.** A pull request can edit the caller to print a secret. Make it a
-  fine-grained token with `Issues: read` on `branchLeft/workspace` only, and nothing else.
+- **A caller that passes `issues_read_token` exposes it to any same-repo pull
+  request author on `pull_request`.** A pull request can edit the caller to print a
+  secret. Make it a fine-grained token with `Issues: read` on `branchLeft/workspace`
+  only, and nothing else. The default is to pass none.
 - **Adopting the caller fails closed on the adoption pull request.** The base commit
   has no caller, so the pin count is 0 and the check refuses. A pin-bump pull request
   runs the checker at the old pin with the new workflow YAML. Both are expected; a
@@ -225,11 +255,24 @@ puts the title, body or labels into a shell; the script reads them from the API.
 
   ```yaml
   concurrency:
-    group: pr-hygiene-${{ github.event.pull_request.number }}
+    group: pr-hygiene-${{ github.event.pull_request.number || github.ref }}
     cancel-in-progress: true
   ```
 
-  The workspace merge gates remain the backstop without it.
+  The pull request number is empty on a `merge_group` run, so the group falls back
+  to the ref: every queue entry keeps its own group and none cancels another. The
+  workspace merge gates remain the backstop without it.
+- **The caller's ruleset must require an approval.** `reviewer-approval` passes an
+  owner-authored pull request, and `no-inline-markers` is cleared by an owner's
+  approval, on the strength of the ruleset's own approval rule. A ruleset with
+  `required_approving_review_count` of at least 1, and with stale approvals
+  dismissed on push, is part of adopting these checks; without it an owner's
+  pull request merges with no review and an owner's approval of an old head
+  still counts.
+- **A merge queue is checked on the way in.** On `merge_group` each job passes at
+  once, so a label or a dismissal after the pull request is queued is not seen.
+  The ruleset must require these contexts on the pull request before it can be
+  queued.
 - **Why the pin is resolved in each job, not shared.** The pin must be read from the
   base commit before any checker is fetched, so it cannot come from the checker it
   selects, and `tools/resolve-pinned-ref.sh` is for consumers that already hold a
@@ -264,7 +307,9 @@ allowed key.
 | `Ansible checks passed` | every run, even after a failure | go red unless every job ended as expected for this kind of run | nothing |
 
 A pull request runs the first three and the gate only. The plan cannot run on a
-pull request: the host takes only a commit that is on its `main`.
+pull request: the host takes only a commit that is on its `main`. With
+`run-shards-on-delivery: false` the Molecule jobs never run on a delivery; see
+"A delivery without the container tests".
 
 The apply is skipped, visibly, when there is nothing to change: the first line of
 the plan's job summary says so and no approval is requested. `has_changes` is
@@ -369,6 +414,30 @@ every other. The API read needs no grant beyond `contents: read` on a public
 repository; a private one cannot use this input, because the token cannot read
 the check runs and the discover job refuses.
 
+#### A delivery without the container tests
+
+`run-shards-on-delivery` (default `true`, today's behaviour) is for a caller that runs
+its container tests somewhere else, such as a nightly sweep of the default branch, and
+wants a delivery to go from `discover` and `lint` straight to the plan. Set to `false`,
+on a delivery (a push to the default branch of the repository itself, the only run that
+reaches a host):
+
+- No Molecule shard runs. The shard job is skipped.
+- `lint` always runs, including when `skip-rerun-after-merge-group` would have skipped it
+  on the merge queue's proof. Nothing is skipped on that proof then.
+- The apply needs lint passed, and the plan, as before. It never starts on a lint that was
+  skipped, failed or was cancelled.
+- The gate `Ansible checks passed` keeps its name. It is green with the shard job skipped,
+  and red when lint, the plan or the apply failed, was cancelled, or was skipped when it was to run.
+
+A pull request, a merge queue entry, a fork and every other run that reaches no host are
+unchanged and run the shards: the input is read only on a delivery, and the gate refuses
+a run that reaches no host and skips either job.
+
+**What this gives up.** A container test that would fail only on the merged tree is no
+longer found before that delivery. It is found by whatever the caller runs on the
+default branch instead; this workflow does not run that.
+
 #### The order of the jobs
 
 A delivery acquires a runner three times between the push and the approval:
@@ -453,12 +522,66 @@ digits, space and `_ . / : ; , ( ) = -` never reach a summary, a log line or the
   of host number to note, which the apply job reads. A host's number is its place in the host
   list, so a record compares only runs with the same list.
 
+#### Hosts at the same time
+
+The plan step and the apply step ask every selected host at once, from the one job, and
+wait for the last. The job takes as long as its slowest host, not the sum of them.
+
+- Each host's call is a job of its own, a subshell of the step, so it holds exactly the
+  values the step holds and no value is written to a file for it. It gets its own log and
+  its own error file, and no host reads another's.
+- A host's lines are printed as one group once it has ended, so the log is never
+  interleaved; the groups are in the hosts list's order. A group holds the job's own
+  messages and never the raw output of the host, which stays in a private file read only
+  by the scan (see "What the scan reads").
+- The job summary gets a table with one row for each host: its number, when it started
+  and ended (UTC), the seconds it took and its result. The same table is in the log.
+- The step is red if any host failed, after every host has ended. A host whose job did not
+  run to its end is failed, never missing. `host-timeout-minutes` still stops each call.
+- The plan step reports `done` for a host whose call ran to its end, whatever it answered:
+  the answers are judged in the next step, which is also where `skip-failed-hosts` takes
+  effect. The step itself is red only when a host's job did not run to its end.
+- The apply of one host is still its apply and then the second run that must change
+  nothing, in that order. Only the hosts are at once.
+- Calls to the jump host start 0.2 seconds apart, so it is not asked for every connection
+  in one instant. A jump host whose `MaxStartups` is below the number of hosts can still
+  refuse a connection; the host that was refused fails with exit 255 and is reported.
+- Without `continue-past-failed-apply` the hosts are asked in turn, as before, because
+  the first failure must stop the hosts after it. See the next section.
+
+##### A host that is a hop is applied last
+
+An apply that cuts a host's SSH session while the host is a hop for other hosts (the jump
+host, or the second hop) can lose the session of every host reached through it, and the step
+then reports a host that finished as failed. So the apply, with `continue-past-failed-apply:
+true`, applies the selected hosts in waves, each wave started at once and waited for to its end:
+
+1. every selected host that is not a hop;
+2. a selected host whose address is the second hop (`ssh_jump2_host`);
+3. a selected host whose address is the first hop (`ssh_jump_host`).
+
+- A host is a hop when its host part, after any `user@` and in lower case, equals the hop's.
+  A host that is both is in wave 3. A hop that was not selected (its plan failed) is not
+  applied, and the hosts reached through it stay in wave 1.
+- A failure in a wave never stops the next: that input's contract is that every selected host
+  is attempted. The table lists every selected host with its wave, in a last column.
+- The step ordering fails closed. Nothing is a hop only when the secret of the hop is unset. A
+  hop that is set and cannot be read, or a selected host that cannot be read while a hop is
+  set, stops the step before a key is written or a host asked.
+- Host names are secrets: the log gives each wave by count only (`wave 2: 1 host`).
+- The plan has no waves. A plan is a check-mode run, which changes nothing on a host, so a
+  host that is a hop cannot lose a session to it, and waves would only lengthen it.
+- The ordering is made by `host_fanout.py waves` (`.github/actions/ssh-check-hosts`), from the
+  step's own environment. A host's last result is not read back: a session cut by something
+  else is still reported as a failed apply.
+
 #### When one host fails its apply (`continue-past-failed-apply`)
 
 By default the apply step stops at the first host whose apply fails (the call, or the
-second run that must change nothing), and the hosts after it get nothing in that run.
-With `continue-past-failed-apply: true` the step records that host and goes on to the
-hosts that remain:
+second run that must change nothing), and the hosts after it get nothing in that run. The
+hosts are asked in turn then, so the order can hold.
+With `continue-past-failed-apply: true` every listed host is asked at once (see "Hosts at the
+same time"), the step records each host that failed and waits for the rest:
 
 - Each host's verdict goes to the step summary: `Host N: applied, then a second run that
   changed nothing.` or `Host N: FAILED, <the reason the step prints>`. The same reason is
@@ -475,8 +598,8 @@ another host depends on. A caller whose commits can have such a dependency shoul
 the input off. The approver reads the plan table, which shows which hosts are skipped,
 before approving.
 
-Named limits: an apply that fails on one host still stops the hosts after it (the first
-failure ends the run, as before); the hosts before it were applied.
+Named limits: without this input an apply that fails on one host still stops the hosts
+after it (the first failure ends the run, as before); the hosts before it were applied.
 
 #### How the plan job loads the host check
 
@@ -526,6 +649,7 @@ Any failure stops the job before the key is read.
 | `push-playbook` | empty | With `ssh_push_hosts`, the playbook a pushed host's receiver is asked to run: a relative path of letters, digits, dot, underscore, dash and slash, with no `..`. See "Pushed hosts". |
 | `push-delivery-name` | empty | With the `ssh_push_delivery` secret, the name a pushed host's receiver files its value under. |
 | `push-dry-run-stub` | empty | With `dry-run` and `ssh_push_hosts`, the executable, relative to `working-directory`, that stands in for the receiver of a pushed host. It receives the destination, the mode, the commit and the playbook, and the bundle on standard input. |
+| `run-shards-on-delivery` | `true` | `true`: the Molecule shards run on a delivery as on every other run. `false`: they never run on a delivery, lint always runs there, and the gate expects the shard job skipped. Every run that reaches no host runs them either way. See "A delivery without the container tests". |
 | `prepare-command` | empty | A `.py` file of the caller's repository, relative to `working-directory`, that the discover job runs on a delivery as `python3 <file> --before <commit before the push> --sha <pushed commit>`, so the caller's preparation costs no runner of its own. It prints `shards=true` or `shards=false`, `tested=true` or `tested=false` and, optionally, a `directories<<END` block of `role-directories` globs to test instead of the input. With `skip-rerun-after-merge-group`, lint and Molecule are skipped only when it says `shards=false` and `tested=true`; a failed command or an answer without both lines counts as `shards=true` and `tested=false`, so a failure runs more. The checkout then takes the full history. See "The order of the jobs". |
 | `skip-failed-hosts` | `false` | `false`: one host that fails its plan fails the plan and nothing is applied. `true`: the hosts that failed are left out, the apply (after approval) covers the hosts that passed, and the run ends red while any host was skipped. Leave it `false` when a commit can depend on an order across hosts. See "When one host fails its plan (`skip-failed-hosts`)". |
 | `continue-past-failed-apply` | `false` | `false`: the apply stops at the first host whose apply fails. `true`: it records that host in the step summary, goes on to the remaining planned hosts, names every failed host, and still ends red. A host whose plan failed is never applied either way. See "When one host fails its apply (`continue-past-failed-apply`)". |
@@ -1039,7 +1163,7 @@ jobs:
 | `host-label` | required | A short name for this set of hosts: letters, digits, dot, underscore and dash, at most 32 characters. It names no issue, since the check opens none. It is not a host name, because the hosts are secrets. |
 | `host-timeout-minutes` | 65 | One host call is stopped after this long. A whole number from 1. |
 | `push-playbook` | empty | With `ssh_push_hosts`, the playbook a pushed host's receiver is asked to check. See "Pushed hosts" under `ansible-gated-apply.yml`. |
-| `check-timeout-minutes` | 90 | Bound of the check job, from 10 to 350 (GitHub ends a job at 360). The hosts are asked one after another and share this time less five minutes: a call is stopped at the smaller of `host-timeout-minutes` and what is left, and a host reached after that is not asked and is judged `no-answer`. So a run of hung hosts ends red with an outcome; it does not wait for the job bound. |
+| `check-timeout-minutes` | 90 | Bound of the check job, from 10 to 350 (GitHub ends a job at 360). The hosts are asked at once and share this time less five minutes: a call is stopped at the smaller of `host-timeout-minutes` and what is left, and a host is not asked at all when none is left, and is judged `no-answer`. So a run of hung hosts ends red with an outcome; it does not wait for the job bound. |
 
 Three secrets are the same secrets as the plan job's: `ssh_hosts`,
 `ssh_known_hosts` and `ssh_check_key`. They are secrets of the `environment`

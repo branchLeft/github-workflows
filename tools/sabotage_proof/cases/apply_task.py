@@ -50,7 +50,7 @@ CASES: list[Case] = [
         [
             Edit(
                 GATED_APPLY,
-                '"$work"/id.* "$work/host.err" "$work/keylines"\' EXIT\n          (umask',
+                '"$work"/id.* "$work/host.err" "$work"/host.err.* "$work/keylines"\' EXIT\n          (umask',
                 '"$work"/id.* "$work/keylines"\' EXIT\n          (umask',
             ),
         ],

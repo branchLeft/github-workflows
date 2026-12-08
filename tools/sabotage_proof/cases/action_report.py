@@ -7,6 +7,13 @@ from ..model import Case, Edit
 from ..suites import APPLY, DRIFT_REPORT, LOOK_RESULTS, PLAN, REPORT_LOG, STRUCTURE, VALIDATE_HOSTS
 from ..text import indented
 
+# The job of a host reads nothing from the step: its own redirect, and the empty input that bash
+# gives a command started in the background. Both go, so a call that reads its input can be seen.
+NO_STDIN_PROTECTION_ACTION = [
+    Edit(ACTION, '2>&1 < /dev/null\n          code=$?', '2>&1\n          code=$?'),
+    Edit(ACTION, 'check_job "$i" "$dest" "$route" &', 'check_job "$i" "$dest" "$route"'),
+]
+
 CASES: list[Case] = [
     Case(
         "drift exits green on one changed host",
@@ -32,7 +39,7 @@ CASES: list[Case] = [
     ),
     Case(
         "the per-host plan files are numbered with two digits again, so past 99 hosts they sort out of order",
-        [Edit(ACTION, "n=$(printf '%05d' \"$i\")", "n=$(printf '%02d' \"$i\")")],
+        [Edit(ACTION, "n=$(printf '%05d' \"$i\")", "n=$(printf '%02d' \"$i\")", count=2)],
         [PLAN("test_the_apply_hosts_stay_ascending_past_99_hosts")],
     ),
     Case(
@@ -136,17 +143,27 @@ CASES: list[Case] = [
     # The stdin defect, the key copy, the time given to the hosts.
     Case(
         "ssh in the action takes the host list from its own input",
-        [Edit(ACTION, '-- "$dest" "$SHA" < /dev/null >', '-- "$dest" "$SHA" >')],
+        [
+            Edit(ACTION, '-- "$dest" "$SHA" < /dev/null >', '-- "$dest" "$SHA" >'),
+            *NO_STDIN_PROTECTION_ACTION,
+        ],
         [PLAN("test_every_host_is_asked_when_the_call_reads_its_standard_input")],
     ),
     Case(
         "dry-run stand-in in the action takes the host list from its own input",
-        [Edit(ACTION, '"$stub" "$dest" "$SHA" < /dev/null >', '"$stub" "$dest" "$SHA" >')],
+        [
+            Edit(ACTION, '"$stub" "$dest" "$SHA" < /dev/null >', '"$stub" "$dest" "$SHA" >'),
+            *NO_STDIN_PROTECTION_ACTION,
+        ],
         [PLAN("test_every_host_is_asked_when_the_dry_run_stand_in_reads_its_standard_input")],
     ),
     Case(
         "ssh in the apply takes the host list from its own input",
-        [Edit(GATED_APPLY, '-- "$dest" "$SHA" < /dev/null 2> "$errfile")', '-- "$dest" "$SHA" 2> "$errfile")')],
+        [
+            Edit(GATED_APPLY, '-- "$dest" "$SHA" < /dev/null 2> "$errfile")', '-- "$dest" "$SHA" 2> "$errfile")'),
+            Edit(GATED_APPLY, '2>&1 < /dev/null\n            code=$?', '2>&1\n            code=$?'),
+            Edit(GATED_APPLY, 'apply_job "$j" "$dest" &', 'apply_job "$j" "$dest"'),
+        ],
         [APPLY("test_every_planned_host_is_applied_and_checked_again_when_the_call_reads_its_standard_input")],
     ),
     Case(
@@ -253,7 +270,7 @@ CASES: list[Case] = [
                 GATED_APPLY,
                 indented(
                     r"""
-                    trap 'rm -f "$work/id" "$work/known_hosts" "$work"/id.* "$work/host.err" "$work/keylines"' EXIT
+                    trap 'rm -f "$work/id" "$work/known_hosts" "$work"/id.* "$work/host.err" "$work"/host.err.* "$work/keylines"' EXIT
                     """,
                     10,
                 ),
@@ -269,7 +286,7 @@ CASES: list[Case] = [
                 GATED_APPLY,
                 indented(
                     r"""
-                    trap 'rm -f "$work/id" "$work/known_hosts" "$work"/id.* "$work/host.err" "$work/keylines"' EXIT
+                    trap 'rm -f "$work/id" "$work/known_hosts" "$work"/id.* "$work/host.err" "$work"/host.err.* "$work/keylines"' EXIT
                     """,
                     10,
                 ),

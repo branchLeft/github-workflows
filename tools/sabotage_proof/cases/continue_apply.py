@@ -15,15 +15,20 @@ CASES: list[Case] = [
         [
             Edit(
                 GATED_APPLY,
-                indented('if [ "$CONTINUE_PAST_FAILED_APPLY" != true ]; then', 1),
-                indented('if true; then', 1),
+                'if [ "$CONTINUE_PAST_FAILED_APPLY" = true ]; then\n              : # started in its wave, below',
+                'if false; then\n              : # started in its wave, below',
+            ),
+            Edit(
+                GATED_APPLY,
+                'if [ "$CONTINUE_PAST_FAILED_APPLY" = true ]; then\n            for wave in 1 2 3; do',
+                'if false; then\n            for wave in 1 2 3; do',
             ),
         ],
         [APPLY(CONTINUING)],
     ),
     Case(
         "continue-past-failed-apply: a failed host is not counted and the job ends green",
-        [Edit(GATED_APPLY, "failed=$((failed + 1))", "failed=$((failed + 0))")],
+        [Edit(GATED_APPLY, """failed=$(jq -r '.failed | length' "$fanout/fanout.json")""", "failed=0")],
         [APPLY(CONTINUING)],
     ),
     Case(
@@ -44,12 +49,12 @@ CASES: list[Case] = [
     ),
     Case(
         "continue-past-failed-apply: the failed host is not named in the closing error",
-        [Edit(GATED_APPLY, 'failed_hosts="${failed_hosts:+$failed_hosts, }$i"', 'failed_hosts="${failed_hosts:+$failed_hosts, }"')],
+        [Edit(GATED_APPLY, """failed_hosts=$(jq -r '.failed | map(tostring) | join(", ")' "$fanout/fanout.json")""", 'failed_hosts=""')],
         [APPLY("test_with_the_input_on_two_failed_hosts_are_both_named")],
     ),
     Case(
-        "continue-past-failed-apply: the host's message is not printed to the log",
-        [Edit(GATED_APPLY, """[ -z "$host_out" ] || printf '%s\\n' "$host_out\"""", "true")],
+        "continue-past-failed-apply: the report of the hosts is not made, so no host's message is printed to the log",
+        [Edit(GATED_APPLY, 'python3 "$fanout_script" "${report_args[@]}" || fanout_rc=$?', "fanout_rc=0")],
         [APPLY(CONTINUING)],
     ),
     Case(
@@ -79,8 +84,8 @@ CASES: list[Case] = [
         [
             Edit(
                 GATED_APPLY,
-                "across hosts, because a host after a failed one then runs without it.\n        type: boolean\n        required: false\n        default: false",
-                "across hosts, because a host after a failed one then runs without it.\n        type: boolean\n        required: false\n        default: true",
+                "because a host after a failed one then runs without it.\n        type: boolean\n        required: false\n        default: false",
+                "because a host after a failed one then runs without it.\n        type: boolean\n        required: false\n        default: true",
             ),
         ],
         [APPLY("test_the_continue_input_is_declared_boolean_and_off_by_default")],

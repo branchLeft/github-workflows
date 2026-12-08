@@ -1,15 +1,51 @@
 name: pr-hygiene (reusable)
 
-# Two required checks on a pull request: names-issue and owner-decision-label.
-# They mirror the workspace merge gates 9 and 7. Caller usage, the secret, and
-# the safety notes are in README.md (the pr-hygiene.yml section); the rule is in
-# tools/pr_hygiene.py. Safe under `pull_request_target`.
+# Four required checks on a pull request: names-issue, owner-decision-label,
+# reviewer-approval and no-inline-markers. Each is its own job, so each is its own
+# status context. The rules and the inputs are in tools/pr-hygiene.md, the caller
+# usage, the secret and the safety notes in README.md (the pr-hygiene.yml
+# section). Safe under `pull_request_target`.
+#
+# A caller triggers on `pull_request` and on `pull_request_review` (submitted,
+# dismissed), so a late approval re-runs the checks, and on `merge_group`, where
+# each job passes at once: the pull request was checked on the way into the queue.
 
 on:
   workflow_call:
+    inputs:
+      owner-decision-labels:
+        description: "Comma-separated labels that mark a pull request as waiting for the owner"
+        type: string
+        required: false
+        default: "needs-rob-judgment,owner:decision"
+      agent-bot-id:
+        description: "Numeric user id (not App id) of the author App's bot user"
+        type: string
+        required: false
+        default: "326212494"
+      reviewer-bot-id:
+        description: "Numeric user id (not App id) of the reviewer App's bot user"
+        type: string
+        required: false
+        default: "334340710"
+      owner-account-ids:
+        description: "Comma-separated numeric user ids of the owner's accounts; the only thing that recognises the owner"
+        type: string
+        required: false
+        default: "311375434,20224212"
+      owner-accounts:
+        description: "Comma-separated logins of the owner's accounts, named in messages only"
+        type: string
+        required: false
+        default: "Rob-branchLeft,RobMurray98"
+      dependabot-requires-reviewer:
+        description: "Whether a Dependabot pull request needs the reviewer App's approval (true or false)"
+        type: string
+        required: false
+        default: "true"
     secrets:
       issues_read_token:
-        description: "A token that reads branchLeft/workspace issues, for names-issue outside the workspace"
+        description: "Optional. A token that reads branchLeft/workspace issues; with it names-issue also checks the named issue exists, without it names-issue checks the trailer's form only"
         required: false
 
 # Nothing at the top level; each job asks for the one permission it uses.
@@ -24,9 +60,14 @@ jobs:
       contents: read
       pull-requests: read
     steps:
+      - name: Pass at once in a merge queue
+        if: github.event_name == 'merge_group'
+        run: echo "merge group; this pull request was checked before it was queued"
+
       # The base commit, never the pull request's merge: only the pin the
       # protected branch names is read, and no file the pull request changed.
       - name: Check out the caller's workflows at the base commit
+        if: github.event_name != 'merge_group'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.event.pull_request.base.sha }}
@@ -34,6 +75,7 @@ jobs:
           persist-credentials: false
 
       - name: Resolve the revision the base commit pins
+        if: github.event_name != 'merge_group'
         id: pin
         run: |
           set -euo pipefail
@@ -49,6 +91,7 @@ jobs:
           printf 'ref=%s\n' "$refs" >> "$GITHUB_OUTPUT"
 
       - name: Check out the checker at the revision the base commit pins
+        if: github.event_name != 'merge_group'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: branchLeft/github-workflows
@@ -56,7 +99,9 @@ jobs:
           path: .pr-hygiene
           persist-credentials: false
 
+      # With no secret the tool checks the trailer's form only and says so.
       - name: Check that the pull request names a workspace issue
+        if: github.event_name != 'merge_group'
         env:
           GH_TOKEN: ${{ github.token }}
           ISSUES_READ_TOKEN: ${{ secrets.issues_read_token }}
@@ -70,9 +115,14 @@ jobs:
       contents: read
       pull-requests: read
     steps:
+      - name: Pass at once in a merge queue
+        if: github.event_name == 'merge_group'
+        run: echo "merge group; this pull request was checked before it was queued"
+
       # The base commit, never the pull request's merge: only the pin the
       # protected branch names is read, and no file the pull request changed.
       - name: Check out the caller's workflows at the base commit
+        if: github.event_name != 'merge_group'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.event.pull_request.base.sha }}
@@ -80,6 +130,7 @@ jobs:
           persist-credentials: false
 
       - name: Resolve the revision the base commit pins
+        if: github.event_name != 'merge_group'
         id: pin
         run: |
           set -euo pipefail
@@ -95,6 +146,7 @@ jobs:
           printf 'ref=%s\n' "$refs" >> "$GITHUB_OUTPUT"
 
       - name: Check out the checker at the revision the base commit pins
+        if: github.event_name != 'merge_group'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: branchLeft/github-workflows
@@ -103,6 +155,121 @@ jobs:
           persist-credentials: false
 
       - name: Check that no owner-decision label is on the pull request
+        if: github.event_name != 'merge_group'
         env:
           GH_TOKEN: ${{ github.token }}
+          PR_HYGIENE_OWNER_DECISION_LABELS: ${{ inputs.owner-decision-labels }}
         run: python3 .pr-hygiene/tools/pr_hygiene.py owner-decision-label
+
+  reviewer-approval:
+    name: reviewer-approval
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+    steps:
+      - name: Pass at once in a merge queue
+        if: github.event_name == 'merge_group'
+        run: echo "merge group; this pull request was checked before it was queued"
+
+      # The base commit, never the pull request's merge: only the pin the
+      # protected branch names is read, and no file the pull request changed.
+      - name: Check out the caller's workflows at the base commit
+        if: github.event_name != 'merge_group'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          sparse-checkout: .github/workflows
+          persist-credentials: false
+
+      - name: Resolve the revision the base commit pins
+        if: github.event_name != 'merge_group'
+        id: pin
+        run: |
+          set -euo pipefail
+          # `|| true` so that no match reaches the count below with its
+          # message, rather than aborting under `set -e` with a bare exit 1.
+          refs=$(grep -rhoE 'branchLeft/github-workflows/\.github/workflows/pr-hygiene\.yml@[^[:space:]"]+' \
+                   .github/workflows/ | sed 's/.*@//' | sort -u || true)
+          n=$(printf '%s' "$refs" | grep -c . || true)
+          if [ "$n" -ne 1 ]; then
+            echo "::error::expected exactly one pinned revision of pr-hygiene.yml in the base commit, found ${n}. Refusing to run an unknown checker."
+            exit 1
+          fi
+          printf 'ref=%s\n' "$refs" >> "$GITHUB_OUTPUT"
+
+      - name: Check out the checker at the revision the base commit pins
+        if: github.event_name != 'merge_group'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: branchLeft/github-workflows
+          ref: ${{ steps.pin.outputs.ref }}
+          path: .pr-hygiene
+          persist-credentials: false
+
+      - name: Check that the reviewer App approved the current head
+        if: github.event_name != 'merge_group'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_HYGIENE_AGENT_BOT_ID: ${{ inputs.agent-bot-id }}
+          PR_HYGIENE_REVIEWER_BOT_ID: ${{ inputs.reviewer-bot-id }}
+          PR_HYGIENE_OWNER_ACCOUNT_IDS: ${{ inputs.owner-account-ids }}
+          PR_HYGIENE_OWNER_ACCOUNTS: ${{ inputs.owner-accounts }}
+          PR_HYGIENE_DEPENDABOT_NEEDS_REVIEWER: ${{ inputs.dependabot-requires-reviewer }}
+        run: python3 .pr-hygiene/tools/pr_hygiene.py reviewer-approval
+
+  no-inline-markers:
+    name: no-inline-markers
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+    steps:
+      - name: Pass at once in a merge queue
+        if: github.event_name == 'merge_group'
+        run: echo "merge group; this pull request was checked before it was queued"
+
+      # The base commit, never the pull request's merge: only the pin the
+      # protected branch names is read, and no file the pull request changed.
+      - name: Check out the caller's workflows at the base commit
+        if: github.event_name != 'merge_group'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          sparse-checkout: .github/workflows
+          persist-credentials: false
+
+      - name: Resolve the revision the base commit pins
+        if: github.event_name != 'merge_group'
+        id: pin
+        run: |
+          set -euo pipefail
+          # `|| true` so that no match reaches the count below with its
+          # message, rather than aborting under `set -e` with a bare exit 1.
+          refs=$(grep -rhoE 'branchLeft/github-workflows/\.github/workflows/pr-hygiene\.yml@[^[:space:]"]+' \
+                   .github/workflows/ | sed 's/.*@//' | sort -u || true)
+          n=$(printf '%s' "$refs" | grep -c . || true)
+          if [ "$n" -ne 1 ]; then
+            echo "::error::expected exactly one pinned revision of pr-hygiene.yml in the base commit, found ${n}. Refusing to run an unknown checker."
+            exit 1
+          fi
+          printf 'ref=%s\n' "$refs" >> "$GITHUB_OUTPUT"
+
+      - name: Check out the checker at the revision the base commit pins
+        if: github.event_name != 'merge_group'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: branchLeft/github-workflows
+          ref: ${{ steps.pin.outputs.ref }}
+          path: .pr-hygiene
+          persist-credentials: false
+
+      - name: Check that the diff adds no inline allow or ignore marker
+        if: github.event_name != 'merge_group'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_HYGIENE_OWNER_ACCOUNT_IDS: ${{ inputs.owner-account-ids }}
+          PR_HYGIENE_OWNER_ACCOUNTS: ${{ inputs.owner-accounts }}
+        run: python3 .pr-hygiene/tools/pr_hygiene.py no-inline-markers

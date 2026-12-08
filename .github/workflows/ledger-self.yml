@@ -1,0 +1,29 @@
+name: ledger-self
+
+# The ledger's own tests: the rules over fixture JSON, then the proof that each guard goes red
+# when it is broken. Types and lint run in lint-self.yml, over the same typed set.
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions: {}
+
+jobs:
+  ledger-self-test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Run the ledger unit tests
+        run: python3 tools/test_ledger.py
+
+      - name: Prove each guard goes red when broken, and the intact tool is green
+        run: python3 tools/test_ledger_sabotage.py

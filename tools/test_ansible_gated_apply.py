@@ -33,6 +33,8 @@ SHA = "a" * 40
 OTHER_SHA = "b" * 40
 HOST_ONE = "deploy@host-one"
 HOST_TWO = "deploy@host-two"
+# The test hosts in the order the tests list them, which is how the calls of the hosts are put in order.
+LISTED_HOSTS = [HOST_ONE, HOST_TWO, "deploy@host-three", "deploy@host-four"]
 
 DRIFT_WORKFLOW = Path(os.environ.get("ANSIBLE_DRIFT_CHECK_WORKFLOW", REPO / ".github/workflows/ansible-drift-check.yml"))
 ACTION = Path(os.environ.get("SSH_CHECK_HOSTS_ACTION", REPO / ".github/actions/ssh-check-hosts/action.yml"))
@@ -219,6 +221,9 @@ def real_refusal(verdict: str, code: int, mode: str, reason: str, floor: str = "
     return summary_line(verdict, code, mode, "@SHA@", "-", reason, floor)
 
 
+PER_HOST_ERROR_FILE = re.compile(r"/host\.err\.[0-9]{5}$")
+
+
 class Sandbox(SandboxBase):
     """A scratch directory with stubs on PATH and the files the runner provides."""
 
@@ -239,8 +244,19 @@ class Sandbox(SandboxBase):
             self.stubs.joinpath(f"{dest}.2.err").write_text(second[2])
 
     def ssh_log(self) -> list[str]:
+        """The calls, grouped by destination (in the order the tests list the hosts), each host's own calls in order.
+
+        The hosts are asked at once, so the order of their first calls is not fixed.
+        """
         path = self.stubs / "ssh.log"
-        return path.read_text().splitlines() if path.exists() else []
+        lines = path.read_text().splitlines() if path.exists() else []
+
+        def rank(line: str) -> tuple[int, str]:
+            found = re.search(r" -- (\S+)", line)
+            dest = found.group(1) if found else ""
+            return (LISTED_HOSTS.index(dest) if dest in LISTED_HOSTS else len(LISTED_HOSTS), dest)
+
+        return sorted(lines, key=rank)
 
     def calls(self, dest: str) -> int:
         path = self.stubs / f"{dest}.count"
@@ -248,6 +264,10 @@ class Sandbox(SandboxBase):
 
     def removals(self) -> list[str]:
         """The mode and path of each existing file `rm` was asked to remove, when the rm stand-in is on PATH."""
+        return [line for line in self.all_removals() if not PER_HOST_ERROR_FILE.search(line)]
+
+    def all_removals(self) -> list[str]:
+        """Every removal, including the error file of each host's job (host.err.NNNNN), which the apply makes."""
         path = self.stubs / "rm.log"
         return path.read_text().splitlines() if path.exists() else []
 
@@ -262,6 +282,15 @@ class Sandbox(SandboxBase):
         self.stubs.joinpath("date.times").write_text("".join(f"{t}\n" for t in times))
 
     def run(self, step: dict[str, Any], values: dict[str, str], extra: dict[str, str] | None = None) -> Result:
+        extra = dict(extra or {})
+        if "ssh-check-hosts/host_fanout.py" in step.get("run", "") and "GITHUB_WORKSPACE" not in extra:
+            # The apply job's checkout of the shared actions, which holds the script that reports the hosts.
+            extra.update(shared_actions_workspace(self))
+        if "ssh-check-hosts/host_fanout.py" in step.get("run", ""):
+            # A workspace the test made (a clone of a source tree) gets the same checkout of the actions.
+            link = Path(extra["GITHUB_WORKSPACE"]) / ".gw"
+            if not link.exists():
+                link.symlink_to(REPO)
         declared = set(step.get("env", {}))
         given = set(values)
         if declared != given:
@@ -275,7 +304,7 @@ class Sandbox(SandboxBase):
             # Where the runner puts the action's own files, the scan script among them.
             "GITHUB_ACTION_PATH": str(ACTION.parent),
             "STUB_DIR": str(self.stubs),
-            **(extra or {}),
+            **extra,
             **values,
         }
         return self.run_script(step["run"], env, self.dir)
@@ -573,8 +602,8 @@ class StructureTests(unittest.TestCase):
             condition,
             "!cancelled() && !failure() "
             "&& needs.discover.outputs.delivery == 'true' "
-            "&& (needs.lint.result == 'success' || needs.lint.result == 'skipped') "
-            "&& (needs.shard.result == 'success' || needs.shard.result == 'skipped') "
+            "&& (needs.lint.result == 'success' || (needs.lint.result == 'skipped' && needs.discover.outputs.lint_runs == 'false')) "
+            "&& (needs.shard.result == 'success' || (needs.shard.result == 'skipped' && needs.discover.outputs.shards_run == 'false')) "
             "&& needs.plan.result == 'success' "
             "&& needs.plan.outputs.has_changes != 'false' "
             "&& inputs.dry-run == false "
@@ -622,12 +651,16 @@ class StructureTests(unittest.TestCase):
         self.assertNotEqual(JOBS["plan"]["environment"], JOBS["apply"]["environment"])
 
     def test_the_apply_waits_for_lint_the_shards_and_the_plan_all_passed_or_skipped(self) -> None:
-        # With the plan beside the shards, nothing but the apply keeps a failed shard from a host:
-        # its condition must name lint and shard with the same two statuses the plan used to.
+        # With the plan beside the shards, nothing but the apply keeps a failed shard from a host.
+        # A skipped job passes only where discover said it would not run, so a job that was to run
+        # and was skipped (or cancelled) never lets an apply through.
         apply = " ".join(str(JOBS["apply"]["if"]).split())
-        for need in ("lint", "shard"):
+        for need, output in (("lint", "lint_runs"), ("shard", "shards_run")):
             with self.subTest(need=need):
-                self.assertIn(f"&& (needs.{need}.result == 'success' || needs.{need}.result == 'skipped')", apply)
+                self.assertIn(
+                    f"&& (needs.{need}.result == 'success' || (needs.{need}.result == 'skipped' && needs.discover.outputs.{output} == 'false'))",
+                    apply,
+                )
         self.assertEqual(set(JOBS["apply"]["needs"]), {"discover", "lint", "shard", "plan"})
 
     def test_each_key_is_read_by_one_job_only(self) -> None:
@@ -742,7 +775,9 @@ class StructureTests(unittest.TestCase):
                 "HAS_CHANGES": "${{ needs.plan.outputs.has_changes }}",
                 "FAILED_HOSTS": "${{ needs.plan.outputs.failed_hosts }}",
                 "DRY_RUN": "${{ inputs.dry-run }}",
-                "RERUN": "${{ needs.discover.outputs.recheck }}",
+                "LINT_RUNS": "${{ needs.discover.outputs.lint_runs }}",
+                "SHARDS_RUN": "${{ needs.discover.outputs.shards_run }}",
+                "RUN_SHARDS_ON_DELIVERY": "${{ inputs.run-shards-on-delivery }}",
             }),
             ("discover", "Decide whether this run may reach a host", {
                 "EVENT_NAME": "${{ github.event_name }}",
@@ -768,6 +803,7 @@ class StructureTests(unittest.TestCase):
                 "PREPARE_COMMAND": "${{ inputs.prepare-command }}",
                 "SHARDS": "${{ steps.prepare.outputs.shards }}",
                 "TESTED": "${{ steps.prepare.outputs.tested }}",
+                "RUN_SHARDS_ON_DELIVERY": "${{ inputs.run-shards-on-delivery }}",
             }),
             ("discover", "Confirm the merge queue", {
                 "GH_TOKEN": "${{ github.token }}",
@@ -1203,16 +1239,22 @@ class SkipRerunDeclarationTests(unittest.TestCase):
         self.assertIs(inputs["skip-rerun-after-merge-group"]["default"], False)
         self.assertEqual(inputs["merge-group-check-name"]["default"], "")
 
+    def test_run_shards_on_delivery_defaults_to_running_them(self) -> None:
+        declared = DOC[True]["workflow_call"]["inputs"]["run-shards-on-delivery"]
+        self.assertEqual(declared["type"], "boolean")
+        self.assertIs(declared["default"], True)
+        self.assertIs(declared["required"], False)
+
     def test_lint_and_the_shards_run_unless_discover_says_the_merge_queue_already_did(self) -> None:
-        for name in ("lint", "shard"):
-            with self.subTest(job=name):
-                self.assertEqual(JOBS[name]["if"], "needs.discover.outputs.recheck == 'true'")
+        self.assertEqual(JOBS["lint"]["if"], "needs.discover.outputs.lint_runs == 'true'")
+        self.assertEqual(JOBS["shard"]["if"], "needs.discover.outputs.shards_run == 'true'")
 
     def test_the_confirmation_is_a_discover_step_that_runs_only_when_the_rerun_is_skipped(self) -> None:
         step = find_step("discover", "confirm")
         self.assertEqual(step["if"], "steps.rerun.outputs.rerun == 'false'")
         self.assertIn("confirm", [s.get("id") for s in JOBS["discover"]["steps"]])
-        self.assertEqual(JOBS["discover"]["outputs"]["recheck"], "${{ steps.rerun.outputs.rerun }}")
+        self.assertEqual(JOBS["discover"]["outputs"]["lint_runs"], "${{ steps.rerun.outputs.lint }}")
+        self.assertEqual(JOBS["discover"]["outputs"]["shards_run"], "${{ steps.rerun.outputs.shards }}")
 
 
 def rerun_env(**changes: str) -> dict[str, str]:
@@ -1222,6 +1264,7 @@ def rerun_env(**changes: str) -> dict[str, str]:
         "PREPARE_COMMAND": "",
         "SHARDS": "",
         "TESTED": "",
+        "RUN_SHARDS_ON_DELIVERY": "true",
     }
     values.update(changes)
     return values
@@ -1232,6 +1275,38 @@ class RerunDecisionTests(unittest.TestCase):
         result = Sandbox(self).run(find_step("discover", "rerun"), rerun_env(**changes))
         self.assertEqual(result.code, 0, result.log)
         return result.outputs.get("rerun", "<missing>")
+
+    def runs(self, **changes: str) -> tuple[str, str]:
+        """What discover says about (lint, the shards)."""
+        result = Sandbox(self).run(find_step("discover", "rerun"), rerun_env(**changes))
+        self.assertEqual(result.code, 0, result.log)
+        return result.outputs.get("lint", "<missing>"), result.outputs.get("shards", "<missing>")
+
+    def test_the_default_runs_lint_and_the_shards_together_as_the_rerun_decision_says(self) -> None:
+        self.assertEqual(self.runs(), ("true", "true"))
+        self.assertEqual(self.runs(SKIP_RERUN="true"), ("false", "false"))
+        self.assertEqual(self.runs(DELIVERY="false", SKIP_RERUN="true"), ("true", "true"))
+
+    def test_a_delivery_without_shards_runs_lint_and_no_shard_whatever_the_merge_queue_proved(self) -> None:
+        off = {"RUN_SHARDS_ON_DELIVERY": "false"}
+        self.assertEqual(self.runs(**off), ("true", "false"))
+        self.assertEqual(self.runs(**off, SKIP_RERUN="true"), ("true", "false"))
+        asked = {"SKIP_RERUN": "true", "PREPARE_COMMAND": "ansible/checks/prepare.py"}
+        self.assertEqual(self.runs(**off, **asked, SHARDS="false", TESTED="true"), ("true", "false"))
+        self.assertEqual(self.runs(**off, **asked, SHARDS="true", TESTED="false"), ("true", "false"))
+
+    def test_a_run_that_reaches_no_host_runs_the_shards_whatever_the_input_says(self) -> None:
+        for delivery in ("false", ""):
+            for skip in ("false", "true"):
+                with self.subTest(delivery=delivery, skip=skip):
+                    self.assertEqual(self.runs(DELIVERY=delivery, SKIP_RERUN=skip, RUN_SHARDS_ON_DELIVERY="false"), ("true", "true"))
+
+    def test_an_input_that_is_neither_true_nor_false_fails_the_step(self) -> None:
+        for value in ("", "yes", "False", "0"):
+            with self.subTest(value=value):
+                result = Sandbox(self).run(find_step("discover", "rerun"), rerun_env(RUN_SHARDS_ON_DELIVERY=value))
+                self.assertNotEqual(result.code, 0, result.log)
+                self.assertIn("run-shards-on-delivery must be true or false", result.log)
 
     def test_a_delivery_run_that_asks_to_skip_does_not_rerun(self) -> None:
         self.assertEqual(self.rerun(SKIP_RERUN="true"), "false")
@@ -2636,12 +2711,16 @@ class ApplyTests(unittest.TestCase):
         self.assertNotIn("host-one", result.log)
         self.assertNotIn("gateway.example", result.log)
         self.assertIn("task Copy to a host name via a host name ?(id) ?", result.log)
+        self.assertNotIn("$(id)", result.log)
         self.assertNotIn("\x1b", result.log)
 
     def test_a_missing_script_leaves_the_failure_as_it_was_with_only_the_playbook_added(self) -> None:
         sandbox = Sandbox(self)
         sandbox.host(HOST_ONE, 30, PLAYBOOK_FAILED, FAILED_TASK_ERROR)
-        result = sandbox.run(find_step_named("apply", "Apply on each host"), apply_env(HOSTS=f"{HOST_ONE}\n"))
+        workspace = sandbox.dir / "report-only-workspace"
+        (workspace / ".gw/.github/actions/ssh-check-hosts").mkdir(parents=True)
+        shutil.copy(ACTION.parent / "host_fanout.py", workspace / ".gw/.github/actions/ssh-check-hosts/host_fanout.py")
+        result = sandbox.run(find_step_named("apply", "Apply on each host"), apply_env(HOSTS=f"{HOST_ONE}\n"), {"GITHUB_WORKSPACE": str(workspace)})
         self.assertNotEqual(result.code, 0, result.log)
         self.assertIn("exit 30; playbook=ansible/playbooks/host.yml.", result.log)
         self.assertNotIn("Install the package", result.log)
@@ -3023,7 +3102,9 @@ def gate_env(**changes: str) -> dict[str, str]:
         "HAS_CHANGES": "",
         "FAILED_HOSTS": "",
         "DRY_RUN": "false",
-        "RERUN": "true",
+        "LINT_RUNS": "true",
+        "SHARDS_RUN": "true",
+        "RUN_SHARDS_ON_DELIVERY": "true",
     }
     values.update(changes)
     return values
@@ -3189,6 +3270,7 @@ class SkippedHostNoteTests(unittest.TestCase):
         workspace = sandbox.dir / "bare-workspace"
         (workspace / ".gw/.github/actions/ssh-check-hosts").mkdir(parents=True)
         shutil.copy(ACTION.parent / "host_output_scan.py", workspace / ".gw/.github/actions/ssh-check-hosts/host_output_scan.py")
+        shutil.copy(ACTION.parent / "host_fanout.py", workspace / ".gw/.github/actions/ssh-check-hosts/host_fanout.py")
         result = sandbox.run(find_step_named("apply", "Apply on each host"), apply_env(APPLY_HOSTS="1", FAILED_TASKS=json.dumps({"2": "task X"})), {"GITHUB_WORKSPACE": str(workspace)})
         self.assertEqual(result.code, 0, result.log)
         self.assertIn("Host 2: skipped, its plan failed.\n", result.summary)
@@ -3233,6 +3315,20 @@ class RepeatFlagWiringTests(unittest.TestCase):
         self.assertTrue((ACTION.parent / "ssh_task_record.py").is_file())
         self.assertIn("ssh_task_record.py", ACTION.read_text())
         self.assertIn("ssh_task_record.py", find_step_named("apply", "Apply on each host")["run"])
+
+
+# A delivery of a caller that runs no shard there: lint passed, the shard job was skipped, the plan and the apply passed.
+NO_SHARDS = {
+    "DELIVERY": "true",
+    "RUN_SHARDS_ON_DELIVERY": "false",
+    "LINT_RUNS": "true",
+    "SHARDS_RUN": "false",
+    "LINT": "success",
+    "SHARD": "skipped",
+    "PLAN": "success",
+    "HAS_CHANGES": "true",
+    "APPLY": "success",
+}
 
 
 class GateTests(unittest.TestCase):
@@ -3288,7 +3384,7 @@ class GateTests(unittest.TestCase):
         self.assertNotEqual(self.gate(DELIVERY=""), 0)
 
     def test_a_delivery_run_that_skipped_the_rerun_needs_lint_and_the_shards_skipped(self) -> None:
-        skipped = {"DELIVERY": "true", "RERUN": "false", "LINT": "skipped", "SHARD": "skipped", "PLAN": "success", "HAS_CHANGES": "true", "APPLY": "success"}
+        skipped = {"DELIVERY": "true", "LINT_RUNS": "false", "SHARDS_RUN": "false", "LINT": "skipped", "SHARD": "skipped", "PLAN": "success", "HAS_CHANGES": "true", "APPLY": "success"}
         self.assertEqual(self.gate(**skipped), 0)
         self.assertNotEqual(self.gate(**{**skipped, "LINT": "success"}), 0)
         self.assertNotEqual(self.gate(**{**skipped, "SHARD": "success"}), 0)
@@ -3296,9 +3392,45 @@ class GateTests(unittest.TestCase):
         self.assertNotEqual(self.gate(**{**skipped, "DISCOVER": "failure"}), 0)
 
     def test_a_run_that_reruns_still_needs_lint_and_the_shards_to_have_passed(self) -> None:
-        self.assertNotEqual(self.gate(RERUN="true", LINT="skipped"), 0)
-        self.assertNotEqual(self.gate(RERUN="true", SHARD="skipped"), 0)
-        self.assertNotEqual(self.gate(RERUN=""), 0)
+        self.assertNotEqual(self.gate(LINT_RUNS="true", LINT="skipped"), 0)
+        self.assertNotEqual(self.gate(SHARDS_RUN="true", SHARD="skipped"), 0)
+        self.assertNotEqual(self.gate(LINT_RUNS=""), 0)
+        self.assertNotEqual(self.gate(SHARDS_RUN=""), 0)
+
+    def test_a_run_that_reaches_no_host_cannot_skip_lint_or_the_shards_whatever_discover_said(self) -> None:
+        self.assertNotEqual(self.gate(LINT_RUNS="false", LINT="skipped"), 0)
+        self.assertNotEqual(self.gate(SHARDS_RUN="false", SHARD="skipped"), 0)
+        self.assertNotEqual(self.gate(LINT_RUNS="false", SHARDS_RUN="false", LINT="skipped", SHARD="skipped"), 0)
+        self.assertNotEqual(self.gate(RUN_SHARDS_ON_DELIVERY="false", SHARDS_RUN="false", SHARD="skipped"), 0)
+
+    def test_a_delivery_without_shards_is_green_with_the_shards_skipped_and_lint_passed(self) -> None:
+        self.assertEqual(self.gate(**NO_SHARDS), 0)
+
+    def test_a_delivery_without_shards_is_red_when_lint_failed_or_was_skipped_with_the_shards_skipped(self) -> None:
+        for lint in ("failure", "cancelled", "skipped", ""):
+            with self.subTest(lint=lint):
+                self.assertNotEqual(self.gate(**{**NO_SHARDS, "LINT": lint}), 0)
+
+    def test_a_delivery_without_shards_is_red_when_the_plan_or_the_apply_failed_or_was_skipped(self) -> None:
+        for name, result in (("PLAN", "failure"), ("PLAN", "skipped"), ("PLAN", "cancelled"), ("APPLY", "failure"), ("APPLY", "skipped"), ("APPLY", "cancelled"), ("APPLY", "")):
+            with self.subTest(**{name: result}):
+                self.assertNotEqual(self.gate(**{**NO_SHARDS, name: result}), 0)
+
+    def test_a_delivery_without_shards_is_red_if_a_shard_ran_or_discover_gave_another_answer(self) -> None:
+        self.assertNotEqual(self.gate(**{**NO_SHARDS, "SHARD": "success"}), 0)
+        self.assertNotEqual(self.gate(**{**NO_SHARDS, "SHARD": "failure"}), 0)
+        # Lint is never skipped there, and the shards are never run, whatever discover published.
+        self.assertNotEqual(self.gate(**{**NO_SHARDS, "SHARDS_RUN": "true", "SHARD": "success"}), 0)
+        self.assertNotEqual(self.gate(**{**NO_SHARDS, "LINT_RUNS": "false", "LINT": "skipped"}), 0)
+
+    def test_a_delivery_with_the_shards_on_cannot_skip_only_one_of_lint_and_the_shards(self) -> None:
+        both = {"DELIVERY": "true", "PLAN": "success", "HAS_CHANGES": "true", "APPLY": "success"}
+        self.assertNotEqual(self.gate(**both, LINT_RUNS="true", SHARDS_RUN="false", SHARD="skipped"), 0)
+        self.assertNotEqual(self.gate(**both, LINT_RUNS="false", SHARDS_RUN="true", LINT="skipped"), 0)
+
+    def test_an_input_that_is_neither_true_nor_false_is_red(self) -> None:
+        self.assertNotEqual(self.gate(RUN_SHARDS_ON_DELIVERY=""), 0)
+        self.assertNotEqual(self.gate(RUN_SHARDS_ON_DELIVERY="yes"), 0)
 
 
 class SshOptionTests(unittest.TestCase):
@@ -3932,7 +4064,7 @@ class ApplyJumpTests(unittest.TestCase):
         def normal(text: str) -> str:
             # The apply step's trap also removes the file the host's error output goes to and the
             # lines of the keys; the action's plan step has neither in its trap.
-            text = text.replace(' "$work/host.err" "$work/keylines"', "")
+            text = text.replace(' "$work/host.err" "$work"/host.err.* "$work/keylines"', "")
             return text.replace("$plan_dir", "$DIR").replace("$work", "$DIR")
 
         def stanza(text: str) -> list[str]:
@@ -5411,7 +5543,7 @@ class SshJumpProofFixtureTests(unittest.TestCase):
     def test_the_proof_loads_the_run_text_of_the_action_unchanged(self) -> None:
         defaults, steps = ssh_jump_proof.load_action(ACTION)
         self.assertEqual([step.step_id for step in steps], ["validate", "check", "report"])
-        self.assertEqual([step.script for step in steps], [step["run"] for step in ACTION_STEPS if "run" in step])
+        self.assertEqual([step.script for step in steps], [step["run"] for step in ACTION_STEPS if "run" in step and step.get("id") != "timing"])
         self.assertEqual((defaults["jump-host"], defaults["jump-key"]), ("", ""))
 
     def test_the_stand_in_target_prints_a_summary_line_the_report_step_reads_as_clean(self) -> None:
@@ -8825,6 +8957,378 @@ class DeliveryDoesNotStarveTests(unittest.TestCase):
                 (group,) = scheduler.running
                 self.assertEqual(scheduler.running[group], f"{name}:run-1")
                 self.assertEqual(scheduler.cancelled, [f"{name}:run-2"])
+
+
+# The stand-in for ssh that makes every host wait, on its first call, until all the others have made theirs:
+# only hosts that are asked at the same time get through, so a step that asks them in turn fails here.
+_RENDEZVOUS_WAIT = (
+    'if [ "$n" = 1 ]; then\n'
+    '  : > "$STUB_DIR/arrived.$dest"\n'
+    "  for _ in $(seq 1 100); do\n"
+    '    [ "$(ls "$STUB_DIR" | grep -c "^arrived[.]")" -ge "$(cat "$STUB_DIR/rendezvous.count")" ] && break\n'
+    "    sleep 0.1\n"
+    "  done\n"
+    '  [ "$(ls "$STUB_DIR" | grep -c "^arrived[.]")" -ge "$(cat "$STUB_DIR/rendezvous.count")" ] || { echo "no rendezvous" >&2; exit 97; }\n'
+    "  sleep 1\n"
+    "fi\n"
+)
+assert SSH_STUB.count('base="$STUB_DIR/$dest"\n') == 1
+RENDEZVOUS_SSH_STUB = SSH_STUB.replace('base="$STUB_DIR/$dest"\n', _RENDEZVOUS_WAIT + 'base="$STUB_DIR/$dest"\n', 1)
+
+# A `timeout` that stops the call of one host at once, as the real one does at its limit (exit 124).
+STOPPING_TIMEOUT_STUB = """#!/usr/bin/env bash
+echo "$1" >> "$STUB_DIR/timeout.log"
+shift
+case " $* " in
+  *" deploy@host-three "*) exit 124 ;;
+esac
+exec "$@"
+"""
+
+# A host whose answer leaves a directory where the plan step will write that host's exit status, so the
+# job of that host cannot run to its end.
+BREAKING_SSH_STUB = SSH_STUB.replace(
+    'base="$STUB_DIR/$dest"\n',
+    'case "$dest" in *host-two) mkdir "$RUNNER_TEMP/ansible-plan/00002.rc" ;; esac\nbase="$STUB_DIR/$dest"\n',
+    1,
+)
+THREE = [HOST_ONE, HOST_TWO, "deploy@host-three"]
+FOUR = [*THREE, "deploy@host-four"]
+
+
+def hosts_text(hosts: list[str]) -> str:
+    return "".join(f"{host}\n" for host in hosts)
+
+
+def table_row(text: str, number: int) -> list[str]:
+    row = next(line for line in text.splitlines() if line.startswith(f"| {number} | "))
+    return [cell.strip() for cell in row.strip("|").split("|")]
+
+
+class HostsAtOnceTests(unittest.TestCase):
+    def rendezvous(self, hosts: list[str]) -> Sandbox:
+        sandbox = Sandbox(self)
+        sandbox.stub("ssh", RENDEZVOUS_SSH_STUB)
+        sandbox.stubs.joinpath("rendezvous.count").write_text(f"{len(hosts)}\n")
+        return sandbox
+
+    def apply(self, sandbox: Sandbox, hosts: list[str], **changes: str) -> Result:
+        values = {"HOSTS": hosts_text(hosts), "CONTINUE_PAST_FAILED_APPLY": "true", **changes}
+        return sandbox.run(find_step_named("apply", "Apply on each host"), apply_env(**values), shared_actions_workspace(sandbox))
+
+    def test_the_apply_asks_every_host_at_the_same_time(self) -> None:
+        sandbox = self.rendezvous(THREE)
+        for host in THREE:
+            sandbox.host(host, 10, APPLIED, second=(0, UNCHANGED, ""))
+        result = self.apply(sandbox, THREE)
+        self.assertEqual(result.code, 0, result.log)
+        self.assertEqual([sandbox.calls(host) for host in THREE], [2, 2, 2])
+
+    def test_the_plan_asks_every_host_at_the_same_time(self) -> None:
+        sandbox = self.rendezvous(THREE)
+        for host in THREE:
+            sandbox.host(host, 0, CLEAN)
+        result = sandbox.run(action_step("check"), check_env(HOSTS=hosts_text(THREE)))
+        self.assertEqual(result.code, 0, result.log)
+        self.assertEqual([sandbox.calls(host) for host in THREE], [1, 1, 1])
+        # A host that was asked in turn would have waited in vain for the others and ended with exit 97.
+        answers = [(sandbox.temp / "ansible-plan" / f"{n:05d}.rc").read_text().strip() for n in (1, 2, 3)]
+        self.assertEqual(answers, ["0", "0", "0"])
+
+    def test_one_failed_and_one_stopped_host_turn_the_apply_red_and_every_host_is_reported(self) -> None:
+        sandbox = Sandbox(self)
+        sandbox.stub("timeout", STOPPING_TIMEOUT_STUB)
+        sandbox.host(HOST_ONE, 10, APPLIED, second=(0, UNCHANGED, ""))
+        sandbox.host(HOST_TWO, 20, summary_line("refused", 20, "apply", "@SHA@", 0, "rollback"))
+        sandbox.host("deploy@host-three", 10, APPLIED, second=(0, UNCHANGED, ""))
+        sandbox.host("deploy@host-four", 10, APPLIED, second=(0, UNCHANGED, ""))
+        result = self.apply(sandbox, FOUR)
+        self.assertNotEqual(result.code, 0, result.log)
+        self.assertEqual([table_row(result.summary, n)[4] for n in (1, 2, 3, 4)], ["ok", "failed", "timeout", "ok"], result.summary)
+        for number in (1, 2, 3, 4):
+            self.assertIn(f"::group::Host {number}: ", result.log)
+        self.assertIn("Host 1: applied, then a second run that changed nothing.", result.summary)
+        self.assertIn("Host 4: applied, then a second run that changed nothing.", result.summary)
+        self.assertIn("Host 2: FAILED, ", result.summary)
+        self.assertIn("Host 3: FAILED, ", result.summary)
+        self.assertEqual([sandbox.calls(HOST_ONE), sandbox.calls(HOST_TWO), sandbox.calls("deploy@host-four")], [2, 1, 2])
+        self.assertIn("2 host(s) failed their apply: 2, 3.", result.log)
+        self.assertIn("Not every host succeeded: 2, 3.", result.summary)
+
+    def test_the_summary_gives_each_host_a_start_an_end_and_the_seconds_it_took(self) -> None:
+        sandbox = Sandbox(self)
+        for host in (HOST_ONE, HOST_TWO):
+            sandbox.host(host, 10, APPLIED, second=(0, UNCHANGED, ""))
+        result = self.apply(sandbox, [HOST_ONE, HOST_TWO])
+        self.assertEqual(result.code, 0, result.log)
+        for number in (1, 2):
+            _, started, ended, seconds, outcome, _, wave = table_row(result.summary, number)
+            self.assertRegex(started, r"^\d\d:\d\d:\d\d$")
+            self.assertRegex(ended, r"^\d\d:\d\d:\d\d$")
+            self.assertRegex(seconds, r"^\d+$")
+            self.assertEqual(outcome, "ok")
+            self.assertEqual(wave, "1")
+        self.assertIn("Every host succeeded.", result.summary)
+        self.assertNotIn("deploy@", result.log + result.summary)
+
+    def test_each_hosts_lines_are_one_group_and_the_groups_do_not_overlap(self) -> None:
+        sandbox = Sandbox(self)
+        for host in FOUR:
+            sandbox.host(host, 20, summary_line("refused", 20, "apply", "@SHA@", 0, "rollback"))
+        result = self.apply(sandbox, FOUR)
+        self.assertNotEqual(result.code, 0, result.log)
+        owner = ""
+        order: list[str] = []
+        for line in result.log.splitlines():
+            if line.startswith("::group::Host "):
+                self.assertEqual(owner, "", result.log)
+                owner = line.removeprefix("::group::Host ").split(":")[0]
+                order.append(owner)
+            elif line.startswith("::group::"):
+                owner = "-"
+            elif line == "::endgroup::":
+                owner = ""
+            elif line.startswith("::error::Host ") and owner not in ("", "-"):
+                self.assertTrue(line.startswith(f"::error::Host {owner}, "), line)
+        self.assertEqual(order, ["1", "2", "3", "4"])
+
+    def test_the_time_limit_of_a_call_still_applies_to_every_host_and_both_of_its_runs(self) -> None:
+        sandbox = Sandbox(self)
+        for host in THREE:
+            sandbox.host(host, 10, APPLIED, second=(0, UNCHANGED, ""))
+        result = self.apply(sandbox, THREE, HOST_TIMEOUT_MINUTES="7")
+        self.assertEqual(result.code, 0, result.log)
+        self.assertEqual(sandbox.timeouts(), ["7m"] * 6)
+
+    def test_without_the_input_the_hosts_are_asked_in_turn_and_the_first_failure_stops_the_rest(self) -> None:
+        sandbox = Sandbox(self)
+        sandbox.host(HOST_ONE, 20, summary_line("refused", 20, "apply", "@SHA@", 0, "rollback"))
+        sandbox.host(HOST_TWO, 10, APPLIED, second=(0, UNCHANGED, ""))
+        sandbox.host("deploy@host-three", 10, APPLIED, second=(0, UNCHANGED, ""))
+        result = self.apply(sandbox, THREE, CONTINUE_PAST_FAILED_APPLY="false")
+        self.assertNotEqual(result.code, 0, result.log)
+        self.assertEqual([sandbox.calls(host) for host in THREE], [1, 0, 0])
+        self.assertEqual([table_row(result.summary, n)[4] for n in (1, 2, 3)], ["failed", "not-run", "not-run"], result.summary)
+
+    def test_a_plan_job_that_does_not_run_to_its_end_turns_the_step_red_and_the_host_is_listed(self) -> None:
+        sandbox = Sandbox(self)
+        sandbox.stub("ssh", BREAKING_SSH_STUB)
+        sandbox.host(HOST_ONE, 0, CLEAN)
+        sandbox.host(HOST_TWO, 0, CLEAN)
+        sandbox.host("deploy@host-three", 0, CLEAN)
+        result = sandbox.run(action_step("check"), check_env(HOSTS=hosts_text(THREE)))
+        self.assertNotEqual(result.code, 0, result.log)
+        self.assertIn("::group::Host 2: failed", result.log)
+        self.assertIn("::group::Host 1: done", result.log)
+        self.assertIn("::group::Host 3: done", result.log)
+        timing = (sandbox.temp / "ansible-plan-fanout" / "timing.md").read_text()
+        self.assertEqual([table_row(timing, n)[4] for n in (1, 2, 3)], ["done", "failed", "done"], timing)
+        self.assertIn("Not every host succeeded: 2.", timing)
+
+    def test_the_plan_writes_a_time_for_each_host_that_the_job_summary_shows_after_the_plan(self) -> None:
+        sandbox = Sandbox(self)
+        sandbox.host(HOST_ONE, 0, CLEAN)
+        sandbox.host(HOST_TWO, 11, WOULD_CHANGE, "--- before\n+++ after\n-a = 1\n+a = 2\n")
+        self.assertEqual(sandbox.run(action_step("check"), check_env()).code, 0)
+        self.assertEqual(sandbox.summary.read_text(), "")
+        report = sandbox.run(action_step("report"), report_env())
+        self.assertEqual(report.code, 0, report.log)
+        shown = sandbox.run(action_step("timing"), {})
+        self.assertEqual(shown.code, 0, shown.log)
+        lines = sandbox.summary.read_text().splitlines()
+        self.assertFalse(lines[0].startswith("### Check"), lines[0])
+        self.assertTrue(any(line.startswith("### Check, host by host") for line in lines))
+        self.assertEqual(table_row(sandbox.summary.read_text(), 2)[5], "ssh exit 11")
+
+
+# The stand-in for ssh that writes when each call of a host begins and when it ends, in one file, and
+# takes half a second over each call. A host asked after another has ended begins after that host's
+# last "end" line; a host asked while another is running begins before it.
+_EVENT_LOG = (
+    'echo "begin $dest $n" >> "$STUB_DIR/events.log"\n'
+    "sleep 0.5\n"
+    'echo "end $dest $n" >> "$STUB_DIR/events.log"\n'
+)
+assert SSH_STUB.count('base="$STUB_DIR/$dest"\n') == 1
+EVENT_SSH_STUB = SSH_STUB.replace('base="$STUB_DIR/$dest"\n', _EVENT_LOG + 'base="$STUB_DIR/$dest"\n', 1)
+
+FIRST_HOP = "hop@Host-Three"
+SECOND_HOP = "relay@HOST-TWO"
+HOST_FOUR = "deploy@host-four"
+# The hops come first in the list, so no wave is the list's own order. Host numbers: 1 the first hop, 2 the
+# second hop, 3 and 4 neither.
+HOP_HOSTS = [HOST_THREE, HOST_TWO, HOST_ONE, HOST_FOUR]
+HOP_NAMES = re.compile(r"host-(one|two|three|four)|gateway|relay|hop@|deploy@", re.IGNORECASE)
+
+
+def hop_values(**changes: str) -> dict[str, str]:
+    values = {
+        "HOSTS": hosts_text(HOP_HOSTS),
+        "JUMP_HOST": FIRST_HOP,
+        "JUMP_KEY": JUMP_KEY,
+        "JUMP2_HOST": SECOND_HOP,
+        "JUMP2_KEY": JUMP2_KEY,
+        "JUMP2_HOSTS": f"{HOST_FOUR}\n",
+        "CONTINUE_PAST_FAILED_APPLY": "true",
+    }
+    values.update(changes)
+    return values
+
+
+def events_of(sandbox: Sandbox) -> list[tuple[str, str]]:
+    """The begin and end lines of every call, in the order they were written."""
+    path = sandbox.stubs / "events.log"
+    return [(words[0], words[1]) for words in (line.split(" ") for line in path.read_text().splitlines())]
+
+
+def first_begin(events: list[tuple[str, str]], dest: str) -> int:
+    return events.index(("begin", dest))
+
+
+def last_end(events: list[tuple[str, str]], dest: str) -> int:
+    return max(index for index, event in enumerate(events) if event == ("end", dest))
+
+
+class HopWaveTests(unittest.TestCase):
+    """With the hosts at once, a host that is a hop for others is applied after the hosts reached through it."""
+
+    def sandbox(self, hosts: list[str], failing: tuple[str, ...] = ()) -> Sandbox:
+        sandbox = Sandbox(self)
+        sandbox.stub("ssh", EVENT_SSH_STUB)
+        for host in hosts:
+            if host in failing:
+                sandbox.host(host, 30, summary_line("failed", 30, "apply", "@SHA@", 0, "playbook-failed"))
+            else:
+                sandbox.host(host, 10, APPLIED, second=(0, UNCHANGED, ""))
+        return sandbox
+
+    def apply(self, sandbox: Sandbox, **changes: str) -> Result:
+        return sandbox.run(find_step_named("apply", "Apply on each host"), apply_env(**hop_values(**changes)), shared_actions_workspace(sandbox))
+
+    def waves(self, result: Result, count: int) -> list[str]:
+        return [table_row(result.summary, number)[6] for number in range(1, count + 1)]
+
+    def test_the_first_hop_is_applied_last_and_the_second_hop_before_it_after_every_other_host_has_ended(self) -> None:
+        sandbox = self.sandbox(HOP_HOSTS)
+        result = self.apply(sandbox)
+        self.assertEqual(result.code, 0, result.log)
+        events = events_of(sandbox)
+        for other in (HOST_ONE, HOST_FOUR):
+            self.assertGreater(first_begin(events, HOST_TWO), last_end(events, other), "the second hop began before a host of wave 1 had ended")
+            self.assertGreater(first_begin(events, HOST_THREE), last_end(events, other), "the first hop began before a host of wave 1 had ended")
+        self.assertGreater(first_begin(events, HOST_THREE), last_end(events, HOST_TWO), "the first hop began before the second hop had ended")
+        self.assertEqual([sandbox.calls(host) for host in HOP_HOSTS], [2, 2, 2, 2])
+
+    def test_the_hops_are_found_by_their_host_part_whatever_the_user_or_the_case(self) -> None:
+        sandbox = self.sandbox(HOP_HOSTS)
+        result = self.apply(sandbox)
+        self.assertEqual(result.code, 0, result.log)
+        self.assertEqual(self.waves(result, 4), ["3", "2", "1", "1"], result.summary)
+
+    def test_the_log_gives_each_wave_by_count_only_and_no_host_name(self) -> None:
+        sandbox = self.sandbox(HOP_HOSTS)
+        result = self.apply(sandbox)
+        self.assertEqual(result.code, 0, result.log)
+        wave_lines = [line for line in result.log.splitlines() if re.match(r"wave \d: ", line)]
+        self.assertEqual(wave_lines, ["wave 1: 2 hosts", "wave 2: 1 host", "wave 3: 1 host"])
+        self.assertEqual(result.log.count(" has ended."), 3)
+        self.assertIsNone(HOP_NAMES.search(result.log + result.summary), result.log)
+
+    def test_the_table_shows_every_selected_host_with_its_wave_and_the_record_holds_it_too(self) -> None:
+        sandbox = self.sandbox(HOP_HOSTS)
+        result = self.apply(sandbox)
+        self.assertEqual(result.code, 0, result.log)
+        self.assertIn("| Host | Started (UTC) | Ended (UTC) | Seconds | Result | Detail | Wave |", result.summary)
+        record = json.loads((sandbox.temp / "ansible-apply-fanout" / "fanout.json").read_text())
+        self.assertEqual({host["number"]: host["wave"] for host in record["hosts"]}, {1: 3, 2: 2, 3: 1, 4: 1})
+
+    def test_a_failed_host_of_an_earlier_wave_does_not_stop_a_later_wave(self) -> None:
+        cases = {
+            "a host of wave 1": (HOST_ONE,),
+            "the second hop": (HOST_TWO,),
+            "every host but the first hop": (HOST_ONE, HOST_TWO, HOST_FOUR),
+        }
+        for name, failing in cases.items():
+            with self.subTest(name):
+                sandbox = self.sandbox(HOP_HOSTS, failing)
+                result = self.apply(sandbox)
+                self.assertNotEqual(result.code, 0, result.log)
+                self.assertEqual(sandbox.calls(HOST_THREE), 2, result.log)
+                self.assertEqual(sandbox.calls(HOST_TWO), 1 if HOST_TWO in failing else 2, result.log)
+                self.assertEqual(self.waves(result, 4), ["3", "2", "1", "1"], result.summary)
+                events = events_of(sandbox)
+                self.assertGreater(first_begin(events, HOST_THREE), last_end(events, HOST_TWO), "the first hop began before the second hop had ended")
+                self.assertIn("Host 1: applied, then a second run that changed nothing.", result.summary)
+                self.assertIn(f"{len(failing)} host(s) failed their apply", result.log)
+
+    def test_with_no_hop_configured_there_is_one_wave_as_before(self) -> None:
+        sandbox = self.sandbox(HOP_HOSTS)
+        result = self.apply(sandbox, JUMP_HOST="", JUMP_KEY="", JUMP2_HOST="", JUMP2_KEY="", JUMP2_HOSTS="")
+        self.assertEqual(result.code, 0, result.log)
+        wave_lines = [line for line in result.log.splitlines() if re.match(r"wave \d: ", line)]
+        self.assertEqual(wave_lines, ["wave 1: 4 hosts"])
+        self.assertEqual(result.log.count(" has ended."), 1)
+        self.assertEqual(self.waves(result, 4), ["1", "1", "1", "1"], result.summary)
+
+    def test_a_hop_that_was_not_planned_is_not_applied_and_the_others_stay_in_wave_one(self) -> None:
+        sandbox = self.sandbox(HOP_HOSTS)
+        result = self.apply(sandbox, APPLY_HOSTS="3 4")
+        self.assertEqual(result.code, 0, result.log)
+        self.assertEqual([sandbox.calls(host) for host in HOP_HOSTS], [0, 0, 2, 2])
+        self.assertEqual([table_row(result.summary, number)[6] for number in (3, 4)], ["1", "1"])
+        self.assertIn("Host 1: skipped, its plan failed.", result.summary)
+
+    def test_the_second_hop_alone_is_a_second_wave(self) -> None:
+        hosts = [HOST_TWO, HOST_ONE, HOST_FOUR]
+        sandbox = self.sandbox(hosts)
+        result = self.apply(sandbox, HOSTS=hosts_text(hosts), JUMP_HOST="hop@gateway.example")
+        self.assertEqual(result.code, 0, result.log)
+        self.assertEqual(self.waves(result, 3), ["2", "1", "1"], result.summary)
+        events = events_of(sandbox)
+        for other in (HOST_ONE, HOST_FOUR):
+            self.assertGreater(first_begin(events, HOST_TWO), last_end(events, other), "the second hop began before a host of wave 1 had ended")
+        self.assertIn("wave 2: 1 host", result.log)
+        self.assertNotIn("wave 3", result.log)
+
+    def test_the_first_hop_alone_is_a_second_wave_of_its_own(self) -> None:
+        hosts = [HOST_THREE, HOST_ONE]
+        sandbox = self.sandbox(hosts)
+        result = self.apply(sandbox, HOSTS=hosts_text(hosts), JUMP2_HOST="", JUMP2_KEY="", JUMP2_HOSTS="")
+        self.assertEqual(result.code, 0, result.log)
+        self.assertEqual(self.waves(result, 2), ["3", "1"], result.summary)
+        events = events_of(sandbox)
+        self.assertGreater(first_begin(events, HOST_THREE), last_end(events, HOST_ONE), "the first hop began before a host of wave 1 had ended")
+
+    def test_a_selected_host_that_cannot_be_compared_with_a_hop_refuses_before_any_host_or_key(self) -> None:
+        hosts = [HOST_ONE, "deploy@bad host"]
+        sandbox = self.sandbox(hosts)
+        result = self.apply(sandbox, HOSTS=hosts_text(hosts), JUMP2_HOST="", JUMP2_KEY="", JUMP2_HOSTS="")
+        self.assertNotEqual(result.code, 0, result.log)
+        self.assertIn("Host 2 is not of the form user@host, so it cannot be compared with the hops.", result.log)
+        self.assertIn("The hosts could not be put in waves.", result.log)
+        self.assertEqual(sandbox.ssh_log(), [])
+        self.assertFalse((sandbox.temp / "ansible-apply" / "id").exists())
+        self.assertNotIn("bad host", result.log + result.summary)
+
+    def test_a_host_that_is_not_selected_is_not_compared(self) -> None:
+        hosts = [HOST_ONE, "deploy@bad host"]
+        sandbox = self.sandbox(hosts)
+        result = self.apply(sandbox, HOSTS=hosts_text(hosts), APPLY_HOSTS="1", JUMP2_HOST="", JUMP2_KEY="", JUMP2_HOSTS="")
+        self.assertEqual(result.code, 0, result.log)
+        self.assertEqual([sandbox.calls(host) for host in hosts], [2, 0])
+
+    def test_without_the_input_the_hosts_stay_in_the_lists_order_with_no_wave(self) -> None:
+        sandbox = self.sandbox(HOP_HOSTS)
+        result = self.apply(sandbox, CONTINUE_PAST_FAILED_APPLY="false")
+        self.assertEqual(result.code, 0, result.log)
+        events = events_of(sandbox)
+        order = [dest for kind, dest in events if kind == "begin"]
+        self.assertEqual(order, [dest for host in HOP_HOSTS for dest in (host, host)])
+        self.assertEqual(len(table_row(result.summary, 1)), 6)
+        self.assertNotIn("Wave", result.summary)
+        self.assertNotIn("wave", result.log)
+        self.assertFalse((sandbox.temp / "ansible-apply-fanout" / "waves.txt").exists())
+        self.assertNotIn("wave", (sandbox.temp / "ansible-apply-fanout" / "fanout.json").read_text())
 
 
 if __name__ == "__main__":

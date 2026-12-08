@@ -12,14 +12,15 @@ It exits 0 when every check passes and 1 otherwise, printing each wrong path or 
 ## What it holds
 
 - A last-match-wins matcher with GitHub's semantics. A pattern whose last segment has a wildcard does not reach into subdirectories unless it ends in `/`. A line that names no owner removes ownership.
-- One table of sample paths, each with its class and whether the owner must hold it. Every kept class has a sample: the workflows that enforce a check or gate a deploy and the actions, ruleset and branch-protection names, the signer list and trust directory, the published pre-commit hook definitions, the scan and standards exemption files, and the human-facing README and licence text. Every released class has one too: the lint tools, their tests and docs, unowned prose and files, the key, mail, Pulumi, Ansible-plugin and sudoers paths that guard nothing here, and the paths the dropped name-only lines used to own.
+- One table of sample paths, each with its class and whether the owner must hold it. The owner holds only what defines a barrier on agents and the owner's own prose: this file, ruleset and branch-protection names, agent instructions, the reusable workflows and composite actions other repos call to judge a merge, an image, an apply or a publish, the scripts and settings they run, the release workflows and tools, the signer list, the published pre-commit hook definitions, the scan and standards exemption files, and the README and licence text. Every released class has a sample too: the tests, fixtures, test helpers and prose of a gate, workflow prose, release fragments, lint and format settings, lockfiles and version pins, and the paths that guard nothing here.
 
-- A read of every file under `.github/workflows/` and `.github/actions/*/action.yml` against the hold rule: a file that names a secret other than `GITHUB_TOKEN`, carries an `environment:`, grants any write permission, has no explicit permissions block, or declares secrets on `workflow_call` must be owned. A file that matches and is not owned turns the check red, so a new workflow cannot be released by accident. The `codeowners-self` workflow runs when anything under those directories changes.
+- Every file under `.github/workflows/` other than a `.md` file must be owned, so a workflow file is owner-owned from the day it is added. Deleting the directory line turns the check red.
+- A read of every file under `.github/workflows/` and `.github/actions/*/action.yml` against the hold rule: a file that is a reusable workflow, names a secret other than `GITHUB_TOKEN`, carries an `environment:`, grants any write permission, has no explicit permissions block, or declares secrets on `workflow_call` must be owned. A file that matches and is not owned turns the check red, so a new workflow cannot be released by accident. The `codeowners-self` workflow runs when anything under those directories changes.
 
 ## Structural checks
 
 - No catch-all line.
-- Every line names exactly the owner team.
+- Every line names exactly the owner team, or no owner at all to release a path. A shared line never goes without the owner.
 - No work-item reference (`#` followed by digits) anywhere in the file.
 - The last seven lines are the shared set from the standards template, in template order, with `/.github/workflows/docs-lint.yml` last.
 

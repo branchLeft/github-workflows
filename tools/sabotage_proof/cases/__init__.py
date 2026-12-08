@@ -11,7 +11,9 @@ from . import (
     continue_apply,
     delivery,
     drift_check,
+    hop_waves,
     host_keys,
+    hosts_at_once,
     jump,
     jump_proof,
     log_line,
@@ -20,6 +22,7 @@ from . import (
     rerun_and_gate,
     scan,
     second_hop,
+    shards_on_delivery,
     skip_failed_hosts,
 )
 
@@ -32,6 +35,7 @@ CASES: list[Case] = [
         pin,
         apply_gate,
         rerun_and_gate,
+        shards_on_delivery,
         jump,
         jump_proof,
         push,
@@ -43,6 +47,8 @@ CASES: list[Case] = [
         skip_failed_hosts,
         continue_apply,
         host_keys,
+        hosts_at_once,
+        hop_waves,
     )
     for case in module.CASES
 ]
