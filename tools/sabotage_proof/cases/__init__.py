@@ -12,6 +12,7 @@ from . import (
     delivery,
     drift_check,
     host_keys,
+    hosts_at_once,
     jump,
     jump_proof,
     log_line,
@@ -43,6 +44,7 @@ CASES: list[Case] = [
         skip_failed_hosts,
         continue_apply,
         host_keys,
+        hosts_at_once,
     )
     for case in module.CASES
 ]

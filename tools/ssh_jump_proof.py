@@ -50,6 +50,7 @@ LOGIN_SHELL = "/bin/sh"
 FORCED_COMMAND = NO_SHELL
 
 STEP_IDS = ("validate", "check", "report")
+DISPLAY_STEP_ID = "timing"
 LOCKED_PLAN_FILES = ("id", "known_hosts", "jump_id", "jump_config", "jump2_id")
 REFUSAL = "administratively prohibited"
 
@@ -318,6 +319,9 @@ def load_action(path: Path) -> tuple[dict[str, str], list[ActionStep]]:
         step = _mapping(raw, "a step")
         if "run" not in step:
             # A step that uses an action (the artifact upload) is not a shell step of the proof.
+            continue
+        if step.get("id") == DISPLAY_STEP_ID:
+            # The step that only shows the times in the job summary has nothing to prove.
             continue
         environment = {key: str(value) for key, value in _mapping(step.get("env", {}), "env").items()}
         steps.append(ActionStep(str(step.get("id")), str(step.get("run")), environment))

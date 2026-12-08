@@ -23,6 +23,7 @@ on:
       - .github/fixtures/ansible-gated-apply/**
       - .github/dependabot.yml
       - tools/test_ansible_gated_apply.py
+      - tools/test_host_fanout.py
       - tools/test_host_output_scan.py
       - tools/test_ssh_task_record.py
       - tools/sabotage.py
@@ -42,6 +43,7 @@ on:
       - .github/fixtures/ansible-gated-apply/**
       - .github/dependabot.yml
       - tools/test_ansible_gated_apply.py
+      - tools/test_host_fanout.py
       - tools/test_host_output_scan.py
       - tools/test_ssh_task_record.py
       - tools/sabotage.py
@@ -75,6 +77,9 @@ jobs:
 
       - name: Run the tests of the workflow's steps
         run: python3 -m unittest discover -s tools -p 'test_ansible_gated_apply.py' -v
+
+      - name: Run the tests of the script that reports what each host's job did
+        run: python3 -m unittest discover -s tools -p 'test_host_fanout.py' -v
 
       - name: Run the tests of the script that scans a host's output
         run: python3 -m unittest discover -s tools -p 'test_host_output_scan.py' -v

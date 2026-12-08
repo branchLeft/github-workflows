@@ -191,8 +191,8 @@ jobs:
             || fail "The environment input must name a deployment environment: letters, digits, dot, underscore and dash, at most 64 characters."
           [[ "$HOST_LABEL" =~ $label_re ]] \
             || fail "The host-label input must be letters, digits, dot, underscore and dash, at most 32 characters."
-          # The hosts are asked one after another, so their calls share the time
-          # of the job less five minutes, and the job bound stays above them.
+          # The hosts are asked at once and their calls share the time of the job
+          # less five minutes, and the job bound stays above them.
           minutes_re='^[1-9][0-9]{0,3}$'
           [[ "$HOST_TIMEOUT" =~ $minutes_re ]] || fail "The host-timeout-minutes input must be a whole number of minutes, at least 1."
           [[ "$CHECK_TIMEOUT" =~ $minutes_re ]] || fail "The check-timeout-minutes input must be a whole number of minutes."

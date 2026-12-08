@@ -158,8 +158,8 @@ CASES: list[Case] = [
         [
             Edit(
                 GATED_APPLY,
-                'apply_host "$i" "$dest"',
-                'apply_host "$applied" "$dest"',
+                'apply_job "$i" "$dest"',
+                'apply_job "$applied" "$dest"',
                 count=2,
             ),
         ],

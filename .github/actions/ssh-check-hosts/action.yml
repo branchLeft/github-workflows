@@ -662,20 +662,11 @@ runs:
         if [ "$DRY_RUN" != true ] && [ -n "$JUMP2_HOSTS" ] && [ "${#ssh_args_two[@]}" -eq 0 ]; then
           fail "jump2-hosts is set but no second hop is configured."
         fi
-        i=0
-        started=$(date +%s)
-        while IFS= read -r dest; do
-          [ -n "$dest" ] || continue
-          i=$((i + 1))
-          # Five digits, so the *.dest glob in the report step sorts in the hosts
-          # list's own order past 99 hosts (a lexical sort of 100 puts it before 11).
+        # One host's call. It writes the host's answer to its own files, and no host reads
+        # another's. Arguments: the host's place in the list, its destination, its route.
+        check_host() {
+          local i="$1" dest="$2" route="$3" n identity key_name chain rc=0 limit left
           n=$(printf '%05d' "$i")
-          printf '%s\n' "$dest" > "$plan_dir/$n.dest"
-          route=pull
-          if [ -n "$PUSH_HOSTS" ] && grep -qxF -- "$dest" <<< "$PUSH_HOSTS"; then
-            route=push
-          fi
-          printf '%s\n' "$route" > "$plan_dir/$n.route"
           # The key this host is called with: its own file when the host keys have an
           # entry for it, else the shared one.
           identity="$plan_dir/id"
@@ -692,10 +683,8 @@ runs:
           if [ -n "$JUMP2_HOSTS" ] && grep -qxF -- "$dest" <<< "$JUMP2_HOSTS"; then
             chain=two
           fi
-          rc=0
-          # The hosts are asked one after another. With a total time, a call gets
-          # the smaller of its own limit and what is left of the total, so the
-          # last host is judged before the caller's job bound ends the job.
+          # With a total time, a call gets the smaller of its own limit and what is left
+          # of the total, so the last host is judged before the caller's job bound ends the job.
           limit=$((HOST_TIMEOUT_MINUTES * 60))
           if [ -n "$TOTAL_TIMEOUT_MINUTES" ]; then
             left=$((started + TOTAL_TIMEOUT_MINUTES * 60 - $(date +%s)))
@@ -718,7 +707,54 @@ runs:
             ssh_via "$chain" "${limit}s" "$identity" -- "$dest" "$SHA" < /dev/null > "$plan_dir/$n.out" 2> "$plan_dir/$n.err" || rc=$?
           fi
           printf '%s\n' "$rc" > "$plan_dir/$n.rc"
+          printf 'ssh exit %s\n' "$rc" > "$fanout/$n.note"
+        }
+        # The host's call as a job of its own: its lines go to its own log, and the times of its
+        # .start and .exit files and its exit status are what host_fanout.py reports. What the
+        # host answered is judged in the next step, so a host that answered badly is not a
+        # failed job; a job that did not run to its end is.
+        check_job() {
+          local stem code=0
+          stem=$(printf '%05d' "$1")
+          : > "$fanout/$stem.fanout.start"
+          set +e
+          (
+            set -e
+            check_host "$@"
+          ) > "$fanout/$stem.fanout.log" 2>&1 < /dev/null
+          code=$?
+          set -e
+          printf '%s\n' "$code" > "$fanout/$stem.fanout.exit"
+        }
+        fanout="$RUNNER_TEMP/ansible-plan-fanout"
+        mkdir "$fanout"
+        i=0
+        started=$(date +%s)
+        while IFS= read -r dest; do
+          [ -n "$dest" ] || continue
+          i=$((i + 1))
+          # Five digits, so the *.dest glob in the report step sorts in the hosts
+          # list's own order past 99 hosts (a lexical sort of 100 puts it before 11).
+          n=$(printf '%05d' "$i")
+          printf '%s\n' "$dest" > "$plan_dir/$n.dest"
+          route=pull
+          if [ -n "$PUSH_HOSTS" ] && grep -qxF -- "$dest" <<< "$PUSH_HOSTS"; then
+            route=push
+          fi
+          printf '%s\n' "$route" > "$plan_dir/$n.route"
+          # Every host is asked at once. The two files above are written here, before the
+          # job starts, so the report step lists a host whose job never ran to its end.
+          check_job "$i" "$dest" "$route" &
+          # A short gap, so the jump host is not asked for every connection in one instant.
+          sleep 0.2
         done <<< "$HOSTS"
+        wait
+        [ "$i" -ge 1 ] || fail "The hosts list holds no host."
+        fanout_rc=0
+        python3 "$GITHUB_ACTION_PATH/host_fanout.py" report --dir "$fanout" --numbers "$(seq -s ' ' 1 "$i")" \
+          --title "Check, host by host (the answers are judged in the next step)" --summary "$fanout/timing.md" \
+          --ok-label done || fanout_rc=$?
+        [ "$fanout_rc" -eq 0 ] || fail "The check of a host did not run to its end (exit $fanout_rc); every host is listed above."
         echo "Asked $i host(s); the answers are judged in the next step."
 
     # The output of a host is held in files and never printed to the log. It is
@@ -1180,6 +1216,19 @@ runs:
           exit 0
         fi
         echo "$first"
+
+    # The time each host took, after the plan, so the plan's own first line stays first in the summary.
+    # It runs on every way out of the judging step, a red plan included.
+    - name: Show the time of each host in the job summary
+      id: timing
+      if: always()
+      shell: bash
+      run: |
+        set -euo pipefail
+        timing="$RUNNER_TEMP/ansible-plan-fanout/timing.md"
+        if [ -f "$timing" ]; then
+          cat "$timing" >> "$GITHUB_STEP_SUMMARY"
+        fi
 
     # The shown output of each failed host, already scanned and cleaned, is published so that
     # an agent can read why a plan failed from the run. The directory holds nothing else. An
