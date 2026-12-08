@@ -191,6 +191,17 @@ on:
         type: string
         required: false
         default: ''
+      run-shards-on-delivery:
+        description: >-
+          true (the default) runs the Molecule shard matrix on a delivery as it runs on every
+          other run. false never runs it on a delivery, a push to the default branch that
+          reaches a host, and then lint always runs there, on the merge queue's proof too: the
+          delivery goes from discover and lint to the plan. Pull requests and every run that
+          reaches no host are unchanged and run the shards. The gate `Ansible checks passed`
+          then expects the shard job skipped on a delivery and judges lint, plan and apply as before.
+        type: boolean
+        required: false
+        default: true
       prepare-command:
         description: >-
           A Python file of the caller's repository, relative to working-directory
@@ -340,7 +351,8 @@ jobs:
       cancel-in-progress: false
     outputs:
       delivery: ${{ steps.context.outputs.delivery }}
-      recheck: ${{ steps.rerun.outputs.rerun }}
+      lint_runs: ${{ steps.rerun.outputs.lint }}
+      shards_run: ${{ steps.rerun.outputs.shards }}
       matrix: ${{ steps.shards.outputs.matrix }}
     # actions: read is for prepare-command, which reads the run history through the API. The
     # plan job already asks for the same grant, so a caller that can run this workflow has it.
@@ -459,8 +471,14 @@ jobs:
           PREPARE_COMMAND: ${{ inputs.prepare-command }}
           SHARDS: ${{ steps.prepare.outputs.shards }}
           TESTED: ${{ steps.prepare.outputs.tested }}
+          RUN_SHARDS_ON_DELIVERY: ${{ inputs.run-shards-on-delivery }}
         run: |
           set -euo pipefail
+          case "$RUN_SHARDS_ON_DELIVERY" in true | false) ;; *)
+            echo "::error::run-shards-on-delivery must be true or false."
+            exit 1
+            ;;
+          esac
           rerun=true
           if [ "$DELIVERY" = true ] && [ "$SKIP_RERUN" = true ]; then
             rerun=false
@@ -468,8 +486,19 @@ jobs:
               rerun=true
             fi
           fi
+          # Lint and the shards each have their own answer. A delivery that runs no shards still
+          # runs lint, whatever the merge queue proved, and no other run is touched.
+          lint=$rerun
+          shards=$rerun
+          if [ "$DELIVERY" = true ] && [ "$RUN_SHARDS_ON_DELIVERY" = false ]; then
+            lint=true
+            shards=false
+          fi
           echo "rerun=$rerun" >> "$GITHUB_OUTPUT"
-          echo "This run runs lint and Molecule: $rerun"
+          echo "lint=$lint" >> "$GITHUB_OUTPUT"
+          echo "shards=$shards" >> "$GITHUB_OUTPUT"
+          echo "This run runs lint: $lint"
+          echo "This run runs Molecule: $shards"
 
       # The proof that lets a delivery run skip lint and Molecule. The merge
       # queue runs this workflow on the tree it then pushes, so the same commit
@@ -653,7 +682,7 @@ jobs:
   lint:
     name: Lint the Ansible inputs
     needs: [discover]
-    if: needs.discover.outputs.recheck == 'true'
+    if: needs.discover.outputs.lint_runs == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     concurrency:
@@ -726,7 +755,7 @@ jobs:
   shard:
     name: 'Molecule: ${{ matrix.name }}'
     needs: [discover]
-    if: needs.discover.outputs.recheck == 'true'
+    if: needs.discover.outputs.shards_run == 'true'
     strategy:
       fail-fast: false
       matrix: ${{ fromJSON(needs.discover.outputs.matrix) }}
@@ -1056,15 +1085,17 @@ jobs:
   apply:
     name: Apply the planned commit (after approval)
     needs: [discover, lint, shard, plan]
-    # lint and shard are skipped when the merge queue already ran them; an implicit
-    # success() would then skip this job, so the condition names the statuses.
+    # lint and shard are skipped when the merge queue already ran them, and the shards when the
+    # caller runs none on a delivery; an implicit success() would then skip this job, so the
+    # condition names the statuses. A job that discover said runs must have succeeded: a skipped
+    # one that should have run does not pass.
     # The plan no longer waits for them, so this job is the one that does: a lint or a
     # shard that failed, was cancelled or timed out stops the apply here.
     if: >-
       !cancelled() && !failure()
       && needs.discover.outputs.delivery == 'true'
-      && (needs.lint.result == 'success' || needs.lint.result == 'skipped')
-      && (needs.shard.result == 'success' || needs.shard.result == 'skipped')
+      && (needs.lint.result == 'success' || (needs.lint.result == 'skipped' && needs.discover.outputs.lint_runs == 'false'))
+      && (needs.shard.result == 'success' || (needs.shard.result == 'skipped' && needs.discover.outputs.shards_run == 'false'))
       && needs.plan.result == 'success'
       && needs.plan.outputs.has_changes != 'false'
       && inputs.dry-run == false
@@ -1771,7 +1802,9 @@ jobs:
           HAS_CHANGES: ${{ needs.plan.outputs.has_changes }}
           FAILED_HOSTS: ${{ needs.plan.outputs.failed_hosts }}
           DRY_RUN: ${{ inputs.dry-run }}
-          RERUN: ${{ needs.discover.outputs.recheck }}
+          LINT_RUNS: ${{ needs.discover.outputs.lint_runs }}
+          SHARDS_RUN: ${{ needs.discover.outputs.shards_run }}
+          RUN_SHARDS_ON_DELIVERY: ${{ inputs.run-shards-on-delivery }}
         run: |
           set -euo pipefail
           problems=0
@@ -1782,20 +1815,46 @@ jobs:
             fi
           }
           expect discover "$DISCOVER" success
-          case "$RERUN" in
-            true)
-              expect lint "$LINT" success
-              expect shard "$SHARD" success
-              ;;
-            false)
-              expect lint "$LINT" skipped
-              expect shard "$SHARD" skipped
-              ;;
+          # Each of lint and the shards must have ended as discover said it would: success if it
+          # was to run, skipped if not. A skipped job never reads as a pass for one that was to run.
+          case "$LINT_RUNS" in
+            true) expect lint "$LINT" success ;;
+            false) expect lint "$LINT" skipped ;;
             *)
-              echo "The discover job did not say whether lint and Molecule run: '$RERUN'."
+              echo "The discover job did not say whether lint runs: '$LINT_RUNS'."
               problems=1
               ;;
           esac
+          case "$SHARDS_RUN" in
+            true) expect shard "$SHARD" success ;;
+            false) expect shard "$SHARD" skipped ;;
+            *)
+              echo "The discover job did not say whether Molecule runs: '$SHARDS_RUN'."
+              problems=1
+              ;;
+          esac
+          # What discover may skip is bound here too, so a wrong answer there cannot excuse a skip:
+          # only a delivery skips anything; lint is skipped only on the merge queue's proof, and the
+          # shards also when the caller runs none on a delivery.
+          case "$RUN_SHARDS_ON_DELIVERY" in true | false) ;; *)
+            echo "The run-shards-on-delivery input is neither true nor false: '$RUN_SHARDS_ON_DELIVERY'."
+            problems=1
+            ;;
+          esac
+          if [ "$DELIVERY" != true ]; then
+            if [ "$LINT_RUNS" != true ] || [ "$SHARDS_RUN" != true ]; then
+              echo "A run that reaches no host must run lint and Molecule."
+              problems=1
+            fi
+          elif [ "$RUN_SHARDS_ON_DELIVERY" = false ]; then
+            if [ "$LINT_RUNS" != true ] || [ "$SHARDS_RUN" != false ]; then
+              echo "A delivery without shards must run lint and no Molecule shard."
+              problems=1
+            fi
+          elif [ "$LINT_RUNS" != "$SHARDS_RUN" ]; then
+            echo "A delivery with shards must run lint and Molecule together or skip both."
+            problems=1
+          fi
           case "$DELIVERY" in
             true)
               expect plan "$PLAN" success

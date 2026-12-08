@@ -307,7 +307,9 @@ allowed key.
 | `Ansible checks passed` | every run, even after a failure | go red unless every job ended as expected for this kind of run | nothing |
 
 A pull request runs the first three and the gate only. The plan cannot run on a
-pull request: the host takes only a commit that is on its `main`.
+pull request: the host takes only a commit that is on its `main`. With
+`run-shards-on-delivery: false` the Molecule jobs never run on a delivery; see
+"A delivery without the container tests".
 
 The apply is skipped, visibly, when there is nothing to change: the first line of
 the plan's job summary says so and no approval is requested. `has_changes` is
@@ -411,6 +413,30 @@ The gate job expects lint and Molecule skipped in a skipped run and passed in
 every other. The API read needs no grant beyond `contents: read` on a public
 repository; a private one cannot use this input, because the token cannot read
 the check runs and the discover job refuses.
+
+#### A delivery without the container tests
+
+`run-shards-on-delivery` (default `true`, today's behaviour) is for a caller that runs
+its container tests somewhere else, such as a nightly sweep of the default branch, and
+wants a delivery to go from `discover` and `lint` straight to the plan. Set to `false`,
+on a delivery (a push to the default branch of the repository itself, the only run that
+reaches a host):
+
+- No Molecule shard runs. The shard job is skipped.
+- `lint` always runs, including when `skip-rerun-after-merge-group` would have skipped it
+  on the merge queue's proof. Nothing is skipped on that proof then.
+- The apply needs lint passed, and the plan, as before. It never starts on a lint that was
+  skipped, failed or was cancelled.
+- The gate `Ansible checks passed` keeps its name. It is green with the shard job skipped,
+  and red when lint, the plan or the apply failed, was cancelled, or was skipped when it was to run.
+
+A pull request, a merge queue entry, a fork and every other run that reaches no host are
+unchanged and run the shards: the input is read only on a delivery, and the gate refuses
+a run that reaches no host and skips either job.
+
+**What this gives up.** A container test that would fail only on the merged tree is no
+longer found before that delivery. It is found by whatever the caller runs on the
+default branch instead; this workflow does not run that.
 
 #### The order of the jobs
 
@@ -568,6 +594,7 @@ Any failure stops the job before the key is read.
 | `dry-run-stub` | empty | With `dry-run`, the executable, relative to `working-directory`, that stands in for a host. |
 | `push-playbook` | empty | With `ssh_push_hosts`, the playbook a pushed host's receiver is asked to run: a relative path of letters, digits, dot, underscore, dash and slash, with no `..`. See "Pushed hosts". |
 | `push-dry-run-stub` | empty | With `dry-run` and `ssh_push_hosts`, the executable, relative to `working-directory`, that stands in for the receiver of a pushed host. It receives the destination, the mode, the commit and the playbook, and the bundle on standard input. |
+| `run-shards-on-delivery` | `true` | `true`: the Molecule shards run on a delivery as on every other run. `false`: they never run on a delivery, lint always runs there, and the gate expects the shard job skipped. Every run that reaches no host runs them either way. See "A delivery without the container tests". |
 | `prepare-command` | empty | A `.py` file of the caller's repository, relative to `working-directory`, that the discover job runs on a delivery as `python3 <file> --before <commit before the push> --sha <pushed commit>`, so the caller's preparation costs no runner of its own. It prints `shards=true` or `shards=false`, `tested=true` or `tested=false` and, optionally, a `directories<<END` block of `role-directories` globs to test instead of the input. With `skip-rerun-after-merge-group`, lint and Molecule are skipped only when it says `shards=false` and `tested=true`; a failed command or an answer without both lines counts as `shards=true` and `tested=false`, so a failure runs more. The checkout then takes the full history. See "The order of the jobs". |
 | `skip-failed-hosts` | `false` | `false`: one host that fails its plan fails the plan and nothing is applied. `true`: the hosts that failed are left out, the apply (after approval) covers the hosts that passed, and the run ends red while any host was skipped. Leave it `false` when a commit can depend on an order across hosts. See "When one host fails its plan (`skip-failed-hosts`)". |
 | `continue-past-failed-apply` | `false` | `false`: the apply stops at the first host whose apply fails. `true`: it records that host in the step summary, goes on to the remaining planned hosts, names every failed host, and still ends red. A host whose plan failed is never applied either way. See "When one host fails its apply (`continue-past-failed-apply`)". |

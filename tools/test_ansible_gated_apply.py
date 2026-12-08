@@ -573,8 +573,8 @@ class StructureTests(unittest.TestCase):
             condition,
             "!cancelled() && !failure() "
             "&& needs.discover.outputs.delivery == 'true' "
-            "&& (needs.lint.result == 'success' || needs.lint.result == 'skipped') "
-            "&& (needs.shard.result == 'success' || needs.shard.result == 'skipped') "
+            "&& (needs.lint.result == 'success' || (needs.lint.result == 'skipped' && needs.discover.outputs.lint_runs == 'false')) "
+            "&& (needs.shard.result == 'success' || (needs.shard.result == 'skipped' && needs.discover.outputs.shards_run == 'false')) "
             "&& needs.plan.result == 'success' "
             "&& needs.plan.outputs.has_changes != 'false' "
             "&& inputs.dry-run == false "
@@ -622,12 +622,16 @@ class StructureTests(unittest.TestCase):
         self.assertNotEqual(JOBS["plan"]["environment"], JOBS["apply"]["environment"])
 
     def test_the_apply_waits_for_lint_the_shards_and_the_plan_all_passed_or_skipped(self) -> None:
-        # With the plan beside the shards, nothing but the apply keeps a failed shard from a host:
-        # its condition must name lint and shard with the same two statuses the plan used to.
+        # With the plan beside the shards, nothing but the apply keeps a failed shard from a host.
+        # A skipped job passes only where discover said it would not run, so a job that was to run
+        # and was skipped (or cancelled) never lets an apply through.
         apply = " ".join(str(JOBS["apply"]["if"]).split())
-        for need in ("lint", "shard"):
+        for need, output in (("lint", "lint_runs"), ("shard", "shards_run")):
             with self.subTest(need=need):
-                self.assertIn(f"&& (needs.{need}.result == 'success' || needs.{need}.result == 'skipped')", apply)
+                self.assertIn(
+                    f"&& (needs.{need}.result == 'success' || (needs.{need}.result == 'skipped' && needs.discover.outputs.{output} == 'false'))",
+                    apply,
+                )
         self.assertEqual(set(JOBS["apply"]["needs"]), {"discover", "lint", "shard", "plan"})
 
     def test_each_key_is_read_by_one_job_only(self) -> None:
@@ -742,7 +746,9 @@ class StructureTests(unittest.TestCase):
                 "HAS_CHANGES": "${{ needs.plan.outputs.has_changes }}",
                 "FAILED_HOSTS": "${{ needs.plan.outputs.failed_hosts }}",
                 "DRY_RUN": "${{ inputs.dry-run }}",
-                "RERUN": "${{ needs.discover.outputs.recheck }}",
+                "LINT_RUNS": "${{ needs.discover.outputs.lint_runs }}",
+                "SHARDS_RUN": "${{ needs.discover.outputs.shards_run }}",
+                "RUN_SHARDS_ON_DELIVERY": "${{ inputs.run-shards-on-delivery }}",
             }),
             ("discover", "Decide whether this run may reach a host", {
                 "EVENT_NAME": "${{ github.event_name }}",
@@ -768,6 +774,7 @@ class StructureTests(unittest.TestCase):
                 "PREPARE_COMMAND": "${{ inputs.prepare-command }}",
                 "SHARDS": "${{ steps.prepare.outputs.shards }}",
                 "TESTED": "${{ steps.prepare.outputs.tested }}",
+                "RUN_SHARDS_ON_DELIVERY": "${{ inputs.run-shards-on-delivery }}",
             }),
             ("discover", "Confirm the merge queue", {
                 "GH_TOKEN": "${{ github.token }}",
@@ -1201,16 +1208,22 @@ class SkipRerunDeclarationTests(unittest.TestCase):
         self.assertIs(inputs["skip-rerun-after-merge-group"]["default"], False)
         self.assertEqual(inputs["merge-group-check-name"]["default"], "")
 
+    def test_run_shards_on_delivery_defaults_to_running_them(self) -> None:
+        declared = DOC[True]["workflow_call"]["inputs"]["run-shards-on-delivery"]
+        self.assertEqual(declared["type"], "boolean")
+        self.assertIs(declared["default"], True)
+        self.assertIs(declared["required"], False)
+
     def test_lint_and_the_shards_run_unless_discover_says_the_merge_queue_already_did(self) -> None:
-        for name in ("lint", "shard"):
-            with self.subTest(job=name):
-                self.assertEqual(JOBS[name]["if"], "needs.discover.outputs.recheck == 'true'")
+        self.assertEqual(JOBS["lint"]["if"], "needs.discover.outputs.lint_runs == 'true'")
+        self.assertEqual(JOBS["shard"]["if"], "needs.discover.outputs.shards_run == 'true'")
 
     def test_the_confirmation_is_a_discover_step_that_runs_only_when_the_rerun_is_skipped(self) -> None:
         step = find_step("discover", "confirm")
         self.assertEqual(step["if"], "steps.rerun.outputs.rerun == 'false'")
         self.assertIn("confirm", [s.get("id") for s in JOBS["discover"]["steps"]])
-        self.assertEqual(JOBS["discover"]["outputs"]["recheck"], "${{ steps.rerun.outputs.rerun }}")
+        self.assertEqual(JOBS["discover"]["outputs"]["lint_runs"], "${{ steps.rerun.outputs.lint }}")
+        self.assertEqual(JOBS["discover"]["outputs"]["shards_run"], "${{ steps.rerun.outputs.shards }}")
 
 
 def rerun_env(**changes: str) -> dict[str, str]:
@@ -1220,6 +1233,7 @@ def rerun_env(**changes: str) -> dict[str, str]:
         "PREPARE_COMMAND": "",
         "SHARDS": "",
         "TESTED": "",
+        "RUN_SHARDS_ON_DELIVERY": "true",
     }
     values.update(changes)
     return values
@@ -1230,6 +1244,38 @@ class RerunDecisionTests(unittest.TestCase):
         result = Sandbox(self).run(find_step("discover", "rerun"), rerun_env(**changes))
         self.assertEqual(result.code, 0, result.log)
         return result.outputs.get("rerun", "<missing>")
+
+    def runs(self, **changes: str) -> tuple[str, str]:
+        """What discover says about (lint, the shards)."""
+        result = Sandbox(self).run(find_step("discover", "rerun"), rerun_env(**changes))
+        self.assertEqual(result.code, 0, result.log)
+        return result.outputs.get("lint", "<missing>"), result.outputs.get("shards", "<missing>")
+
+    def test_the_default_runs_lint_and_the_shards_together_as_the_rerun_decision_says(self) -> None:
+        self.assertEqual(self.runs(), ("true", "true"))
+        self.assertEqual(self.runs(SKIP_RERUN="true"), ("false", "false"))
+        self.assertEqual(self.runs(DELIVERY="false", SKIP_RERUN="true"), ("true", "true"))
+
+    def test_a_delivery_without_shards_runs_lint_and_no_shard_whatever_the_merge_queue_proved(self) -> None:
+        off = {"RUN_SHARDS_ON_DELIVERY": "false"}
+        self.assertEqual(self.runs(**off), ("true", "false"))
+        self.assertEqual(self.runs(**off, SKIP_RERUN="true"), ("true", "false"))
+        asked = {"SKIP_RERUN": "true", "PREPARE_COMMAND": "ansible/checks/prepare.py"}
+        self.assertEqual(self.runs(**off, **asked, SHARDS="false", TESTED="true"), ("true", "false"))
+        self.assertEqual(self.runs(**off, **asked, SHARDS="true", TESTED="false"), ("true", "false"))
+
+    def test_a_run_that_reaches_no_host_runs_the_shards_whatever_the_input_says(self) -> None:
+        for delivery in ("false", ""):
+            for skip in ("false", "true"):
+                with self.subTest(delivery=delivery, skip=skip):
+                    self.assertEqual(self.runs(DELIVERY=delivery, SKIP_RERUN=skip, RUN_SHARDS_ON_DELIVERY="false"), ("true", "true"))
+
+    def test_an_input_that_is_neither_true_nor_false_fails_the_step(self) -> None:
+        for value in ("", "yes", "False", "0"):
+            with self.subTest(value=value):
+                result = Sandbox(self).run(find_step("discover", "rerun"), rerun_env(RUN_SHARDS_ON_DELIVERY=value))
+                self.assertNotEqual(result.code, 0, result.log)
+                self.assertIn("run-shards-on-delivery must be true or false", result.log)
 
     def test_a_delivery_run_that_asks_to_skip_does_not_rerun(self) -> None:
         self.assertEqual(self.rerun(SKIP_RERUN="true"), "false")
@@ -3019,7 +3065,9 @@ def gate_env(**changes: str) -> dict[str, str]:
         "HAS_CHANGES": "",
         "FAILED_HOSTS": "",
         "DRY_RUN": "false",
-        "RERUN": "true",
+        "LINT_RUNS": "true",
+        "SHARDS_RUN": "true",
+        "RUN_SHARDS_ON_DELIVERY": "true",
     }
     values.update(changes)
     return values
@@ -3231,6 +3279,20 @@ class RepeatFlagWiringTests(unittest.TestCase):
         self.assertIn("ssh_task_record.py", find_step_named("apply", "Apply on each host")["run"])
 
 
+# A delivery of a caller that runs no shard there: lint passed, the shard job was skipped, the plan and the apply passed.
+NO_SHARDS = {
+    "DELIVERY": "true",
+    "RUN_SHARDS_ON_DELIVERY": "false",
+    "LINT_RUNS": "true",
+    "SHARDS_RUN": "false",
+    "LINT": "success",
+    "SHARD": "skipped",
+    "PLAN": "success",
+    "HAS_CHANGES": "true",
+    "APPLY": "success",
+}
+
+
 class GateTests(unittest.TestCase):
     def gate(self, **changes: str) -> int:
         step = JOBS["checks"]["steps"][0]
@@ -3284,7 +3346,7 @@ class GateTests(unittest.TestCase):
         self.assertNotEqual(self.gate(DELIVERY=""), 0)
 
     def test_a_delivery_run_that_skipped_the_rerun_needs_lint_and_the_shards_skipped(self) -> None:
-        skipped = {"DELIVERY": "true", "RERUN": "false", "LINT": "skipped", "SHARD": "skipped", "PLAN": "success", "HAS_CHANGES": "true", "APPLY": "success"}
+        skipped = {"DELIVERY": "true", "LINT_RUNS": "false", "SHARDS_RUN": "false", "LINT": "skipped", "SHARD": "skipped", "PLAN": "success", "HAS_CHANGES": "true", "APPLY": "success"}
         self.assertEqual(self.gate(**skipped), 0)
         self.assertNotEqual(self.gate(**{**skipped, "LINT": "success"}), 0)
         self.assertNotEqual(self.gate(**{**skipped, "SHARD": "success"}), 0)
@@ -3292,9 +3354,45 @@ class GateTests(unittest.TestCase):
         self.assertNotEqual(self.gate(**{**skipped, "DISCOVER": "failure"}), 0)
 
     def test_a_run_that_reruns_still_needs_lint_and_the_shards_to_have_passed(self) -> None:
-        self.assertNotEqual(self.gate(RERUN="true", LINT="skipped"), 0)
-        self.assertNotEqual(self.gate(RERUN="true", SHARD="skipped"), 0)
-        self.assertNotEqual(self.gate(RERUN=""), 0)
+        self.assertNotEqual(self.gate(LINT_RUNS="true", LINT="skipped"), 0)
+        self.assertNotEqual(self.gate(SHARDS_RUN="true", SHARD="skipped"), 0)
+        self.assertNotEqual(self.gate(LINT_RUNS=""), 0)
+        self.assertNotEqual(self.gate(SHARDS_RUN=""), 0)
+
+    def test_a_run_that_reaches_no_host_cannot_skip_lint_or_the_shards_whatever_discover_said(self) -> None:
+        self.assertNotEqual(self.gate(LINT_RUNS="false", LINT="skipped"), 0)
+        self.assertNotEqual(self.gate(SHARDS_RUN="false", SHARD="skipped"), 0)
+        self.assertNotEqual(self.gate(LINT_RUNS="false", SHARDS_RUN="false", LINT="skipped", SHARD="skipped"), 0)
+        self.assertNotEqual(self.gate(RUN_SHARDS_ON_DELIVERY="false", SHARDS_RUN="false", SHARD="skipped"), 0)
+
+    def test_a_delivery_without_shards_is_green_with_the_shards_skipped_and_lint_passed(self) -> None:
+        self.assertEqual(self.gate(**NO_SHARDS), 0)
+
+    def test_a_delivery_without_shards_is_red_when_lint_failed_or_was_skipped_with_the_shards_skipped(self) -> None:
+        for lint in ("failure", "cancelled", "skipped", ""):
+            with self.subTest(lint=lint):
+                self.assertNotEqual(self.gate(**{**NO_SHARDS, "LINT": lint}), 0)
+
+    def test_a_delivery_without_shards_is_red_when_the_plan_or_the_apply_failed_or_was_skipped(self) -> None:
+        for name, result in (("PLAN", "failure"), ("PLAN", "skipped"), ("PLAN", "cancelled"), ("APPLY", "failure"), ("APPLY", "skipped"), ("APPLY", "cancelled"), ("APPLY", "")):
+            with self.subTest(**{name: result}):
+                self.assertNotEqual(self.gate(**{**NO_SHARDS, name: result}), 0)
+
+    def test_a_delivery_without_shards_is_red_if_a_shard_ran_or_discover_gave_another_answer(self) -> None:
+        self.assertNotEqual(self.gate(**{**NO_SHARDS, "SHARD": "success"}), 0)
+        self.assertNotEqual(self.gate(**{**NO_SHARDS, "SHARD": "failure"}), 0)
+        # Lint is never skipped there, and the shards are never run, whatever discover published.
+        self.assertNotEqual(self.gate(**{**NO_SHARDS, "SHARDS_RUN": "true", "SHARD": "success"}), 0)
+        self.assertNotEqual(self.gate(**{**NO_SHARDS, "LINT_RUNS": "false", "LINT": "skipped"}), 0)
+
+    def test_a_delivery_with_the_shards_on_cannot_skip_only_one_of_lint_and_the_shards(self) -> None:
+        both = {"DELIVERY": "true", "PLAN": "success", "HAS_CHANGES": "true", "APPLY": "success"}
+        self.assertNotEqual(self.gate(**both, LINT_RUNS="true", SHARDS_RUN="false", SHARD="skipped"), 0)
+        self.assertNotEqual(self.gate(**both, LINT_RUNS="false", SHARDS_RUN="true", LINT="skipped"), 0)
+
+    def test_an_input_that_is_neither_true_nor_false_is_red(self) -> None:
+        self.assertNotEqual(self.gate(RUN_SHARDS_ON_DELIVERY=""), 0)
+        self.assertNotEqual(self.gate(RUN_SHARDS_ON_DELIVERY="yes"), 0)
 
 
 class SshOptionTests(unittest.TestCase):
