@@ -163,14 +163,14 @@ CASES: list[Case] = [
                 GATED_APPLY,
                 indented(
                     r"""
-                    && (needs.lint.result == 'success' || needs.lint.result == 'skipped')
-                    && (needs.shard.result == 'success' || needs.shard.result == 'skipped')
+                    && (needs.lint.result == 'success' || (needs.lint.result == 'skipped' && needs.discover.outputs.lint_runs == 'false'))
+                    && (needs.shard.result == 'success' || (needs.shard.result == 'skipped' && needs.discover.outputs.shards_run == 'false'))
                     && needs.plan.result == 'success'""",
                     6,
                 ),
                 indented(
                     r"""
-                    && (needs.shard.result == 'success' || needs.shard.result == 'skipped')
+                    && (needs.shard.result == 'success' || (needs.shard.result == 'skipped' && needs.discover.outputs.shards_run == 'false'))
                     && needs.plan.result == 'success'""",
                     6,
                 ),
@@ -188,7 +188,7 @@ CASES: list[Case] = [
                 GATED_APPLY,
                 indented(
                     r"""
-                    && (needs.shard.result == 'success' || needs.shard.result == 'skipped')
+                    && (needs.shard.result == 'success' || (needs.shard.result == 'skipped' && needs.discover.outputs.shards_run == 'false'))
                     && needs.plan.result == 'success'""",
                     6,
                 ),

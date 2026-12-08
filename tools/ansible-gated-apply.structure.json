@@ -671,7 +671,7 @@
           "group": "ansible-apply-${{ github.repository }}-${{ inputs.environment }}"
         },
         "environment": "${{ inputs.environment }}",
-        "if": "!cancelled() && !failure() && needs.discover.outputs.delivery == 'true' && (needs.lint.result == 'success' || needs.lint.result == 'skipped') && (needs.shard.result == 'success' || needs.shard.result == 'skipped') && needs.plan.result == 'success' && needs.plan.outputs.has_changes != 'false' && inputs.dry-run == false && inputs.environment != ''",
+        "if": "!cancelled() && !failure() && needs.discover.outputs.delivery == 'true' && (needs.lint.result == 'success' || (needs.lint.result == 'skipped' && needs.discover.outputs.lint_runs == 'false')) && (needs.shard.result == 'success' || (needs.shard.result == 'skipped' && needs.discover.outputs.shards_run == 'false')) && needs.plan.result == 'success' && needs.plan.outputs.has_changes != 'false' && inputs.dry-run == false && inputs.environment != ''",
         "name": "Apply the planned commit (after approval)",
         "needs": [
           "discover",
@@ -787,12 +787,14 @@
               "FAILED_HOSTS": "${{ needs.plan.outputs.failed_hosts }}",
               "HAS_CHANGES": "${{ needs.plan.outputs.has_changes }}",
               "LINT": "${{ needs.lint.result }}",
+              "LINT_RUNS": "${{ needs.discover.outputs.lint_runs }}",
               "PLAN": "${{ needs.plan.result }}",
-              "RERUN": "${{ needs.discover.outputs.recheck }}",
-              "SHARD": "${{ needs.shard.result }}"
+              "RUN_SHARDS_ON_DELIVERY": "${{ inputs.run-shards-on-delivery }}",
+              "SHARD": "${{ needs.shard.result }}",
+              "SHARDS_RUN": "${{ needs.discover.outputs.shards_run }}"
             },
             "name": "Require every job to have ended as expected",
-            "run-sha256": "e98a02d31a51a7ef8c80d6b33275941b0c781b8280fb31f91999606ad1949365"
+            "run-sha256": "4f0422b9a8b596f97372612e0f01a29ffb4d51ccdcb97377dfb8c656577b55db"
           }
         ],
         "timeout-minutes": 5
@@ -805,8 +807,9 @@
         "name": "Discover the Ansible checks",
         "outputs": {
           "delivery": "${{ steps.context.outputs.delivery }}",
+          "lint_runs": "${{ steps.rerun.outputs.lint }}",
           "matrix": "${{ steps.shards.outputs.matrix }}",
-          "recheck": "${{ steps.rerun.outputs.rerun }}"
+          "shards_run": "${{ steps.rerun.outputs.shards }}"
         },
         "permissions": {
           "actions": "read",
@@ -855,13 +858,14 @@
             "env": {
               "DELIVERY": "${{ steps.context.outputs.delivery }}",
               "PREPARE_COMMAND": "${{ inputs.prepare-command }}",
+              "RUN_SHARDS_ON_DELIVERY": "${{ inputs.run-shards-on-delivery }}",
               "SHARDS": "${{ steps.prepare.outputs.shards }}",
               "SKIP_RERUN": "${{ inputs.skip-rerun-after-merge-group }}",
               "TESTED": "${{ steps.prepare.outputs.tested }}"
             },
             "id": "rerun",
             "name": "Decide whether lint and Molecule run",
-            "run-sha256": "cb902bdf19451687110fe5f8dc647ea17ba741350b69e9fcb2d3ac0ede961467"
+            "run-sha256": "5e55aa7cb0584556ca38c8f7ef9f8e36aeb8f0ed7cb6f6823fc4cdcffdf1b61b"
           },
           {
             "env": {
@@ -898,7 +902,7 @@
             "working-directory": "${{ inputs.working-directory }}"
           }
         },
-        "if": "needs.discover.outputs.recheck == 'true'",
+        "if": "needs.discover.outputs.lint_runs == 'true'",
         "name": "Lint the Ansible inputs",
         "needs": [
           "discover"
@@ -1117,7 +1121,7 @@
         "env": {
           "ROLE_TEST_RUN_ID": "${{ github.run_id }}-${{ github.run_attempt }}-${{ strategy.job-index }}"
         },
-        "if": "needs.discover.outputs.recheck == 'true'",
+        "if": "needs.discover.outputs.shards_run == 'true'",
         "name": "Molecule: ${{ matrix.name }}",
         "needs": [
           "discover"
@@ -1260,6 +1264,12 @@
             "description": "A Python script, relative to ansible-directory, that tests one role directory: it is run as `python <script> <role directory>` from ansible-directory and its exit status is the role's result. Set it to the entry point the repository's pull request gate runs, so delivery and the gate run one sequence. Empty (the default) runs `molecule test` and then `molecule check` in the role directory.",
             "required": false,
             "type": "string"
+          },
+          "run-shards-on-delivery": {
+            "default": true,
+            "description": "true (the default) runs the Molecule shard matrix on a delivery as it runs on every other run. false never runs it on a delivery, a push to the default branch that reaches a host, and then lint always runs there, on the merge queue's proof too: the delivery goes from discover and lint to the plan. Pull requests and every run that reaches no host are unchanged and run the shards. The gate `Ansible checks passed` then expects the shard job skipped on a delivery and judges lint, plan and apply as before.",
+            "required": false,
+            "type": "boolean"
           },
           "shard-timeout-minutes": {
             "default": 30,

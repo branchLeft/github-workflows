@@ -21,6 +21,7 @@ from . import (
     rerun_and_gate,
     scan,
     second_hop,
+    shards_on_delivery,
     skip_failed_hosts,
 )
 
@@ -33,6 +34,7 @@ CASES: list[Case] = [
         pin,
         apply_gate,
         rerun_and_gate,
+        shards_on_delivery,
         jump,
         jump_proof,
         push,

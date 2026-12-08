@@ -131,7 +131,7 @@ CASES: list[Case] = [
                 indented(
                     r"""
                     needs: [discover]
-                    if: needs.discover.outputs.recheck == 'true'
+                    if: needs.discover.outputs.lint_runs == 'true'
                     runs-on: ubuntu-24.04
                     timeout-minutes: 20""",
                     4,
