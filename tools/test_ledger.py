@@ -31,7 +31,10 @@ import ledger as lg
 NOW = datetime(2026, 12, 7, 12, 0, tzinfo=UTC)
 REPO = "example-org/example"
 PRIVATE = "example-org/private"
-OTHER_BRANCH = "release"
+MERGED_AT = "2026-12-07T09:00:00Z"
+BEFORE_MERGE = "2026-12-07T08:00:00Z"
+AFTER_MERGE = "2026-12-07T10:00:00Z"
+START = "1" * 40
 
 AGENT = {"login": "agent-app[bot]", "id": 111, "type": "Bot"}
 REVIEWER = {"login": "reviewer-app[bot]", "id": 222, "type": "Bot"}
@@ -42,11 +45,23 @@ Json = dict[str, object]
 
 def cfg(
     repos: str = REPO,
-    mergers: str = "agent-app[bot],owner-one",
-    bot_ids: str = "",
+    mergers: str = "agent-app[bot]",
+    merger_ids: str = "",
+    owner_ids: str = "",
     deploy: str = "{}",
+    gated: str = "{}",
 ) -> lg.Config:
-    return lg.parse_config(repos, "26", mergers, bot_ids, "reviewer-app[bot]", "222", "owner-one", deploy)
+    return lg.parse_config(
+        repos=repos,
+        allowed_mergers=mergers,
+        allowed_merger_ids=merger_ids,
+        reviewer_login="reviewer-app[bot]",
+        reviewer_id="222",
+        owners="owner-one",
+        owner_ids=owner_ids,
+        deploy_workflows=deploy,
+        gated_environments=gated,
+    )
 
 
 class FakeApi:
@@ -83,50 +98,130 @@ class FakeApi:
 
     def send(self, method: str, path: str, body: dict[str, object]) -> object:
         self.calls.append((method, path))
-        result = self.answers.get(method + " " + path, {"number": 900})
-        return result
+        return self.answers.get(method + " " + path, {"number": 900})
 
 
-def commit_json(sha: str, author: Json | None = None, committer: Json | None = None, verified: bool = True) -> Json:
+def commit_json(
+    sha: str,
+    author: Json | None = None,
+    committer: Json | None = None,
+    verified: bool = True,
+    date: str = MERGED_AT,
+) -> Json:
     return {
         "sha": sha,
         "html_url": f"https://github.com/{REPO}/commit/{sha}",
-        "commit": {
-            "committer": {"date": "2026-12-07T09:00:00Z"},
-            "verification": {"verified": verified},
-        },
+        "commit": {"committer": {"date": date}, "verification": {"verified": verified}},
         "author": author,
         "committer": committer,
     }
 
 
-def review_json(user: Json, state: str, commit_id: str) -> Json:
-    return {"user": user, "state": state, "commit_id": commit_id}
+def review_json(
+    user: Json, state: str, commit_id: str, submitted: str | None = BEFORE_MERGE
+) -> Json:
+    blob: Json = {"user": user, "state": state, "commit_id": commit_id}
+    if submitted is not None:
+        blob["submitted_at"] = submitted
+    return blob
 
 
-def run_json(run_id: int, sha: str = "d" * 40) -> Json:
+_ids = iter(range(1000, 100000))
+
+
+def check_run(
+    name: str = "ci",
+    conclusion: str | None = "success",
+    status: str = "completed",
+    started: str | None = "2026-12-07T08:00:00Z",
+    completed: str | None = "2026-12-07T08:30:00Z",
+    app: int = 15,
+) -> Json:
     return {
-        "id": run_id,
-        "html_url": f"https://github.com/{REPO}/actions/runs/{run_id}",
-        "head_sha": sha,
-        "created_at": "2026-12-07T08:00:00Z",
-        "triggering_actor": AGENT,
+        "id": next(_ids),
+        "name": name,
+        "status": status,
+        "conclusion": conclusion,
+        "started_at": started,
+        "completed_at": completed,
+        "app": {"id": app},
+    }
+
+
+def status_json(context: str, state: str, created: str = BEFORE_MERGE) -> Json:
+    return {"id": next(_ids), "context": context, "state": state, "created_at": created}
+
+
+def activity_json(
+    ident: int,
+    kind: str,
+    before: str,
+    after: str,
+    actor: Json | None = AGENT,
+    when: str = MERGED_AT,
+) -> Json:
+    return {
+        "id": ident,
+        "activity_type": kind,
+        "before": before,
+        "after": after,
+        "timestamp": when,
+        "actor": actor,
+        "ref": "refs/heads/main",
     }
 
 
 class World:
-    """One repository whose default branch holds `commits`, built up by the tests."""
+    """One repository whose default branch is built up by the tests, with a consistent
+    activity chain, commit list and head."""
 
     def __init__(self, repo: str = REPO) -> None:
         self.repo = repo
         self.api = FakeApi()
         self.api.answers[f"/repos/{repo}"] = {"default_branch": "main"}
+        self.entries: list[Json] = []
         self.commits: list[object] = []
+        self.head = START
+        self._next = 1
         self.api.answers[f"/repos/{repo}/commits"] = self.commits
 
-    def add_direct_commit(self, sha: str, author: Json | None = OWNER, committer: Json | None = OWNER) -> None:
-        self.commits.append(commit_json(sha, author, committer))
-        self.api.answers[f"/repos/{self.repo}/commits/{sha}/pulls"] = []
+    def _entry(
+        self,
+        kind: str,
+        after: str,
+        actor: Json | None,
+        when: str = MERGED_AT,
+        before: str | None = None,
+    ) -> None:
+        self.entries.append(
+            activity_json(
+                self._next, kind, self.head if before is None else before, after, actor, when
+            )
+        )
+        self._next += 1
+        self.head = after
+
+    def add_direct_commit(
+        self,
+        sha: str,
+        author: Json | None = OWNER,
+        committer: Json | None = OWNER,
+        actor: Json | None = OWNER,
+    ) -> None:
+        listed = commit_json(sha, author, committer)
+        self.api.answers[f"/repos/{self.repo}/compare/{self.head}...{sha}"] = {"commits": [listed]}
+        self._entry("push", sha, actor)
+        self.commits.append(listed)
+
+    def add_activity(
+        self,
+        kind: str,
+        after: str,
+        actor: Json | None = OWNER,
+        when: str = MERGED_AT,
+        before: str | None = None,
+    ) -> None:
+        self._entry(kind, after, actor, when, before)
 
     def add_merged_pull(
         self,
@@ -135,29 +230,46 @@ class World:
         head: str,
         merged_by: Json | None = AGENT,
         reviews: Sequence[object] | None = None,
-        check_runs: list[Json] | None = None,
-        status: Json | None = None,
+        check_runs: Sequence[Json] | None = None,
+        statuses: Sequence[Json] | None = None,
         base: str = "main",
+        kind: str = "pr_merge",
+        merge_commit: str | None = None,
     ) -> None:
         repo = self.repo
+        self._entry(kind, sha, merged_by or AGENT)
         self.commits.append(commit_json(sha, AGENT, {"login": "web-flow"}))
         self.api.answers[f"/repos/{repo}/commits/{sha}/pulls"] = [
-            {"number": number, "merged_at": "2026-12-07T09:00:00Z", "base": {"ref": base}}
+            {
+                "number": number,
+                "merged_at": MERGED_AT,
+                "base": {"ref": base},
+                "merge_commit_sha": merge_commit or sha,
+            }
         ]
         self.api.answers[f"/repos/{repo}/pulls/{number}"] = {
             "number": number,
             "html_url": f"https://github.com/{repo}/pull/{number}",
             "head": {"sha": head},
-            "merged_at": "2026-12-07T09:00:00Z",
+            "merged_at": MERGED_AT,
             "merged_by": merged_by,
         }
         approved = [review_json(REVIEWER, "APPROVED", head)]
-        self.api.answers[f"/repos/{repo}/pulls/{number}/reviews"] = approved if reviews is None else list(reviews)
-        runs = [{"name": "ci", "conclusion": "success", "status": "completed"}] if check_runs is None else check_runs
-        self.api.answers[f"/repos/{repo}/commits/{head}/check-runs"] = {"total_count": len(runs), "check_runs": runs}
-        self.api.answers[f"/repos/{repo}/commits/{head}/status"] = status or {"state": "success", "statuses": []}
+        self.api.answers[f"/repos/{repo}/pulls/{number}/reviews"] = (
+            approved if reviews is None else list(reviews)
+        )
+        runs = [check_run()] if check_runs is None else list(check_runs)
+        self.api.answers[f"/repos/{repo}/commits/{head}/check-runs"] = {
+            "total_count": len(runs),
+            "check_runs": runs,
+        }
+        self.api.answers[f"/repos/{repo}/commits/{head}/statuses"] = (
+            [] if statuses is None else list(statuses)
+        )
 
     def audit(self, config: lg.Config | None = None) -> lg.RepoReport:
+        self.api.answers[f"/repos/{self.repo}/activity"] = list(reversed(self.entries))
+        self.api.answers[f"/repos/{self.repo}/branches/main"] = {"commit": {"sha": self.head}}
         return lg.Auditor(self.api, config or cfg(self.repo), NOW).audit(self.repo)
 
 
@@ -166,84 +278,252 @@ def kinds(report: lg.RepoReport) -> list[str]:
 
 
 class CleanFixture(unittest.TestCase):
-    def test_a_commit_from_an_approved_agent_merge_is_clean_and_counted(self) -> None:
+    def test_an_approved_agent_merge_is_clean_and_counted(self) -> None:
         world = World()
         world.add_merged_pull(1, "a" * 40, "b" * 40)
         report = world.audit()
         self.assertEqual(report.exceptions, [])
-        self.assertEqual((report.commits, report.pulls, report.deployments), (1, 1, 0))
+        self.assertEqual(
+            (report.activity, report.commits, report.pulls, report.deployments), (1, 1, 1, 0)
+        )
         self.assertEqual(report.default_branch, "main")
+
+    def test_a_merge_queue_entry_is_judged_like_a_merge(self) -> None:
+        world = World()
+        world.add_merged_pull(1, "a" * 40, "b" * 40, kind="merge_queue_merge")
+        self.assertEqual(world.audit().exceptions, [])
+        world = World()
+        world.add_merged_pull(1, "a" * 40, "b" * 40, kind="merge_queue_merge", reviews=[])
+        self.assertEqual(kinds(world.audit()), [lg.KIND_UNAPPROVED])
 
     def test_two_commits_of_one_pull_request_judge_it_once(self) -> None:
         world = World()
         world.add_merged_pull(1, "a" * 40, "b" * 40)
-        world.commits.append(commit_json("c" * 40, AGENT, OWNER))
-        world.api.answers[f"/repos/{REPO}/commits/{'c' * 40}/pulls"] = world.api.answers[f"/repos/{REPO}/commits/{'a' * 40}/pulls"]
+        extra = "c" * 40
+        world.commits.append(commit_json(extra, AGENT, OWNER))
+        world.api.answers[f"/repos/{REPO}/commits/{extra}/pulls"] = world.api.answers[
+            f"/repos/{REPO}/commits/{'a' * 40}/pulls"
+        ]
         report = world.audit()
         self.assertEqual((report.commits, report.pulls, report.exceptions), (2, 1, []))
 
-    def test_an_owner_merge_with_an_owner_approval_is_clean(self) -> None:
+    def test_an_owner_merge_with_an_owner_approval_is_clean_without_listing_the_owner_as_a_merger(
+        self,
+    ) -> None:
         world = World()
         head = "b" * 40
-        world.add_merged_pull(2, "a" * 40, head, merged_by=OWNER, reviews=[review_json(OWNER, "APPROVED", head)])
-        self.assertEqual(world.audit().exceptions, [])
+        world.add_merged_pull(
+            2, "a" * 40, head, merged_by=OWNER, reviews=[review_json(OWNER, "APPROVED", head)]
+        )
+        self.assertEqual(world.audit(cfg(mergers="agent-app[bot]")).exceptions, [])
 
-    def test_neutral_skipped_and_stale_checks_and_a_pending_status_are_clean(self) -> None:
+    def test_neutral_skipped_and_stale_checks_are_clean(self) -> None:
         world = World()
-        runs: list[Json] = [
-            {"name": n, "conclusion": c, "status": "completed"} for n, c in (("a", "neutral"), ("b", "skipped"), ("c", "stale"), ("d", "success"))
+        runs = [
+            check_run(n, c)
+            for n, c in (("a", "neutral"), ("b", "skipped"), ("c", "stale"), ("d", "success"))
         ]
-        runs.append({"name": "e", "conclusion": None, "status": "in_progress"})
-        world.add_merged_pull(3, "a" * 40, "b" * 40, check_runs=runs, status={"state": "pending", "statuses": []})
+        world.add_merged_pull(3, "a" * 40, "b" * 40, check_runs=runs)
         self.assertEqual(world.audit().exceptions, [])
 
-    def test_the_window_is_sent_as_since(self) -> None:
+    def test_the_window_asks_for_the_smallest_period_that_holds_it(self) -> None:
+        world = World()
+        world.audit()
+        self.assertTrue(any("time_period=week" in path for _, path in world.api.calls))
+        self.assertEqual(
+            [lg.period_for(h) for h in (1, 24, 26, 168, 200, 720, 744, 3000)],
+            ["day", "day", "week", "week", "month", "month", "quarter", "year"],
+        )
+
+    def test_the_commit_list_is_asked_for_the_window(self) -> None:
         world = World()
         world.audit()
         self.assertTrue(any("since=2026-12-06T10:00:00Z" in path for _, path in world.api.calls))
 
 
-class NoPullRequest(unittest.TestCase):
-    def test_a_direct_commit_is_reported_with_author_committer_and_verification(self) -> None:
+class DirectPush(unittest.TestCase):
+    def test_a_push_is_reported_with_the_actor_and_its_commits(self) -> None:
         world = World()
-        world.add_direct_commit("e" * 40, author=OWNER, committer={"login": "web-flow"})
+        world.add_direct_commit(
+            "e" * 40, author=OWNER, committer={"login": "web-flow"}, actor=OWNER
+        )
         (found,) = world.audit().exceptions
         self.assertEqual(found.kind, lg.KIND_NO_PR)
-        self.assertEqual((found.sha, found.pr, found.who), ("e" * 40, None, "web-flow"))
-        self.assertIn("author owner-one, committer web-flow, verified yes", found.description)
+        self.assertEqual((found.sha, found.pr, found.who), ("e" * 40, None, "owner-one"))
+        self.assertIn("Direct push to main by owner-one", found.description)
+        self.assertIn("authors owner-one", found.description)
+        self.assertIn("committers web-flow", found.description)
+        self.assertIn("1 of 1 verified", found.description)
         self.assertEqual(found.url, f"https://github.com/{REPO}/commit/{'e' * 40}")
 
-    def test_an_unverified_commit_and_a_commit_with_no_account_are_reported_without_judgement(self) -> None:
+    def test_a_back_dated_commit_is_found_because_the_feed_does_not_read_commit_dates(self) -> None:
         world = World()
-        world.commits.append(commit_json("f" * 40, None, None, verified=False))
-        world.api.answers[f"/repos/{REPO}/commits/{'f' * 40}/pulls"] = []
-        (found,) = world.audit().exceptions
-        self.assertEqual(found.who, "unknown")
-        self.assertIn("author no GitHub account, committer no GitHub account, verified no", found.description)
+        sha = "e" * 40
+        world.api.answers[f"/repos/{REPO}/compare/{START}...{sha}"] = {
+            "commits": [commit_json(sha, OWNER, OWNER, date="2026-12-01T00:00:00Z")]
+        }
+        world.add_activity("push", sha)  # the commit list filters by date and never lists it
+        report = world.audit()
+        self.assertEqual(kinds(report), [lg.KIND_NO_PR])
+        self.assertEqual(report.commits, 1)
 
-    def test_four_commits_pushed_straight_to_a_private_main_by_an_owner_are_four_records(self) -> None:
+    def test_four_commits_pushed_one_by_one_to_a_private_main_are_four_records(self) -> None:
         world = World(PRIVATE)
-        shas = [c * 40 for c in "1234"]
+        shas = [c * 40 for c in "abcd"]
         for sha in shas:
-            world.add_direct_commit(sha, author=OWNER, committer=OWNER)
+            world.add_direct_commit(sha)
         report = world.audit()
         self.assertEqual(kinds(report), [lg.KIND_NO_PR] * 4)
         self.assertEqual([e.sha for e in report.exceptions], shas)
         self.assertEqual({e.who for e in report.exceptions}, {"owner-one"})
-        self.assertEqual((report.commits, report.pulls), (4, 0))
+        self.assertEqual((report.commits, report.pulls, report.activity), (4, 0, 4))
+
+    def test_one_push_of_four_commits_is_one_record_that_names_them_all(self) -> None:
+        world = World()
+        shas = [c * 40 for c in "abcd"]
+        world.api.answers[f"/repos/{REPO}/compare/{START}...{shas[-1]}"] = {
+            "commits": [commit_json(s, OWNER, OWNER) for s in shas]
+        }
+        world.add_activity("push", shas[-1])
+        report = world.audit()
+        (found,) = report.exceptions
+        self.assertIn("4 commit(s)", found.description)
+        self.assertIn("aaaaaaa, bbbbbbb, ccccccc, ddddddd", found.description)
+        self.assertEqual(report.commits, 4)
+
+    def test_a_push_whose_comparison_cannot_be_read_is_still_a_record(self) -> None:
+        world = World()
+        world.add_activity("push", "e" * 40)
+        (found,) = world.audit().exceptions
+        self.assertEqual(found.kind, lg.KIND_NO_PR)
+        self.assertIn("could not be listed", found.description)
+
+    def test_an_unverified_commit_is_counted_not_judged(self) -> None:
+        world = World()
+        sha = "e" * 40
+        world.api.answers[f"/repos/{REPO}/compare/{START}...{sha}"] = {
+            "commits": [commit_json(sha, None, None, verified=False)]
+        }
+        world.add_activity("push", sha)
+        (found,) = world.audit().exceptions
+        self.assertIn("authors no GitHub account", found.description)
+        self.assertIn("0 of 1 verified", found.description)
+
+    def test_a_merge_entry_with_no_merged_pull_request_is_a_record(self) -> None:
+        world = World()
+        world.add_merged_pull(9, "a" * 40, "b" * 40, base="release")
+        (found,) = world.audit().exceptions
+        self.assertEqual(found.kind, lg.KIND_NO_PR)
+        self.assertIn("no merged pull request is associated", found.description)
 
     def test_an_open_pull_request_that_holds_the_commit_is_not_a_route(self) -> None:
         world = World()
-        world.add_direct_commit("e" * 40)
-        world.api.answers[f"/repos/{REPO}/commits/{'e' * 40}/pulls"] = [
-            {"number": 8, "merged_at": None, "base": {"ref": "main"}}
+        world.add_merged_pull(9, "a" * 40, "b" * 40)
+        world.api.answers[f"/repos/{REPO}/commits/{'a' * 40}/pulls"] = [
+            {"number": 9, "merged_at": None, "base": {"ref": "main"}}
         ]
         self.assertEqual(kinds(world.audit()), [lg.KIND_NO_PR])
 
-    def test_a_merged_pull_request_into_another_branch_is_not_a_route(self) -> None:
+    def test_a_merge_commit_that_is_not_the_pull_requests_merge_result_is_a_record(self) -> None:
         world = World()
-        world.add_merged_pull(9, "a" * 40, "b" * 40, base=OTHER_BRANCH)
-        self.assertEqual(kinds(world.audit()), [lg.KIND_NO_PR])
+        world.add_merged_pull(9, "a" * 40, "b" * 40, merge_commit="f" * 40)
+        found = world.audit().exceptions
+        self.assertEqual([e.kind for e in found], [lg.KIND_NO_PR])
+        self.assertIn("not the merge result of PR #9", found[0].description)
+
+    def test_a_listed_commit_the_feed_does_not_account_for_is_found_by_the_cross_check(
+        self,
+    ) -> None:
+        world = World()
+        world.add_merged_pull(1, "a" * 40, "b" * 40)
+        stray = "5" * 40
+        world.commits.append(commit_json(stray, OWNER, OWNER))
+        world.api.answers[f"/repos/{REPO}/commits/{stray}/pulls"] = []
+        (found,) = world.audit().exceptions
+        self.assertEqual((found.kind, found.sha), (lg.KIND_NO_PR, stray))
+        self.assertIn("no push in the activity feed", found.description)
+
+    def test_a_listed_commit_of_a_rebase_merge_is_covered_by_its_pull_request(self) -> None:
+        world = World()
+        world.add_merged_pull(1, "a" * 40, "b" * 40)
+        earlier = "5" * 40
+        world.commits.append(commit_json(earlier, OWNER, OWNER))
+        world.api.answers[f"/repos/{REPO}/commits/{earlier}/pulls"] = world.api.answers[
+            f"/repos/{REPO}/commits/{'a' * 40}/pulls"
+        ]
+        self.assertEqual(world.audit().exceptions, [])
+
+
+class HistoryRewritten(unittest.TestCase):
+    def test_a_force_push_is_reported(self) -> None:
+        world = World()
+        world.add_activity("force_push", "e" * 40, actor=OWNER)
+        (found,) = world.audit().exceptions
+        self.assertEqual((found.kind, found.who), (lg.KIND_REWRITTEN, "owner-one"))
+        self.assertIn("Force push to main", found.description)
+
+    def test_a_deleted_and_recreated_branch_is_two_records(self) -> None:
+        world = World()
+        zero = "0" * 40
+        world.add_activity("branch_deletion", zero)
+        world.add_activity("branch_creation", "e" * 40, before=zero)
+        report = world.audit()
+        self.assertEqual(kinds(report), [lg.KIND_REWRITTEN, lg.KIND_REWRITTEN])
+        self.assertIn("was deleted", report.exceptions[0].description)
+        self.assertIn("was created", report.exceptions[1].description)
+
+    def test_an_entry_before_the_window_is_not_reported(self) -> None:
+        world = World()
+        world.add_activity("force_push", "e" * 40, when="2026-12-01T00:00:00Z")
+        report = world.audit()
+        self.assertEqual((report.exceptions, report.activity), ([], 0))
+
+
+class Continuity(unittest.TestCase):
+    def test_a_gap_in_the_chain_is_unreadable(self) -> None:
+        world = World()
+        world.add_merged_pull(1, "a" * 40, "b" * 40)
+        world.add_merged_pull(2, "c" * 40, "d" * 40)
+        world.entries[1]["before"] = "9" * 40
+        (found,) = world.audit().exceptions
+        self.assertEqual(found.kind, lg.KIND_UNREADABLE)
+        self.assertIn("a gap in the activity", found.description)
+
+    def test_a_gap_before_the_window_is_not_reported(self) -> None:
+        world = World()
+        world.add_activity("push", "a" * 40, when="2026-12-01T00:00:00Z")
+        world.add_activity("push", "b" * 40, when="2026-12-01T01:00:00Z", before="9" * 40)
+        self.assertEqual(world.audit().exceptions, [])
+
+    def test_a_feed_that_stops_short_of_the_head_is_unreadable(self) -> None:
+        world = World()
+        world.add_merged_pull(1, "a" * 40, "b" * 40)
+        world.audit()
+        world.api.answers[f"/repos/{REPO}/branches/main"] = {"commit": {"sha": "9" * 40}}
+        report = lg.Auditor(world.api, cfg(), NOW).audit(REPO)
+        (found,) = report.exceptions
+        self.assertEqual(found.kind, lg.KIND_UNREADABLE)
+        self.assertIn("does not reach the head", found.description)
+
+    def test_an_unreadable_feed_is_unreadable_not_an_empty_window(self) -> None:
+        world = World()
+        world.api.answers[f"/repos/{REPO}/branches/main"] = {"commit": {"sha": START}}
+        world.api.answers[f"/repos/{REPO}/activity"] = lg.ApiError("GET activity answered HTTP 500")
+        report = lg.Auditor(world.api, cfg(), NOW).audit(REPO)
+        self.assertEqual(kinds(report), [lg.KIND_UNREADABLE])
+
+    def test_an_entry_of_an_unknown_type_is_unreadable(self) -> None:
+        world = World()
+        world.add_activity("teleport", "e" * 40)
+        (found,) = world.audit().exceptions
+        self.assertEqual(found.kind, lg.KIND_UNREADABLE)
+        self.assertIn("teleport", found.description)
+
+    def test_an_entry_missing_its_fields_is_unreadable(self) -> None:
+        world = World()
+        world.add_activity("push", "e" * 40)
+        world.entries[0]["after"] = "not a sha"
+        self.assertEqual(kinds(world.audit()), [lg.KIND_UNREADABLE])
 
 
 class UnapprovedMerge(unittest.TestCase):
@@ -256,43 +536,98 @@ class UnapprovedMerge(unittest.TestCase):
         self.assertEqual(self.kinds_for([]), [lg.KIND_UNAPPROVED])
 
     def test_an_approval_of_an_earlier_head_does_not_count(self) -> None:
-        self.assertEqual(self.kinds_for([review_json(REVIEWER, "APPROVED", "9" * 40)]), [lg.KIND_UNAPPROVED])
+        self.assertEqual(
+            self.kinds_for([review_json(REVIEWER, "APPROVED", "9" * 40)]), [lg.KIND_UNAPPROVED]
+        )
 
     def test_a_comment_does_not_approve(self) -> None:
-        self.assertEqual(self.kinds_for([review_json(REVIEWER, "COMMENTED", "b" * 40)]), [lg.KIND_UNAPPROVED])
+        self.assertEqual(
+            self.kinds_for([review_json(REVIEWER, "COMMENTED", "b" * 40)]), [lg.KIND_UNAPPROVED]
+        )
 
     def test_a_later_change_request_withdraws_the_approval(self) -> None:
-        reviews = [review_json(REVIEWER, "APPROVED", "b" * 40), review_json(REVIEWER, "CHANGES_REQUESTED", "b" * 40)]
+        reviews = [
+            review_json(REVIEWER, "APPROVED", "b" * 40),
+            review_json(REVIEWER, "CHANGES_REQUESTED", "b" * 40),
+        ]
         self.assertEqual(self.kinds_for(reviews), [lg.KIND_UNAPPROVED])
 
     def test_a_dismissed_approval_does_not_count(self) -> None:
-        self.assertEqual(self.kinds_for([review_json(REVIEWER, "DISMISSED", "b" * 40)]), [lg.KIND_UNAPPROVED])
+        self.assertEqual(
+            self.kinds_for([review_json(REVIEWER, "DISMISSED", "b" * 40)]), [lg.KIND_UNAPPROVED]
+        )
 
     def test_a_later_comment_does_not_withdraw_the_approval(self) -> None:
-        reviews = [review_json(REVIEWER, "APPROVED", "b" * 40), review_json(REVIEWER, "COMMENTED", "b" * 40)]
+        reviews = [
+            review_json(REVIEWER, "APPROVED", "b" * 40),
+            review_json(REVIEWER, "COMMENTED", "b" * 40),
+        ]
         self.assertEqual(self.kinds_for(reviews), [])
 
+    def test_an_approval_given_after_the_merge_does_not_count(self) -> None:
+        late = review_json(REVIEWER, "APPROVED", "b" * 40, submitted=AFTER_MERGE)
+        self.assertEqual(self.kinds_for([late]), [lg.KIND_UNAPPROVED])
+
+    def test_an_approval_given_at_the_instant_of_the_merge_counts(self) -> None:
+        self.assertEqual(
+            self.kinds_for([review_json(REVIEWER, "APPROVED", "b" * 40, submitted=MERGED_AT)]), []
+        )
+
+    def test_a_change_request_after_the_merge_does_not_withdraw_an_earlier_approval(self) -> None:
+        reviews = [
+            review_json(REVIEWER, "APPROVED", "b" * 40),
+            review_json(REVIEWER, "CHANGES_REQUESTED", "b" * 40, submitted=AFTER_MERGE),
+        ]
+        self.assertEqual(self.kinds_for(reviews), [])
+
+    def test_an_approval_with_no_submission_time_does_not_count(self) -> None:
+        self.assertEqual(
+            self.kinds_for([review_json(REVIEWER, "APPROVED", "b" * 40, submitted=None)]),
+            [lg.KIND_UNAPPROVED],
+        )
+
     def test_an_approval_by_a_stranger_does_not_count(self) -> None:
-        self.assertEqual(self.kinds_for([review_json(STRANGER, "APPROVED", "b" * 40)]), [lg.KIND_UNAPPROVED])
+        self.assertEqual(
+            self.kinds_for([review_json(STRANGER, "APPROVED", "b" * 40)]), [lg.KIND_UNAPPROVED]
+        )
 
     def test_the_reviewer_login_with_the_wrong_id_does_not_count(self) -> None:
         impostor = {"login": "reviewer-app[bot]", "id": 999, "type": "Bot"}
-        self.assertEqual(self.kinds_for([review_json(impostor, "APPROVED", "b" * 40)]), [lg.KIND_UNAPPROVED])
+        self.assertEqual(
+            self.kinds_for([review_json(impostor, "APPROVED", "b" * 40)]), [lg.KIND_UNAPPROVED]
+        )
 
     def test_the_reviewer_id_under_another_login_does_not_count(self) -> None:
         renamed = {"login": "other-app[bot]", "id": 222, "type": "Bot"}
-        self.assertEqual(self.kinds_for([review_json(renamed, "APPROVED", "b" * 40)]), [lg.KIND_UNAPPROVED])
+        self.assertEqual(
+            self.kinds_for([review_json(renamed, "APPROVED", "b" * 40)]), [lg.KIND_UNAPPROVED]
+        )
 
     def test_a_user_account_cannot_stand_in_for_the_reviewer_bot(self) -> None:
         user = {"login": "reviewer-app[bot]", "id": 222, "type": "User"}
-        self.assertEqual(self.kinds_for([review_json(user, "APPROVED", "b" * 40)]), [lg.KIND_UNAPPROVED])
+        self.assertEqual(
+            self.kinds_for([review_json(user, "APPROVED", "b" * 40)]), [lg.KIND_UNAPPROVED]
+        )
 
     def test_a_bot_with_an_owner_login_is_not_an_owner(self) -> None:
         bot = {"login": "owner-one", "id": 5, "type": "Bot"}
-        self.assertEqual(self.kinds_for([review_json(bot, "APPROVED", "b" * 40)]), [lg.KIND_UNAPPROVED])
+        self.assertEqual(
+            self.kinds_for([review_json(bot, "APPROVED", "b" * 40)]), [lg.KIND_UNAPPROVED]
+        )
+
+    def test_an_owner_with_the_wrong_id_is_not_an_owner_when_ids_are_given(self) -> None:
+        world = World()
+        impostor = {"login": "owner-one", "id": 6, "type": "User"}
+        world.add_merged_pull(
+            4, "a" * 40, "b" * 40, reviews=[review_json(impostor, "APPROVED", "b" * 40)]
+        )
+        self.assertEqual(kinds(world.audit(cfg(owner_ids="5"))), [lg.KIND_UNAPPROVED])
 
     def test_one_qualifying_approval_among_others_is_enough(self) -> None:
-        reviews = [review_json(STRANGER, "CHANGES_REQUESTED", "b" * 40), review_json(REVIEWER, "APPROVED", "b" * 40)]
+        reviews = [
+            review_json(STRANGER, "CHANGES_REQUESTED", "b" * 40),
+            review_json(REVIEWER, "APPROVED", "b" * 40),
+        ]
         self.assertEqual(self.kinds_for(reviews), [])
 
     def test_the_record_names_the_pull_request_and_who_merged_it(self) -> None:
@@ -301,198 +636,405 @@ class UnapprovedMerge(unittest.TestCase):
         (found,) = world.audit().exceptions
         self.assertEqual((found.pr, found.who, found.sha), (4, "agent-app[bot]", "b" * 40))
         self.assertEqual(found.url, f"https://github.com/{REPO}/pull/4")
-        self.assertEqual(found.when, "2026-12-07T09:00:00Z")
+        self.assertEqual(found.when, MERGED_AT)
 
 
 class UnexpectedMerger(unittest.TestCase):
     def kinds_for(self, merged_by: Json | None, config: lg.Config | None = None) -> list[str]:
         world = World()
-        world.add_merged_pull(5, "a" * 40, "b" * 40, merged_by=merged_by)
+        head = "b" * 40
+        world.add_merged_pull(
+            5,
+            "a" * 40,
+            head,
+            merged_by=merged_by,
+            reviews=[review_json(REVIEWER, "APPROVED", head)],
+        )
         return kinds(world.audit(config))
 
     def test_a_stranger_who_merged(self) -> None:
         self.assertEqual(self.kinds_for(STRANGER), [lg.KIND_MERGER])
 
     def test_a_pull_request_with_no_merger_recorded(self) -> None:
-        self.assertEqual(self.kinds_for(None), [lg.KIND_MERGER])
+        world = World()
+        world.add_merged_pull(5, "a" * 40, "b" * 40)
+        world.api.answers[f"/repos/{REPO}/pulls/5"] = {
+            "number": 5,
+            "html_url": "u",
+            "head": {"sha": "b" * 40},
+            "merged_at": MERGED_AT,
+            "merged_by": None,
+        }
+        self.assertEqual(kinds(world.audit()), [lg.KIND_MERGER])
 
     def test_an_allowed_bot_login_as_a_user_type_is_refused(self) -> None:
-        self.assertEqual(self.kinds_for({"login": "agent-app[bot]", "id": 111, "type": "User"}), [lg.KIND_MERGER])
+        self.assertEqual(
+            self.kinds_for({"login": "agent-app[bot]", "id": 111, "type": "User"}), [lg.KIND_MERGER]
+        )
 
-    def test_an_allowed_owner_login_as_a_bot_type_is_refused(self) -> None:
-        self.assertEqual(self.kinds_for({"login": "owner-one", "id": 5, "type": "Bot"}), [lg.KIND_MERGER])
+    def test_an_owner_login_as_a_bot_type_is_refused(self) -> None:
+        self.assertEqual(
+            self.kinds_for({"login": "owner-one", "id": 5, "type": "Bot"}), [lg.KIND_MERGER]
+        )
 
-    def test_a_bot_id_outside_the_configured_ids_is_refused(self) -> None:
-        self.assertEqual(self.kinds_for(AGENT, cfg(bot_ids="999")), [lg.KIND_MERGER])
+    def test_a_merger_id_outside_the_allowed_ids_is_refused(self) -> None:
+        self.assertEqual(self.kinds_for(AGENT, cfg(merger_ids="999")), [lg.KIND_MERGER])
 
-    def test_a_bot_id_inside_the_configured_ids_is_accepted(self) -> None:
-        self.assertEqual(self.kinds_for(AGENT, cfg(bot_ids="111")), [])
+    def test_a_merger_id_inside_the_allowed_ids_is_accepted(self) -> None:
+        self.assertEqual(self.kinds_for(AGENT, cfg(merger_ids="111")), [])
+
+    def test_an_owner_is_accepted_by_owner_id_and_refused_with_another(self) -> None:
+        self.assertEqual(self.kinds_for(OWNER, cfg(merger_ids="111", owner_ids="5")), [])
+        self.assertEqual(
+            self.kinds_for(
+                {"login": "owner-one", "id": 6, "type": "User"},
+                cfg(merger_ids="111", owner_ids="5"),
+            ),
+            [lg.KIND_MERGER],
+        )
+
+    def test_an_owner_hand_merge_is_not_noise_when_the_owner_is_configured(self) -> None:
+        self.assertEqual(self.kinds_for(OWNER, cfg(mergers="agent-app[bot]")), [])
 
     def test_logins_compare_without_regard_to_case(self) -> None:
         self.assertEqual(self.kinds_for({"login": "Owner-One", "id": 5, "type": "User"}), [])
 
-    def test_the_merge_queue_bot_is_unexpected_until_the_caller_allows_it(self) -> None:
-        queue = {"login": "github-merge-queue[bot]", "id": 118344674, "type": "Bot"}
-        self.assertEqual(self.kinds_for(queue), [lg.KIND_MERGER])
-        self.assertEqual(self.kinds_for(queue, cfg(mergers="agent-app[bot],github-merge-queue[bot]")), [])
-
 
 class RedAtMerge(unittest.TestCase):
-    def kinds_for(self, runs: list[Json] | None = None, status: Json | None = None) -> list[lg.Exc]:
+    def found(
+        self, runs: Sequence[Json] | None = None, statuses: Sequence[Json] | None = None
+    ) -> list[lg.Exc]:
         world = World()
-        world.add_merged_pull(6, "a" * 40, "b" * 40, check_runs=runs, status=status)
+        world.add_merged_pull(6, "a" * 40, "b" * 40, check_runs=runs, statuses=statuses)
         return world.audit().exceptions
 
     def test_each_red_conclusion_is_reported(self) -> None:
         for conclusion in ("failure", "cancelled", "timed_out"):
             with self.subTest(conclusion=conclusion):
-                found = self.kinds_for([{"name": "build", "conclusion": conclusion, "status": "completed"}])
+                found = self.found([check_run("build", conclusion)])
                 self.assertEqual([e.kind for e in found], [lg.KIND_RED])
                 self.assertIn("build", found[0].description)
 
-    def test_a_failing_commit_status_is_reported_by_context(self) -> None:
-        status: Json = {"state": "failure", "statuses": [{"context": "legacy/ci", "state": "failure"}]}
-        found = self.kinds_for(status=status)
+    def test_a_check_still_queued_or_in_progress_at_the_merge_is_red(self) -> None:
+        for status in ("queued", "in_progress"):
+            with self.subTest(status=status):
+                found = self.found([check_run("ci", None, status=status, completed=None)])
+                self.assertEqual([e.kind for e in found], [lg.KIND_RED])
+                self.assertIn("not finished at merge", found[0].description)
+
+    def test_a_check_that_finished_green_after_the_merge_was_not_finished_at_the_merge(
+        self,
+    ) -> None:
+        found = self.found([check_run("ci", "success", completed=AFTER_MERGE)])
+        self.assertEqual([e.kind for e in found], [lg.KIND_RED])
+
+    def test_a_check_that_failed_after_the_merge_is_red(self) -> None:
+        found = self.found([check_run("ci", "failure", completed=AFTER_MERGE)])
+        self.assertEqual([e.kind for e in found], [lg.KIND_RED])
+
+    def test_a_green_rerun_after_the_merge_does_not_hide_a_red_run(self) -> None:
+        runs = [
+            check_run("ci", "failure"),
+            check_run("ci", "success", started=AFTER_MERGE, completed="2026-12-07T10:30:00Z"),
+        ]
+        found = self.found(runs)
+        self.assertEqual([e.kind for e in found], [lg.KIND_RED])
+        self.assertIn("ci (failure)", found[0].description)
+
+    def test_a_green_rerun_before_the_merge_does_clear_an_earlier_red_run(self) -> None:
+        runs = [
+            check_run(
+                "ci", "failure", started="2026-12-07T07:00:00Z", completed="2026-12-07T07:30:00Z"
+            ),
+            check_run(
+                "ci", "success", started="2026-12-07T08:00:00Z", completed="2026-12-07T08:30:00Z"
+            ),
+        ]
+        self.assertEqual(self.found(runs), [])
+
+    def test_the_same_check_name_from_two_apps_is_two_checks(self) -> None:
+        runs = [check_run("ci", "failure", app=1), check_run("ci", "success", app=2)]
+        self.assertEqual([e.kind for e in self.found(runs)], [lg.KIND_RED])
+
+    def test_a_failing_status_is_red_by_context(self) -> None:
+        found = self.found(statuses=[status_json("legacy/ci", "failure")])
         self.assertEqual([e.kind for e in found], [lg.KIND_RED])
         self.assertIn("legacy/ci", found[0].description)
 
-    def test_an_error_status_is_red(self) -> None:
-        self.assertEqual([e.kind for e in self.kinds_for(status={"state": "error", "statuses": []})], [lg.KIND_RED])
+    def test_a_pending_status_at_the_merge_is_red(self) -> None:
+        self.assertEqual(
+            [e.kind for e in self.found(statuses=[status_json("legacy/ci", "pending")])],
+            [lg.KIND_RED],
+        )
 
-    def test_one_red_among_many_green_is_reported_once(self) -> None:
-        runs: list[Json] = [{"name": f"ok{i}", "conclusion": "success", "status": "completed"} for i in range(5)]
-        runs.append({"name": "bad", "conclusion": "failure", "status": "completed"})
-        self.assertEqual(len(self.kinds_for(runs)), 1)
+    def test_a_status_that_turned_green_after_the_merge_was_pending_at_it(self) -> None:
+        statuses = [
+            status_json("legacy/ci", "pending"),
+            status_json("legacy/ci", "success", created=AFTER_MERGE),
+        ]
+        self.assertEqual([e.kind for e in self.found(statuses=statuses)], [lg.KIND_RED])
+
+    def test_a_status_that_failed_only_after_the_merge_is_red(self) -> None:
+        self.assertEqual(
+            [
+                e.kind
+                for e in self.found(statuses=[status_json("x", "failure", created=AFTER_MERGE)])
+            ],
+            [lg.KIND_RED],
+        )
+
+    def test_a_later_green_status_before_the_merge_clears_an_earlier_failure(self) -> None:
+        statuses = [
+            status_json("x", "failure", created="2026-12-07T07:00:00Z"),
+            status_json("x", "success"),
+        ]
+        self.assertEqual(self.found(statuses=statuses), [])
 
     def test_a_long_list_of_failures_is_shortened(self) -> None:
-        runs: list[Json] = [{"name": f"job{i}", "conclusion": "failure", "status": "completed"} for i in range(8)]
-        (found,) = self.kinds_for(runs)
+        runs = [check_run(f"job{i}", "failure") for i in range(8)]
+        (found,) = self.found(runs)
         self.assertIn("and 3 more", found.description)
 
     def test_a_check_run_with_no_name_is_unreadable_not_clean(self) -> None:
-        found = self.kinds_for([{"conclusion": "success"}])
-        self.assertEqual([e.kind for e in found], [lg.KIND_UNREADABLE])
+        blob = check_run()
+        del blob["name"]
+        self.assertEqual([e.kind for e in self.found([blob])], [lg.KIND_UNREADABLE])
+
+
+class NoChecks(unittest.TestCase):
+    def found(self, runs: Sequence[Json], statuses: Sequence[Json]) -> list[lg.Exc]:
+        world = World()
+        world.add_merged_pull(6, "a" * 40, "b" * 40, check_runs=runs, statuses=statuses)
+        return world.audit().exceptions
+
+    def test_no_check_run_and_no_status_is_an_exception(self) -> None:
+        (found,) = self.found([], [])
+        self.assertEqual(found.kind, lg.KIND_NO_CHECKS)
+        self.assertEqual(found.pr, 6)
+
+    def test_a_check_run_alone_or_a_status_alone_is_enough(self) -> None:
+        self.assertEqual(self.found([check_run()], []), [])
+        self.assertEqual(self.found([], [status_json("x", "success")]), [])
+
+    def test_checks_that_all_started_after_the_merge_were_no_checks_at_the_merge(self) -> None:
+        late = check_run("ci", "success", started=AFTER_MERGE, completed="2026-12-07T10:30:00Z")
+        self.assertEqual([e.kind for e in self.found([late], [])], [lg.KIND_NO_CHECKS])
+
+    def test_a_red_check_is_red_not_also_no_checks(self) -> None:
+        self.assertEqual(
+            [e.kind for e in self.found([check_run("ci", "failure")], [])], [lg.KIND_RED]
+        )
 
 
 class Deployments(unittest.TestCase):
     FILE = "deploy.yml"
+    SHA = "d" * 40
 
-    def world(self, runs: list[Json], deploy_repo: str = REPO) -> World:
-        world = World(deploy_repo)
-        world.api.answers[f"/repos/{deploy_repo}/actions/workflows/{self.FILE}/runs"] = {"workflow_runs": runs}
+    def world(self, runs: Sequence[Json]) -> World:
+        world = World()
+        world.api.answers[f"/repos/{REPO}/actions/workflows/{self.FILE}/runs"] = {
+            "workflow_runs": list(runs)
+        }
+        world.api.answers[f"/repos/{REPO}/compare/main...{self.SHA}"] = {"status": "behind"}
         return world
 
-    def config(self, repo: str = REPO) -> lg.Config:
-        return cfg(repos=repo, deploy=json.dumps({repo: [self.FILE]}))
+    def config(self, gated: str = "{}") -> lg.Config:
+        return cfg(deploy=json.dumps({REPO: [self.FILE]}), gated=gated)
+
+    def run_of(self, run_id: int = 10) -> Json:
+        return {
+            "id": run_id,
+            "html_url": f"https://github.com/{REPO}/actions/runs/{run_id}",
+            "head_sha": self.SHA,
+            "created_at": "2026-12-07T08:00:00Z",
+            "triggering_actor": AGENT,
+        }
 
     def approval(self, user: Json, state: str = "approved", env: str = "production") -> Json:
         return {"user": user, "state": state, "environments": [{"name": env}]}
 
-    def test_an_approval_by_an_allowed_account_is_clean_and_the_run_is_counted(self) -> None:
-        world = self.world([run_json(10)])
-        world.api.answers[f"/repos/{REPO}/actions/runs/10/approvals"] = [self.approval(OWNER)]
-        world.api.answers[f"/repos/{REPO}/deployments"] = []
+    def deployed(
+        self,
+        world: World,
+        env: str = "production",
+        rules: Sequence[Json] = (),
+        customs: Sequence[Json] = (),
+        state: str = "in_progress",
+        run_id: int = 10,
+    ) -> None:
+        world.api.answers[f"/repos/{REPO}/deployments"] = [{"id": 70, "environment": env}]
+        log = f"https://github.com/{REPO}/actions/runs/{run_id}/job/55"
+        world.api.answers[f"/repos/{REPO}/deployments/70/statuses"] = [
+            {"state": state, "log_url": log}
+        ]
+        world.api.answers[f"/repos/{REPO}/environments/{env}"] = {
+            "name": env,
+            "protection_rules": list(rules),
+            "can_admins_bypass": True,
+        }
+        world.api.answers[f"/repos/{REPO}/environments/{env}/deployment_protection_rules"] = {
+            "total_count": len(customs),
+            "custom_deployment_protection_rules": list(customs),
+        }
+
+    CUSTOM: ClassVar[list[Json]] = [
+        {"id": 1, "enabled": True, "app": {"id": 9, "slug": "reviewer"}}
+    ]
+
+    def approvals(self, world: World, entries: Sequence[Json], run_id: int = 10) -> None:
+        world.api.answers[f"/repos/{REPO}/actions/runs/{run_id}/approvals"] = list(entries)
+
+    def test_the_real_shape_a_custom_rule_approved_by_the_reviewer_bot_is_clean(self) -> None:
+        world = self.world([self.run_of()])
+        self.approvals(world, [self.approval(REVIEWER, env="ansible-hosts")])
+        self.deployed(
+            world, "ansible-hosts", rules=[{"type": "branch_policy"}], customs=self.CUSTOM
+        )
         report = world.audit(self.config())
         self.assertEqual(report.exceptions, [])
         self.assertEqual(report.deployments, 1)
 
-    def test_an_approval_by_the_reviewer_bot_is_clean(self) -> None:
-        world = self.world([run_json(10)])
-        world.api.answers[f"/repos/{REPO}/actions/runs/10/approvals"] = [self.approval(REVIEWER)]
-        world.api.answers[f"/repos/{REPO}/deployments"] = []
+    def test_a_gated_environment_deployed_with_no_approval_is_reported_not_unreadable(self) -> None:
+        world = self.world([self.run_of()])
+        self.approvals(world, [])
+        self.deployed(
+            world, "ansible-hosts", rules=[{"type": "branch_policy"}], customs=self.CUSTOM
+        )
+        (found,) = world.audit(self.config()).exceptions
+        self.assertEqual(found.kind, lg.KIND_NO_APPROVAL)
+        self.assertIn("a custom protection rule", found.description)
+        self.assertIn("Administrators can bypass", found.description)
+        self.assertEqual((found.sha, found.who), (self.SHA, "agent-app[bot]"))
+
+    def test_required_reviewers_with_no_approval_is_reported(self) -> None:
+        world = self.world([self.run_of()])
+        self.approvals(world, [])
+        self.deployed(world, rules=[{"type": "required_reviewers"}])
+        self.assertEqual(kinds(world.audit(self.config())), [lg.KIND_NO_APPROVAL])
+
+    def test_a_disabled_custom_rule_does_not_gate(self) -> None:
+        world = self.world([self.run_of()])
+        self.approvals(world, [])
+        self.deployed(
+            world, rules=[{"type": "branch_policy"}], customs=[{"id": 1, "enabled": False}]
+        )
         self.assertEqual(world.audit(self.config()).exceptions, [])
 
+    def test_an_environment_that_needs_no_approval_is_clean_without_one(self) -> None:
+        world = self.world([self.run_of()])
+        self.approvals(world, [])
+        self.deployed(world, "plan", rules=[{"type": "branch_policy"}, {"type": "wait_timer"}])
+        self.assertEqual(world.audit(self.config()).exceptions, [])
+
+    def test_an_unknown_rule_type_is_read_as_a_gate(self) -> None:
+        world = self.world([self.run_of()])
+        self.approvals(world, [])
+        self.deployed(world, rules=[{"type": "something_new"}])
+        self.assertEqual(kinds(world.audit(self.config())), [lg.KIND_NO_APPROVAL])
+
     def test_an_approval_by_a_stranger_is_reported(self) -> None:
-        world = self.world([run_json(10)])
-        world.api.answers[f"/repos/{REPO}/actions/runs/10/approvals"] = [self.approval(STRANGER)]
-        world.api.answers[f"/repos/{REPO}/deployments"] = []
+        world = self.world([self.run_of()])
+        self.approvals(world, [self.approval(STRANGER)])
+        self.deployed(world, rules=[{"type": "required_reviewers"}])
         (found,) = world.audit(self.config()).exceptions
-        self.assertEqual((found.kind, found.who, found.sha), (lg.KIND_DEPLOY, "stranger", "d" * 40))
+        self.assertEqual((found.kind, found.who), (lg.KIND_DEPLOY, "stranger"))
         self.assertIn("Run 10 of deploy.yml", found.description)
 
     def test_the_reviewer_login_with_a_wrong_id_is_reported(self) -> None:
-        world = self.world([run_json(10)])
-        impostor = {"login": "reviewer-app[bot]", "id": 1, "type": "Bot"}
-        world.api.answers[f"/repos/{REPO}/actions/runs/10/approvals"] = [self.approval(impostor)]
-        world.api.answers[f"/repos/{REPO}/deployments"] = []
+        world = self.world([self.run_of()])
+        self.approvals(
+            world, [self.approval({"login": "reviewer-app[bot]", "id": 1, "type": "Bot"})]
+        )
+        self.deployed(world, rules=[{"type": "required_reviewers"}])
         self.assertEqual(kinds(world.audit(self.config())), [lg.KIND_DEPLOY])
 
-    def test_a_rejection_by_a_stranger_is_not_an_approval(self) -> None:
-        world = self.world([run_json(10)])
-        world.api.answers[f"/repos/{REPO}/actions/runs/10/approvals"] = [self.approval(STRANGER, state="rejected")]
-        world.api.answers[f"/repos/{REPO}/deployments"] = []
+    def test_an_owner_approval_is_clean_and_by_id_when_ids_are_given(self) -> None:
+        world = self.world([self.run_of()])
+        self.approvals(world, [self.approval(OWNER)])
+        self.deployed(world, rules=[{"type": "required_reviewers"}])
         self.assertEqual(world.audit(self.config()).exceptions, [])
+        world = self.world([self.run_of()])
+        self.approvals(world, [self.approval({"login": "owner-one", "id": 6, "type": "User"})])
+        self.deployed(world, rules=[{"type": "required_reviewers"}])
+        config = cfg(owner_ids="5", deploy=json.dumps({REPO: [self.FILE]}))
+        self.assertEqual(kinds(world.audit(config)), [lg.KIND_DEPLOY])
 
-    def deployed(self, world: World, env: str, rules: list[Json], state: str = "in_progress") -> None:
-        world.api.answers[f"/repos/{REPO}/deployments"] = [{"id": 70, "environment": env}]
-        log = f"https://github.com/{REPO}/actions/runs/10/job/55"
-        world.api.answers[f"/repos/{REPO}/deployments/70/statuses"] = [{"state": state, "log_url": log}]
-        world.api.answers[f"/repos/{REPO}/environments/{env}"] = {"name": env, "protection_rules": rules}
+    def test_a_rejection_is_not_an_approval_so_a_gated_deployment_is_still_unapproved(self) -> None:
+        world = self.world([self.run_of()])
+        self.approvals(world, [self.approval(STRANGER, state="rejected")])
+        self.deployed(world, rules=[{"type": "required_reviewers"}])
+        self.assertEqual(kinds(world.audit(self.config())), [lg.KIND_NO_APPROVAL])
 
-    def test_an_empty_approvals_list_behind_a_custom_rule_is_unreadable_not_clean(self) -> None:
-        world = self.world([run_json(10)])
-        world.api.answers[f"/repos/{REPO}/actions/runs/10/approvals"] = []
-        self.deployed(world, "production", [{"type": "branch_policy"}, {"type": "custom_deployment_protection_rule"}])
-        (found,) = world.audit(self.config()).exceptions
-        self.assertEqual(found.kind, lg.KIND_UNREADABLE)
-        self.assertIn("custom deployment protection rule", found.description)
-        self.assertIn("production", found.description)
+    def test_an_approval_of_another_environment_does_not_cover_this_one(self) -> None:
+        world = self.world([self.run_of()])
+        self.approvals(world, [self.approval(REVIEWER, env="staging")])
+        self.deployed(world, "production", rules=[{"type": "required_reviewers"}])
+        self.assertEqual(kinds(world.audit(self.config())), [lg.KIND_NO_APPROVAL])
 
-    def test_an_empty_list_behind_required_reviewers_is_unreadable(self) -> None:
-        world = self.world([run_json(10)])
-        world.api.answers[f"/repos/{REPO}/actions/runs/10/approvals"] = []
-        self.deployed(world, "production", [{"type": "required_reviewers"}])
-        self.assertEqual(kinds(world.audit(self.config())), [lg.KIND_UNREADABLE])
-
-    def test_an_empty_list_for_an_environment_that_needs_no_approval_is_clean(self) -> None:
-        world = self.world([run_json(10)])
-        world.api.answers[f"/repos/{REPO}/actions/runs/10/approvals"] = []
-        self.deployed(world, "plan", [{"type": "branch_policy"}])
+    def test_a_deployment_still_waiting_for_its_gate_has_nothing_to_judge(self) -> None:
+        world = self.world([self.run_of()])
+        self.approvals(world, [])
+        self.deployed(world, rules=[{"type": "required_reviewers"}], state="waiting")
         self.assertEqual(world.audit(self.config()).exceptions, [])
-
-    def test_a_deployment_still_waiting_for_its_gate_has_nothing_to_read(self) -> None:
-        world = self.world([run_json(10)])
-        world.api.answers[f"/repos/{REPO}/actions/runs/10/approvals"] = []
-        self.deployed(world, "production", [{"type": "required_reviewers"}], state="waiting")
-        self.assertEqual(world.audit(self.config()).exceptions, [])
-
-    def test_an_environment_the_listed_approval_names_is_judged_by_that_approval(self) -> None:
-        world = self.world([run_json(10)])
-        world.api.answers[f"/repos/{REPO}/actions/runs/10/approvals"] = [self.approval(OWNER)]
-        self.deployed(world, "production", [{"type": "required_reviewers"}])
-        self.assertEqual(world.audit(self.config()).exceptions, [])
-
-    def test_a_rule_with_no_type_is_read_as_hidden(self) -> None:
-        world = self.world([run_json(10)])
-        world.api.answers[f"/repos/{REPO}/actions/runs/10/approvals"] = []
-        self.deployed(world, "production", [{"id": 1}])
-        self.assertEqual(kinds(world.audit(self.config())), [lg.KIND_UNREADABLE])
 
     def test_a_deployment_that_belongs_to_another_run_is_not_this_runs(self) -> None:
-        world = self.world([run_json(11)])
-        world.api.answers[f"/repos/{REPO}/actions/runs/11/approvals"] = []
-        self.deployed(world, "production", [{"type": "required_reviewers"}])
+        world = self.world([self.run_of(11)])
+        self.approvals(world, [], run_id=11)
+        self.deployed(world, rules=[{"type": "required_reviewers"}], run_id=10)
         self.assertEqual(world.audit(self.config()).exceptions, [])
 
-    def test_an_unreadable_approvals_endpoint_is_unreadable(self) -> None:
-        world = self.world([run_json(10)])
-        world.api.answers[f"/repos/{REPO}/actions/runs/10/approvals"] = lg.ApiError("GET approvals answered HTTP 403")
-        (found,) = world.audit(self.config()).exceptions
-        self.assertEqual(found.kind, lg.KIND_UNREADABLE)
-        self.assertIn("HTTP 403", found.description)
+    def test_an_approved_deployment_of_a_commit_that_is_not_on_the_default_branch_is_reported(
+        self,
+    ) -> None:
+        for status in ("ahead", "diverged"):
+            with self.subTest(status=status):
+                world = self.world([self.run_of()])
+                world.api.answers[f"/repos/{REPO}/compare/main...{self.SHA}"] = {"status": status}
+                self.approvals(world, [self.approval(REVIEWER)])
+                self.deployed(world, rules=[{"type": "required_reviewers"}])
+                (found,) = world.audit(self.config()).exceptions
+                self.assertEqual(found.kind, lg.KIND_OFF_BRANCH)
 
-    def test_an_unreadable_deployments_endpoint_is_unreadable(self) -> None:
-        world = self.world([run_json(10)])
-        world.api.answers[f"/repos/{REPO}/actions/runs/10/approvals"] = []
-        world.api.answers[f"/repos/{REPO}/deployments"] = lg.ApiError("GET deployments answered HTTP 500")
-        self.assertEqual(kinds(world.audit(self.config())), [lg.KIND_UNREADABLE])
+    def test_an_identical_commit_is_on_the_default_branch(self) -> None:
+        world = self.world([self.run_of()])
+        world.api.answers[f"/repos/{REPO}/compare/main...{self.SHA}"] = {"status": "identical"}
+        self.approvals(world, [self.approval(REVIEWER)])
+        self.deployed(world, rules=[{"type": "required_reviewers"}])
+        self.assertEqual(world.audit(self.config()).exceptions, [])
 
-    def test_an_unreadable_environment_is_unreadable(self) -> None:
-        world = self.world([run_json(10)])
-        world.api.answers[f"/repos/{REPO}/actions/runs/10/approvals"] = []
-        self.deployed(world, "production", [])
-        world.api.answers[f"/repos/{REPO}/environments/production"] = lg.ApiError("GET environment answered HTTP 404")
-        self.assertEqual(kinds(world.audit(self.config())), [lg.KIND_UNREADABLE])
+    def test_manual_dispatches_of_any_ref_are_read_as_well_as_the_default_branch(self) -> None:
+        world = self.world([self.run_of()])
+        self.approvals(world, [])
+        self.deployed(world, "plan", rules=[{"type": "branch_policy"}])
+        world.audit(self.config())
+        paths = [p for _, p in world.api.calls if "/runs?" in p]
+        self.assertTrue(any("branch=main" in p for p in paths))
+        self.assertTrue(any("event=workflow_dispatch" in p for p in paths))
+
+    def test_a_run_listed_by_both_queries_is_counted_once(self) -> None:
+        world = self.world([self.run_of()])
+        self.approvals(world, [])
+        self.deployed(world, "plan", rules=[{"type": "branch_policy"}])
+        self.assertEqual(world.audit(self.config()).deployments, 1)
+
+    def test_each_endpoint_that_errors_makes_the_run_unreadable(self) -> None:
+        for suffix in (
+            "/actions/runs/10/approvals",
+            "/deployments",
+            "/deployments/70/statuses",
+            "/environments/production",
+            "/environments/production/deployment_protection_rules",
+            f"/compare/main...{self.SHA}",
+        ):
+            with self.subTest(endpoint=suffix):
+                world = self.world([self.run_of()])
+                self.approvals(world, [self.approval(REVIEWER)])
+                self.deployed(world, rules=[{"type": "required_reviewers"}])
+                if suffix.startswith("/environments"):
+                    self.approvals(world, [])
+                world.api.answers[f"/repos/{REPO}{suffix}"] = lg.ApiError("GET answered HTTP 500")
+                found = world.audit(self.config()).exceptions
+                self.assertEqual([e.kind for e in found], [lg.KIND_UNREADABLE])
 
     def test_a_workflow_whose_runs_cannot_be_listed_is_unreadable(self) -> None:
         world = World()
@@ -505,18 +1047,59 @@ class Deployments(unittest.TestCase):
         world.audit()
         self.assertFalse(any("actions" in path for _, path in world.api.calls))
 
-    def test_the_run_query_asks_for_the_default_branch_and_the_window(self) -> None:
-        world = self.world([])
-        world.audit(self.config())
-        query = next(p for _, p in world.api.calls if "/runs?" in p)
-        self.assertIn("branch=main", query)
-        self.assertIn("created=%3E%3D2026-12-06T10%3A00%3A00Z", query)
+
+class GatedEnvironments(unittest.TestCase):
+    def check(self, rules: Sequence[Json], customs: Sequence[Json]) -> list[lg.Exc]:
+        world = World()
+        world.api.answers[f"/repos/{REPO}/environments/production"] = {
+            "name": "production",
+            "protection_rules": list(rules),
+            "can_admins_bypass": False,
+        }
+        world.api.answers[f"/repos/{REPO}/environments/production/deployment_protection_rules"] = {
+            "total_count": len(customs),
+            "custom_deployment_protection_rules": list(customs),
+        }
+        return world.audit(cfg(gated=json.dumps({REPO: ["production"]}))).exceptions
+
+    def test_an_environment_that_must_be_gated_and_is_not_is_reported(self) -> None:
+        (found,) = self.check([{"type": "branch_policy"}], [])
+        self.assertEqual(found.kind, lg.KIND_UNGATED)
+        self.assertIn("production", found.description)
+
+    def test_required_reviewers_or_an_enabled_custom_rule_is_gated(self) -> None:
+        self.assertEqual(self.check([{"type": "required_reviewers"}], []), [])
+        self.assertEqual(self.check([{"type": "branch_policy"}], [{"enabled": True}]), [])
+
+    def test_a_disabled_custom_rule_is_not_a_gate(self) -> None:
+        self.assertEqual([e.kind for e in self.check([], [{"enabled": False}])], [lg.KIND_UNGATED])
+
+    def test_an_environment_that_cannot_be_read_is_unreadable_not_assumed_gated(self) -> None:
+        world = World()
+        world.api.answers[f"/repos/{REPO}/environments/production"] = lg.ApiError(
+            "GET environment answered HTTP 404"
+        )
+        found = world.audit(cfg(gated=json.dumps({REPO: ["production"]}))).exceptions
+        self.assertEqual([e.kind for e in found], [lg.KIND_UNREADABLE])
+
+    def test_a_custom_rule_list_that_cannot_be_read_is_unreadable(self) -> None:
+        world = World()
+        world.api.answers[f"/repos/{REPO}/environments/production"] = {"protection_rules": []}
+        found = world.audit(cfg(gated=json.dumps({REPO: ["production"]}))).exceptions
+        self.assertEqual([e.kind for e in found], [lg.KIND_UNREADABLE])
+
+
+class PullShapes(unittest.TestCase):
+    def test_a_pull_request_of_an_unexpected_shape_is_unreadable(self) -> None:
+        world = World()
+        world.add_merged_pull(1, "a" * 40, "b" * 40)
+        world.api.answers[f"/repos/{REPO}/pulls/1"] = ["not", "an", "object"]
+        self.assertEqual(kinds(world.audit()), [lg.KIND_UNREADABLE])
 
 
 class Unreadable(unittest.TestCase):
     def test_a_repository_that_cannot_be_read_is_one_unreadable_record(self) -> None:
-        api = FakeApi()
-        report = lg.Auditor(api, cfg(), NOW).audit(REPO)
+        report = lg.Auditor(FakeApi(), cfg(), NOW).audit(REPO)
         (found,) = report.exceptions
         self.assertEqual((found.kind, found.repo), (lg.KIND_UNREADABLE, REPO))
         self.assertEqual((report.commits, report.pulls), (0, 0))
@@ -526,29 +1109,32 @@ class Unreadable(unittest.TestCase):
         world.api.answers[f"/repos/{REPO}/commits"] = lg.ApiError("GET commits answered HTTP 500")
         self.assertEqual(kinds(world.audit()), [lg.KIND_UNREADABLE])
 
-    def test_one_commit_whose_pulls_fail_does_not_hide_the_others(self) -> None:
+    def test_one_listed_commit_whose_pulls_fail_does_not_hide_the_others(self) -> None:
         world = World()
-        world.add_merged_pull(1, "a" * 40, "b" * 40)
-        world.add_direct_commit("e" * 40)
-        world.api.answers[f"/repos/{REPO}/commits/{'a' * 40}/pulls"] = lg.ApiError("GET pulls answered HTTP 502")
+        world.commits.extend(
+            [commit_json("1" * 39 + "a", OWNER, OWNER), commit_json("1" * 39 + "b", OWNER, OWNER)]
+        )
+        world.api.answers[f"/repos/{REPO}/commits/{'1' * 39}a/pulls"] = lg.ApiError(
+            "GET pulls answered HTTP 502"
+        )
+        world.api.answers[f"/repos/{REPO}/commits/{'1' * 39}b/pulls"] = []
         self.assertEqual(sorted(kinds(world.audit())), [lg.KIND_NO_PR, lg.KIND_UNREADABLE])
 
     def test_each_read_of_a_pull_request_fails_closed(self) -> None:
-        paths = ("", "/reviews", f"/commits/{'b' * 40}/check-runs", f"/commits/{'b' * 40}/status")
-        for tail in paths:
-            with self.subTest(tail=tail):
+        head = "b" * 40
+        paths = (
+            f"/repos/{REPO}/pulls/1",
+            f"/repos/{REPO}/pulls/1/reviews",
+            f"/repos/{REPO}/commits/{head}/check-runs",
+            f"/repos/{REPO}/commits/{head}/statuses",
+        )
+        for key in paths:
+            with self.subTest(path=key):
                 world = World()
-                world.add_merged_pull(1, "a" * 40, "b" * 40)
-                key = f"/repos/{REPO}/pulls/1{tail}" if not tail.startswith("/commits") else f"/repos/{REPO}{tail}"
+                world.add_merged_pull(1, "a" * 40, head)
                 world.api.answers[key] = lg.ApiError("GET answered HTTP 500")
                 (found,) = world.audit().exceptions
                 self.assertEqual((found.kind, found.pr), (lg.KIND_UNREADABLE, 1))
-
-    def test_a_pull_request_of_an_unexpected_shape_is_unreadable(self) -> None:
-        world = World()
-        world.add_merged_pull(1, "a" * 40, "b" * 40)
-        world.api.answers[f"/repos/{REPO}/pulls/1"] = ["not", "an", "object"]
-        self.assertEqual(kinds(world.audit()), [lg.KIND_UNREADABLE])
 
     def test_a_commit_missing_its_date_is_unreadable(self) -> None:
         world = World()
@@ -559,21 +1145,46 @@ class Unreadable(unittest.TestCase):
         good = World(PRIVATE)
         good.add_direct_commit("e" * 40)
         good.api.answers[f"/repos/{REPO}"] = lg.ApiError("GET repository answered HTTP 404")
+        good.api.answers[f"/repos/{PRIVATE}/activity"] = list(reversed(good.entries))
+        good.api.answers[f"/repos/{PRIVATE}/branches/main"] = {"commit": {"sha": good.head}}
         report = lg.audit_all(good.api, cfg(repos=f"{REPO} {PRIVATE}"), NOW)
         self.assertEqual([r.repo for r in report.repos], [REPO, PRIVATE])
-        self.assertEqual(sorted(e.kind for e in report.exceptions()), [lg.KIND_NO_PR, lg.KIND_UNREADABLE])
+        self.assertEqual(
+            sorted(e.kind for e in report.exceptions()), [lg.KIND_NO_PR, lg.KIND_UNREADABLE]
+        )
+
+    def test_a_rate_limit_that_outlasts_the_retries_ends_the_repository_with_one_record(
+        self,
+    ) -> None:
+        world = World()
+        world.add_merged_pull(1, "a" * 40, "b" * 40)
+        world.add_merged_pull(2, "c" * 40, "d" * 40)
+        world.api.answers[f"/repos/{REPO}/pulls/1"] = lg.RateLimitError(
+            "GET pulls is still rate limited after 3 waits"
+        )
+        report = world.audit()
+        (found,) = report.exceptions
+        self.assertEqual(found.kind, lg.KIND_UNREADABLE)
+        self.assertIn("reading stopped for this repository", found.description)
 
 
 class Output(unittest.TestCase):
     def report(self, world: World) -> lg.Report:
+        world.audit()
         return lg.audit_all(world.api, cfg(repos=world.repo), NOW)
 
     def test_a_clean_report_prints_what_was_looked_at(self) -> None:
         world = World()
         world.add_merged_pull(1, "a" * 40, "b" * 40)
         report = self.report(world)
-        self.assertEqual(lg.clean_line(report), "No exceptions in 1 commits, 1 pull requests, 0 deployments across 1 repos")
-        self.assertIn("No exceptions in 1 commits, 1 pull requests, 0 deployments across 1 repos.", lg.render_markdown(report))
+        self.assertEqual(
+            lg.clean_line(report),
+            "No exceptions in 1 commits, 1 pull requests, 0 deployments across 1 repos",
+        )
+        self.assertIn(
+            "No exceptions in 1 commits, 1 pull requests, 0 deployments across 1 repos.",
+            lg.render_markdown(report),
+        )
 
     def test_an_exception_report_has_a_table_row_and_no_clean_line(self) -> None:
         world = World()
@@ -584,7 +1195,16 @@ class Output(unittest.TestCase):
         self.assertNotIn("No exceptions in", text)
 
     def test_the_table_cannot_be_broken_by_a_pipe_or_a_backtick_or_a_newline(self) -> None:
-        exc = lg.Exc(REPO, lg.KIND_UNREADABLE, "", None, "a|b", "now", "https://x", "line one\nline `two` | three")
+        exc = lg.Exc(
+            REPO,
+            lg.KIND_UNREADABLE,
+            "",
+            None,
+            "a|b",
+            "now",
+            "https://x",
+            "line one\nline `two` | three",
+        )
         row = lg.render_table([exc])[2]
         self.assertEqual(row.count("\n"), 0)
         self.assertNotIn("`two`", row)
@@ -594,27 +1214,46 @@ class Output(unittest.TestCase):
         world = World()
         world.add_direct_commit("e" * 40)
         blob = lg.report_json(self.report(world))
-        self.assertEqual(blob["totals"], {"repos": 1, "commits": 1, "pull_requests": 0, "deployments": 0, "exceptions": 1})
+        self.assertEqual(
+            blob["totals"],
+            {"repos": 1, "commits": 1, "pull_requests": 0, "deployments": 0, "exceptions": 1},
+        )
         listed = lg.as_list(blob["exceptions"])
         self.assertIsNotNone(listed)
         entry = lg.as_obj((listed or [None])[0])
         self.assertIsNotNone(entry)
-        self.assertEqual(sorted(entry or {}),["description", "kind", "pr", "repo", "sha", "url", "when", "who"])
+        self.assertEqual(
+            sorted(entry or {}), ["description", "kind", "pr", "repo", "sha", "url", "when", "who"]
+        )
 
 
 class Command(unittest.TestCase):
-    def args(self, directory: str, repos: str = REPO, summary: bool = True) -> argparse.Namespace:
+    def args(self, directory: str, repos: str = REPO) -> argparse.Namespace:
         return lg.build_parser().parse_args(
             [
-                "audit", "--repos", repos, "--window-hours", "26",
-                "--allowed-mergers", "agent-app[bot],owner-one", "--reviewer-login", "reviewer-app[bot]",
-                "--reviewer-id", "222", "--owners", "owner-one",
-                "--json-out", os.path.join(directory, "ledger.json"),
-                *(["--summary-out", os.path.join(directory, "summary.md")] if summary else []),
+                "audit",
+                "--repos",
+                repos,
+                "--window-hours",
+                "26",
+                "--allowed-mergers",
+                "agent-app[bot]",
+                "--reviewer-login",
+                "reviewer-app[bot]",
+                "--reviewer-id",
+                "222",
+                "--owners",
+                "owner-one",
+                "--json-out",
+                os.path.join(directory, "ledger.json"),
+                "--summary-out",
+                os.path.join(directory, "summary.md"),
             ]
         )
 
     def run_audit(self, world: World) -> tuple[int, str, str]:
+        world.api.answers[f"/repos/{world.repo}/activity"] = list(reversed(world.entries))
+        world.api.answers[f"/repos/{world.repo}/branches/main"] = {"commit": {"sha": world.head}}
         with tempfile.TemporaryDirectory() as directory:
             out = io.StringIO()
             with contextlib.redirect_stdout(out):
@@ -637,6 +1276,9 @@ class Command(unittest.TestCase):
         direct = World()
         direct.add_direct_commit("e" * 40)
         cases[lg.KIND_NO_PR] = direct
+        rewritten = World()
+        rewritten.add_activity("force_push", "e" * 40)
+        cases[lg.KIND_REWRITTEN] = rewritten
         unapproved = World()
         unapproved.add_merged_pull(1, "a" * 40, "b" * 40, reviews=[])
         cases[lg.KIND_UNAPPROVED] = unapproved
@@ -644,8 +1286,11 @@ class Command(unittest.TestCase):
         merger.add_merged_pull(1, "a" * 40, "b" * 40, merged_by=STRANGER)
         cases[lg.KIND_MERGER] = merger
         red = World()
-        red.add_merged_pull(1, "a" * 40, "b" * 40, check_runs=[{"name": "x", "conclusion": "failure"}])
+        red.add_merged_pull(1, "a" * 40, "b" * 40, check_runs=[check_run("x", "failure")])
         cases[lg.KIND_RED] = red
+        bare = World()
+        bare.add_merged_pull(1, "a" * 40, "b" * 40, check_runs=[])
+        cases[lg.KIND_NO_CHECKS] = bare
         unread = World()
         unread.api.answers[f"/repos/{REPO}"] = lg.ApiError("GET repository answered HTTP 403")
         cases[lg.KIND_UNREADABLE] = unread
@@ -660,84 +1305,187 @@ class Command(unittest.TestCase):
         stderr = io.StringIO()
         with contextlib.redirect_stderr(stderr), mock.patch.dict(os.environ, {}, clear=True):
             code = lg.main(
-                ["audit", "--repos", REPO, "--reviewer-login", "r[bot]", "--reviewer-id", "1", "--json-out", os.devnull]
+                [
+                    "audit",
+                    "--repos",
+                    REPO,
+                    "--reviewer-login",
+                    "r[bot]",
+                    "--reviewer-id",
+                    "1",
+                    "--json-out",
+                    os.devnull,
+                ]
             )
         self.assertEqual(code, 2)
         self.assertIn("REFUSED", stderr.getvalue())
 
     def test_the_config_refuses_each_malformed_input(self) -> None:
         good = {
-            "repos": REPO, "window_hours": "26", "allowed_mergers": "a", "merger_bot_ids": "",
-            "reviewer_login": "r[bot]", "reviewer_id": "2", "owners": "o", "deploy_workflows": "{}",
+            "repos": REPO,
+            "window_hours": "26",
+            "allowed_mergers": "a",
+            "allowed_merger_ids": "",
+            "reviewer_login": "r[bot]",
+            "reviewer_id": "2",
+            "owners": "o",
+            "owner_ids": "",
+            "deploy_workflows": "{}",
+            "gated_environments": "{}",
         }
         bad = [
-            ("repos", "not a repo name!"), ("repos", ""), ("window_hours", "0"), ("window_hours", "abc"),
-            ("window_hours", "100000"), ("merger_bot_ids", "x"), ("reviewer_id", "0"),
-            ("reviewer_id", "x"), ("reviewer_login", ""),
+            ("repos", "not a repo name!"),
+            ("repos", ""),
+            ("window_hours", "0"),
+            ("window_hours", "abc"),
+            ("window_hours", "100000"),
+            ("allowed_merger_ids", "x"),
+            ("owner_ids", "1,x"),
+            ("reviewer_id", "0"),
+            ("reviewer_id", "x"),
+            ("reviewer_login", ""),
             ("deploy_workflows", json.dumps({"other/repo": ["a.yml"]})),
+            ("gated_environments", json.dumps({"other/repo": ["prod"]})),
+            ("gated_environments", json.dumps({REPO: ["../prod"]})),
         ]
         for field_name, value in bad:
             with self.subTest(field=field_name, value=value), self.assertRaises(lg.ConfigError):
                 lg.parse_config(**{**good, field_name: value})
-        for text in ('["a.yml"]', "nonsense", json.dumps({REPO: ["../x.yml"]}), json.dumps({REPO: "a.yml"})):
+        for text in (
+            '["a.yml"]',
+            "nonsense",
+            json.dumps({REPO: ["../x.yml"]}),
+            json.dumps({REPO: "a.yml"}),
+        ):
             with self.subTest(deploy=text), self.assertRaises(lg.ConfigError):
                 lg.parse_config(**{**good, "deploy_workflows": text})
 
 
 class Issue(unittest.TestCase):
+    COUNTS = "No exceptions in 1 commits, 0 pull requests, 0 deployments across 1 repos"
+
     def exceptions(self) -> list[lg.Exc]:
         return [lg.Exc(REPO, lg.KIND_NO_PR, "e" * 40, None, "owner-one", "t", "https://x/c", "d")]
 
-    def test_the_title_and_the_marker(self) -> None:
+    def mine(self, number: int = 41, title: str = "Ledger: 1 exception(s) on 2026-12-06") -> Json:
+        return {"number": number, "title": title, "body": lg.issue_marker("o/r") + "\nold"}
+
+    def test_the_title_and_the_markers(self) -> None:
         self.assertEqual(lg.issue_title(3, "2026-12-07"), "Ledger: 3 exception(s) on 2026-12-07")
-        self.assertEqual(lg.issue_marker("o/r", "2026-12-07"), "<!-- ledger-run: o/r 2026-12-07 -->")
+        self.assertEqual(lg.issue_marker("o/r"), "<!-- ledger-caller: o/r -->")
+        self.assertEqual(lg.night_marker("2026-12-07"), "<!-- ledger-night: 2026-12-07 -->")
 
     def test_with_none_open_it_opens_one_in_the_workspace_repo_only(self) -> None:
         api = FakeApi()
-        api.answers["/search/issues"] = {"items": []}
-        result = lg.upsert_issue(api, "o/r", "2026-12-07", "https://run", self.exceptions(), "No exceptions in 1 commits, 0 pull requests, 0 deployments across 1 repos")
+        api.answers[f"/repos/{lg.ISSUE_REPO}/issues"] = []
+        result = lg.upsert_issue(
+            api, "o/r", "2026-12-07", "https://run", self.exceptions(), self.COUNTS
+        )
         self.assertEqual(result, "opened branchLeft/workspace#900")
         self.assertIn(("POST", "/repos/branchLeft/workspace/issues"), api.calls)
+        self.assertFalse(any("/comments" in p for _, p in api.calls))
 
-    def test_with_one_open_for_this_caller_and_day_it_updates_that_one(self) -> None:
+    def test_with_one_open_for_this_caller_it_updates_that_one_and_adds_a_comment_for_the_night(
+        self,
+    ) -> None:
         api = FakeApi()
-        marker = lg.issue_marker("o/r", "2026-12-07")
-        api.answers["/search/issues"] = {
-            "items": [
-                {"number": 40, "title": "Ledger: 1 exception(s) on 2026-12-07", "body": "other " + lg.issue_marker("x/y", "2026-12-07")},
-                {"number": 41, "title": "Ledger: 1 exception(s) on 2026-12-07", "body": marker},
-            ]
+        other = {
+            "number": 40,
+            "title": "Ledger: 1 exception(s) on 2026-12-06",
+            "body": lg.issue_marker("x/y"),
         }
-        result = lg.upsert_issue(api, "o/r", "2026-12-07", "https://run", self.exceptions(), "No exceptions in 1 commits, 0 pull requests, 0 deployments across 1 repos")
-        self.assertEqual(result, "updated branchLeft/workspace#41")
+        api.answers[f"/repos/{lg.ISSUE_REPO}/issues"] = [other, self.mine()]
+        api.answers[f"/repos/{lg.ISSUE_REPO}/issues/41/comments"] = [
+            {"id": 5, "body": lg.night_marker("2026-12-06")}
+        ]
+        result = lg.upsert_issue(
+            api, "o/r", "2026-12-07", "https://run", self.exceptions(), self.COUNTS
+        )
+        self.assertEqual(result, "updated branchLeft/workspace#41 and commented for 2026-12-07")
         self.assertIn(("PATCH", "/repos/branchLeft/workspace/issues/41"), api.calls)
+        self.assertIn(("POST", "/repos/branchLeft/workspace/issues/41/comments"), api.calls)
+        self.assertNotIn(("POST", "/repos/branchLeft/workspace/issues"), api.calls)
+
+    def test_a_second_run_on_the_same_night_edits_that_nights_comment(self) -> None:
+        api = FakeApi()
+        api.answers[f"/repos/{lg.ISSUE_REPO}/issues"] = [self.mine()]
+        api.answers[f"/repos/{lg.ISSUE_REPO}/issues/41/comments"] = [
+            {"id": 5, "body": lg.night_marker("2026-12-07") + "\nold"}
+        ]
+        result = lg.upsert_issue(
+            api, "o/r", "2026-12-07", "https://run", self.exceptions(), self.COUNTS
+        )
+        self.assertIn("its comment for 2026-12-07", result)
+        self.assertIn(("PATCH", "/repos/branchLeft/workspace/issues/comments/5"), api.calls)
         self.assertFalse(any(m == "POST" for m, _ in api.calls))
+
+    def test_the_issue_is_found_by_title_prefix_and_marker_line_and_a_pull_request_is_not_one(
+        self,
+    ) -> None:
+        api = FakeApi()
+        pull = {**self.mine(7), "pull_request": {"url": "x"}}
+        wrong_title = self.mine(8, title="Something else")
+        embedded = {
+            "number": 9,
+            "title": "Ledger: 1 exception(s) on d",
+            "body": "quote " + lg.issue_marker("o/r"),
+        }
+        api.answers[f"/repos/{lg.ISSUE_REPO}/issues"] = [pull, wrong_title, embedded]
+        self.assertIsNone(lg.find_open_issue(api, "o/r"))
+        api.answers[f"/repos/{lg.ISSUE_REPO}/issues"] = [pull, wrong_title, embedded, self.mine(10)]
+        self.assertEqual(lg.find_open_issue(api, "o/r"), 10)
+
+    def test_the_search_index_is_never_used(self) -> None:
+        api = FakeApi()
+        api.answers[f"/repos/{lg.ISSUE_REPO}/issues"] = []
+        lg.upsert_issue(api, "o/r", "2026-12-07", "https://run", self.exceptions(), self.COUNTS)
+        self.assertFalse(any("search" in p for _, p in api.calls))
 
     def test_no_write_ever_names_another_repository(self) -> None:
         api = FakeApi()
-        api.answers["/search/issues"] = {"items": []}
-        lg.upsert_issue(api, "o/r", "2026-12-07", "https://run", self.exceptions(), "x")
+        api.answers[f"/repos/{lg.ISSUE_REPO}/issues"] = [self.mine()]
+        api.answers[f"/repos/{lg.ISSUE_REPO}/issues/41/comments"] = []
+        lg.upsert_issue(api, "o/r", "2026-12-07", "https://run", self.exceptions(), self.COUNTS)
         writes = [p for m, p in api.calls if m != "GET"]
-        self.assertEqual(writes, ["/repos/branchLeft/workspace/issues"])
+        self.assertTrue(writes)
+        self.assertTrue(all(p.startswith("/repos/branchLeft/workspace/issues") for p in writes))
         self.assertEqual(lg.ISSUE_REPO, "branchLeft/workspace")
 
-    def test_an_unreadable_search_is_an_error_not_a_second_issue(self) -> None:
+    def test_an_unreadable_issue_list_is_an_error_not_a_second_issue(self) -> None:
         api = FakeApi()
-        api.answers["/search/issues"] = ["unexpected"]
+        api.answers[f"/repos/{lg.ISSUE_REPO}/issues"] = lg.ApiError("GET issues answered HTTP 500")
         with self.assertRaises(lg.ApiError):
-            lg.upsert_issue(api, "o/r", "2026-12-07", "https://run", self.exceptions(), "x")
+            lg.upsert_issue(api, "o/r", "2026-12-07", "https://run", self.exceptions(), self.COUNTS)
 
-    def test_a_clean_report_opens_no_issue(self) -> None:
+    def write_report(self, directory: str, world: World) -> Path:
+        world.api.answers[f"/repos/{world.repo}/activity"] = list(reversed(world.entries))
+        world.api.answers[f"/repos/{world.repo}/branches/main"] = {"commit": {"sha": world.head}}
+        report = lg.audit_all(world.api, cfg(repos=world.repo), NOW)
+        path = Path(directory, "ledger.json")
+        path.write_text(json.dumps(lg.report_json(report)), encoding="utf-8")
+        return path
+
+    def issue_args(self, path: Path) -> argparse.Namespace:
+        return lg.build_parser().parse_args(
+            [
+                "issue",
+                "--report",
+                str(path),
+                "--caller-repo",
+                "o/r",
+                "--run-url",
+                "https://run",
+                "--day",
+                "2026-12-07",
+            ]
+        )
+
+    def test_a_clean_night_writes_nothing(self) -> None:
         world = World()
         world.add_merged_pull(1, "a" * 40, "b" * 40)
-        report = lg.audit_all(world.api, cfg(), NOW)
         with tempfile.TemporaryDirectory() as directory:
-            path = Path(directory, "ledger.json")
-            path.write_text(json.dumps(lg.report_json(report)), encoding="utf-8")
+            args = self.issue_args(self.write_report(directory, world))
             api = FakeApi()
-            args = lg.build_parser().parse_args(
-                ["issue", "--report", str(path), "--caller-repo", "o/r", "--run-url", "https://run", "--day", "2026-12-07"]
-            )
             with contextlib.redirect_stdout(io.StringIO()):
                 self.assertEqual(lg.run_issue(args, api), 0)
         self.assertEqual(api.calls, [])
@@ -745,15 +1493,10 @@ class Issue(unittest.TestCase):
     def test_a_report_with_exceptions_round_trips_into_the_issue(self) -> None:
         world = World()
         world.add_direct_commit("e" * 40)
-        report = lg.audit_all(world.api, cfg(), NOW)
         with tempfile.TemporaryDirectory() as directory:
-            path = Path(directory, "ledger.json")
-            path.write_text(json.dumps(lg.report_json(report)), encoding="utf-8")
+            args = self.issue_args(self.write_report(directory, world))
             api = FakeApi()
-            api.answers["/search/issues"] = {"items": []}
-            args = lg.build_parser().parse_args(
-                ["issue", "--report", str(path), "--caller-repo", "o/r", "--run-url", "https://run", "--day", "2026-12-07"]
-            )
+            api.answers[f"/repos/{lg.ISSUE_REPO}/issues"] = []
             with contextlib.redirect_stdout(io.StringIO()):
                 self.assertEqual(lg.run_issue(args, api), 0)
         self.assertIn(("POST", "/repos/branchLeft/workspace/issues"), api.calls)
@@ -765,15 +1508,18 @@ class Issue(unittest.TestCase):
 
 class _Handler(BaseHTTPRequestHandler):
     log: ClassVar[list[tuple[str, str, str]]] = []
-    plan: ClassVar[dict[str, tuple[int, dict[str, str], str]]] = {}
+    plan: ClassVar[dict[str, list[tuple[int, dict[str, str], str]]]] = {}
 
     def _respond(self) -> None:
         _Handler.log.append((self.command, self.path, self.headers.get("Authorization", "")))
-        code, headers, body = _Handler.plan.get(self.path.split("?")[0], (404, {}, "{}"))
+        queue = _Handler.plan.get(self.path.split("?")[0], [(404, {}, "{}")])
+        code, headers, body = queue.pop(0) if len(queue) > 1 else queue[0]
         self.send_response(code)
+        port = str(cast(HTTPServer, self.server).server_port)
         for name, value in headers.items():
-            port = str(cast(HTTPServer, self.server).server_port)
-            self.send_header(name, value.replace("{base}", "http://127.0.0.1:" + port).replace("{port}", port))
+            self.send_header(
+                name, value.replace("{base}", "http://127.0.0.1:" + port).replace("{port}", port)
+            )
         self.end_headers()
         self.wfile.write(body.encode("utf-8"))
 
@@ -799,23 +1545,36 @@ class HttpClient(unittest.TestCase):
         self.server.shutdown()
         self.server.server_close()
 
+    def serve(self, path: str, code: int, body: str, headers: dict[str, str] | None = None) -> None:
+        _Handler.plan.setdefault(path, []).append((code, headers or {}, body))
+
     def test_a_get_sends_the_token_and_parses_json(self) -> None:
-        _Handler.plan["/x"] = (200, {}, '{"a": 1}')
+        self.serve("/x", 200, '{"a": 1}')
         self.assertEqual(self.api.get("/x"), {"a": 1})
         self.assertEqual(_Handler.log[0][2], "Bearer secret-token")
 
     def test_pages_follows_the_next_link_and_joins_the_lists(self) -> None:
-        _Handler.plan["/list"] = (200, {"Link": '<{base}/list2?page=2>; rel="next", <{base}/last>; rel="last"'}, "[1, 2]")
-        _Handler.plan["/list2"] = (200, {}, "[3]")
+        self.serve(
+            "/list",
+            200,
+            "[1, 2]",
+            {"Link": '<{base}/list2?page=2>; rel="next", <{base}/last>; rel="last"'},
+        )
+        self.serve("/list2", 200, "[3]")
         self.assertEqual(self.api.pages("/list?per_page=2"), [1, 2, 3])
 
     def test_pages_reads_a_list_held_under_a_key(self) -> None:
-        _Handler.plan["/runs"] = (200, {"Link": '<{base}/runs2>; rel="next"'}, '{"total_count": 3, "check_runs": [1, 2]}')
-        _Handler.plan["/runs2"] = (200, {}, '{"total_count": 3, "check_runs": [3]}')
+        self.serve(
+            "/runs",
+            200,
+            '{"total_count": 3, "check_runs": [1, 2]}',
+            {"Link": '<{base}/runs2>; rel="next"'},
+        )
+        self.serve("/runs2", 200, '{"total_count": 3, "check_runs": [3]}')
         self.assertEqual(self.api.pages("/runs", "check_runs"), [1, 2, 3])
 
     def test_a_wrong_shape_is_an_error(self) -> None:
-        _Handler.plan["/obj"] = (200, {}, '{"a": 1}')
+        self.serve("/obj", 200, '{"a": 1}')
         with self.assertRaises(lg.ApiError):
             self.api.pages("/obj")
         with self.assertRaises(lg.ApiError):
@@ -823,34 +1582,67 @@ class HttpClient(unittest.TestCase):
 
     def test_a_next_link_to_another_host_is_refused_and_the_token_is_not_sent(self) -> None:
         # Same server, another host name: a client that followed the link would reach it.
-        _Handler.plan["/list"] = (200, {"Link": '<http://localhost:{port}/steal>; rel="next"'}, "[1]")
-        _Handler.plan["/steal"] = (200, {}, "[2]")
+        self.serve("/list", 200, "[1]", {"Link": '<http://localhost:{port}/steal>; rel="next"'})
+        self.serve("/steal", 200, "[2]")
         with self.assertRaises(lg.ApiError):
             self.api.pages("/list")
         self.assertEqual(len(_Handler.log), 1)
 
     def test_a_redirect_is_refused_not_followed(self) -> None:
-        _Handler.plan["/moved"] = (301, {"Location": "{base}/elsewhere"}, "")
-        _Handler.plan["/elsewhere"] = (200, {}, "[]")
+        self.serve("/moved", 301, "", {"Location": "{base}/elsewhere"})
+        self.serve("/elsewhere", 200, "[]")
         with self.assertRaises(lg.ApiError):
             self.api.get("/moved")
         self.assertEqual([p for _, p, _ in _Handler.log], ["/moved"])
 
-    def test_a_404_and_a_403_are_errors(self) -> None:
-        _Handler.plan["/forbidden"] = (403, {}, "{}")
+    def test_a_404_and_a_permission_403_are_errors_and_the_403_is_not_retried(self) -> None:
+        self.serve("/forbidden", 403, "{}")
         for path in ("/missing", "/forbidden"):
             with self.subTest(path=path), self.assertRaises(lg.ApiError):
                 self.api.get(path)
+        self.assertEqual(self.sleeps, [])
+        self.assertEqual(len(_Handler.log), 2)
 
     def test_a_server_error_is_retried_then_an_error(self) -> None:
-        _Handler.plan["/flaky"] = (502, {}, "{}")
+        self.serve("/flaky", 502, "{}")
         with self.assertRaises(lg.ApiError):
             self.api.get("/flaky")
         self.assertEqual(len(_Handler.log), 3)
         self.assertEqual(len(self.sleeps), 2)
 
+    def test_a_429_waits_as_retry_after_says_and_then_succeeds(self) -> None:
+        self.serve("/limited", 429, "{}", {"Retry-After": "7"})
+        self.serve("/limited", 200, '{"ok": true}')
+        self.assertEqual(self.api.get("/limited"), {"ok": True})
+        self.assertEqual(self.sleeps, [7.0])
+
+    def test_a_403_with_retry_after_is_a_secondary_limit_and_is_waited_out(self) -> None:
+        self.serve("/limited", 403, "{}", {"Retry-After": "3"})
+        self.serve("/limited", 200, "[]")
+        self.assertEqual(self.api.get("/limited"), [])
+        self.assertEqual(self.sleeps, [3.0])
+
+    def test_a_403_with_the_budget_spent_is_waited_out(self) -> None:
+        self.serve("/limited", 403, "{}", {"X-RateLimit-Remaining": "0", "X-RateLimit-Reset": "1"})
+        self.serve("/limited", 200, "[]")
+        self.assertEqual(self.api.get("/limited"), [])
+        self.assertEqual(self.sleeps, [0.0])
+
+    def test_a_limit_that_never_lifts_is_a_bounded_number_of_waits_then_rate_limited(self) -> None:
+        self.serve("/limited", 429, "{}", {"Retry-After": "1"})
+        with self.assertRaises(lg.RateLimitError):
+            self.api.get("/limited")
+        self.assertEqual(len(self.sleeps), lg.RATE_RETRIES)
+        self.assertEqual(len(_Handler.log), lg.RATE_RETRIES + 1)
+
+    def test_a_long_retry_after_is_capped(self) -> None:
+        self.serve("/limited", 429, "{}", {"Retry-After": "99999"})
+        self.serve("/limited", 200, "[]")
+        self.api.get("/limited")
+        self.assertEqual(self.sleeps, [lg.MAX_BACKOFF_SECONDS])
+
     def test_a_body_that_is_not_json_is_an_error(self) -> None:
-        _Handler.plan["/text"] = (200, {}, "not json")
+        self.serve("/text", 200, "not json")
         with self.assertRaises(lg.ApiError):
             self.api.get("/text")
 
@@ -860,12 +1652,12 @@ class HttpClient(unittest.TestCase):
             dead.get("/x")
 
     def test_a_listing_with_endless_pages_is_an_error_not_a_truncation(self) -> None:
-        _Handler.plan["/loop"] = (200, {"Link": '<{base}/loop>; rel="next"'}, "[1]")
+        self.serve("/loop", 200, "[1]", {"Link": '<{base}/loop>; rel="next"'})
         with self.assertRaises(lg.ApiError):
             self.api.pages("/loop")
 
     def test_send_posts_a_json_body(self) -> None:
-        _Handler.plan["/issues"] = (201, {}, '{"number": 5}')
+        self.serve("/issues", 201, '{"number": 5}')
         self.assertEqual(self.api.send("POST", "/issues", {"title": "t"}), {"number": 5})
         self.assertEqual(_Handler.log[0][0], "POST")
 

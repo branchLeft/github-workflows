@@ -1,17 +1,18 @@
 #!/usr/bin/env python3
 """The ledger: what reached each default branch, against what the delivery route produces.
 
-A detective control. It reads GitHub, which the actors it checks cannot rewrite,
-and reports every exception: a commit with no pull request, a merge without a
-qualifying approval at its final head, a merge by an account outside the allowed
-list, a merge with a red check, a deployment approved by an account outside the
-allowed list, and anything it could not read. It judges nothing about intent: a
-human decides what each record means.
+A detective control. It reads GitHub, which the actors it checks cannot rewrite, and reports
+every exception: a push with no pull request, a rewrite of the branch's history, a merge
+without a qualifying approval given before the merge, a merge by an account outside the allowed
+list, a merge with a red check or no check, a deployment with no approval or approved by an
+account outside the allowed list, and anything it could not read. It judges nothing about
+intent: a human decides what each record means.
 
-The rules are pure functions over fetched JSON; `HttpApi` is the only code that
-touches the network. `tools/ledger.md` states what it sees and what it cannot.
-Exit 0 means no exception and nothing unreadable, 1 means at least one record,
-2 means the call itself was wrong.
+The branch's activity feed is the primary source: it is written by GitHub, so it does not
+depend on commit dates. The commit list is a cross-check. The rules are pure functions over
+fetched JSON; `HttpApi` is the only code that touches the network. `tools/ledger.md` states
+what it sees and what it cannot. Exit 0 means no exception and nothing unreadable, 1 means at
+least one record, 2 means the call itself was wrong.
 """
 
 from __future__ import annotations
@@ -29,46 +30,78 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from email.message import Message
+from itertools import pairwise
 from typing import IO, NoReturn, Protocol, cast
 
 API = "https://api.github.com"
 # A workflow opens issues only in the workspace repo (standard CI-15), through a
 # credential scoped to it. The target is deliberately not an input.
 ISSUE_REPO = "branchLeft/workspace"
+ISSUE_TITLE_PREFIX = "Ledger: "
 
 KIND_NO_PR = "no-pull-request"
+KIND_REWRITTEN = "history-rewritten"
 KIND_UNAPPROVED = "unapproved-merge"
 KIND_MERGER = "unexpected-merger"
 KIND_RED = "red-at-merge"
+KIND_NO_CHECKS = "no-checks"
 KIND_DEPLOY = "deployment-by-unexpected-actor"
+KIND_NO_APPROVAL = "deployment-without-approval"
+KIND_OFF_BRANCH = "deployment-off-branch"
+KIND_UNGATED = "environment-ungated"
 KIND_UNREADABLE = "unreadable"
-KINDS = (KIND_NO_PR, KIND_UNAPPROVED, KIND_MERGER, KIND_RED, KIND_DEPLOY, KIND_UNREADABLE)
+KINDS = (
+    KIND_NO_PR,
+    KIND_REWRITTEN,
+    KIND_UNAPPROVED,
+    KIND_MERGER,
+    KIND_RED,
+    KIND_NO_CHECKS,
+    KIND_DEPLOY,
+    KIND_NO_APPROVAL,
+    KIND_OFF_BRANCH,
+    KIND_UNGATED,
+    KIND_UNREADABLE,
+)
 
-# A check run or status that ended in one of these is red. Neutral, skipped, stale and
-# success are not. A run that has not completed has no conclusion and is not red.
+# A check run that ended in one of these is red. Neutral, skipped, stale and success are not.
 RED_CONCLUSIONS = frozenset({"failure", "cancelled", "timed_out", "startup_failure"})
 RED_STATES = frozenset({"failure", "error"})
 # A review that changes where a reviewer stands. A comment does not.
 DECISIVE_REVIEW_STATES = frozenset({"APPROVED", "CHANGES_REQUESTED", "DISMISSED"})
 # Deployment status states that only appear once the gate has let the job start.
 STARTED_STATES = frozenset({"in_progress", "success", "inactive"})
-# Environment protection rules whose approver the approvals endpoint lists. Any other
-# rule type is read as one whose approver is hidden.
-LISTED_RULES = frozenset({"required_reviewers", "branch_policy", "wait_timer"})
+# Protection rules that are not an approval gate. Any other rule type is read as one.
+UNGATED_RULES = frozenset({"branch_policy", "wait_timer"})
+# The activity types of the feed, by what the ledger does with them.
+MERGE_ACTIVITY = frozenset({"pr_merge", "merge_queue_merge"})
+REWRITE_ACTIVITY = frozenset({"force_push", "branch_deletion", "branch_creation"})
+PUSH_ACTIVITY = "push"
 
 REPO_RE = re.compile(r"^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$")
 WORKFLOW_FILE_RE = re.compile(r"^[A-Za-z0-9._-]+\.ya?ml$")
+ENVIRONMENT_RE = re.compile(r"^[A-Za-z0-9._ -]{1,64}$")
+SHA_RE = re.compile(r"^[0-9a-f]{40}$")
 RUN_PATH_RE = re.compile(r"/actions/runs/(\d+)(?:/|$)")
 LINK_NEXT_RE = re.compile(r'<([^>]+)>\s*;\s*rel="next"')
 DAY_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 MAX_PAGES = 60
 SHORT = 7
 MAX_WINDOW_HOURS = 24 * 31
-SHOWN_RED = 5
+SHOWN = 5
+RATE_RETRIES = 3
+MAX_BACKOFF_SECONDS = 120.0
+DEFAULT_BACKOFF_SECONDS = 30.0
+# The activity feed takes a period, not a time: the smallest one that holds the window.
+PERIODS = ((24.0, "day"), (24.0 * 7, "week"), (24.0 * 30, "month"), (24.0 * 92, "quarter"))
 
 
 class ApiError(Exception):
     """A read that failed or answered something this tool cannot read. Never a pass."""
+
+
+class RateLimitError(ApiError):
+    """GitHub kept answering that a limit was hit after the bounded retries."""
 
 
 class ConfigError(Exception):
@@ -77,6 +110,10 @@ class ConfigError(Exception):
 
 def unreadable(message: str) -> NoReturn:
     raise ApiError(message)
+
+
+def rate_limited(message: str) -> NoReturn:
+    raise RateLimitError(message)
 
 
 def refuse(message: str) -> NoReturn:
@@ -113,9 +150,31 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
 _OPENER = urllib.request.build_opener(_NoRedirect())
 
 
+def backoff_seconds(headers: Message) -> float:
+    """How long GitHub asked us to wait: Retry-After, else the reset time, bounded."""
+    after = headers.get("Retry-After")
+    if after is not None and after.strip().isdigit():
+        return min(float(after.strip()), MAX_BACKOFF_SECONDS)
+    reset = headers.get("X-RateLimit-Reset")
+    if reset is not None and reset.strip().isdigit():
+        return max(0.0, min(float(reset.strip()) - time.time(), MAX_BACKOFF_SECONDS))
+    return DEFAULT_BACKOFF_SECONDS
+
+
+def is_rate_limit(code: int, headers: Message) -> bool:
+    """429, or a 403 that carries Retry-After or says the budget is spent. A 403 for a
+    missing permission is not a rate limit and is never retried."""
+    if code == 429:
+        return True
+    return code == 403 and (
+        headers.get("Retry-After") is not None or headers.get("X-RateLimit-Remaining") == "0"
+    )
+
+
 class HttpApi:
     """GitHub REST over urllib. Any failure is an ApiError, a redirect included, and the
-    token is neither printed nor sent to any URL outside the base."""
+    token is neither printed nor sent to any URL outside the base. A rate limit is waited
+    out as GitHub asks, a bounded number of times, and then is RateLimitError."""
 
     def __init__(
         self,
@@ -123,12 +182,14 @@ class HttpApi:
         base: str = API,
         timeout: float = 30.0,
         retries: int = 2,
+        rate_retries: int = RATE_RETRIES,
         sleep: Callable[[float], None] = time.sleep,
     ) -> None:
         self._token = token
         self._base = base.rstrip("/")
         self._timeout = timeout
         self._retries = retries
+        self._rate_retries = rate_retries
         self._sleep = sleep
 
     def _request(self, method: str, url: str, body: dict[str, object] | None) -> tuple[object, str]:
@@ -143,7 +204,9 @@ class HttpApi:
         if data is not None:
             headers["Content-Type"] = "application/json"
         label = method + " " + url[len(self._base) :].split("?", 1)[0]
-        for attempt in range(self._retries + 1):
+        server_tries = 0
+        limit_tries = 0
+        while True:
             request = urllib.request.Request(url, data=data, method=method, headers=headers)  # noqa: S310
             try:
                 with _OPENER.open(request, timeout=self._timeout) as response:
@@ -153,18 +216,25 @@ class HttpApi:
                     return parsed, link
             except urllib.error.HTTPError as error:
                 error.close()
-                if error.code >= 500 and attempt < self._retries:
-                    self._sleep(2.0 * (attempt + 1))
+                if is_rate_limit(error.code, error.headers):
+                    if limit_tries >= self._rate_retries:
+                        rate_limited(f"{label} is still rate limited after {limit_tries} waits")
+                    limit_tries += 1
+                    self._sleep(backoff_seconds(error.headers))
+                    continue
+                if error.code >= 500 and server_tries < self._retries:
+                    server_tries += 1
+                    self._sleep(2.0 * server_tries)
                     continue
                 unreadable(f"{label} answered HTTP {error.code}")
             except ValueError:
                 unreadable(f"{label} answered something that is not JSON")
             except OSError as error:
-                if attempt < self._retries:
-                    self._sleep(2.0 * (attempt + 1))
+                if server_tries < self._retries:
+                    server_tries += 1
+                    self._sleep(2.0 * server_tries)
                     continue
                 unreadable(f"{label} could not be read ({type(error).__name__})")
-        unreadable(f"{label} could not be read")
 
     def get(self, path: str) -> object:
         parsed, _ = self._request("GET", self._base + path, None)
@@ -222,6 +292,16 @@ def int_of(blob: dict[str, object] | None, key: str) -> int | None:
     return value if isinstance(value, int) and not isinstance(value, bool) else None
 
 
+def parse_time(text: str | None) -> datetime | None:
+    if text is None:
+        return None
+    try:
+        moment = datetime.fromisoformat(text)
+    except ValueError:
+        return None
+    return moment if moment.tzinfo is not None else moment.replace(tzinfo=UTC)
+
+
 def short(sha: str) -> str:
     return sha[:SHORT]
 
@@ -273,11 +353,44 @@ def read_commit(value: object) -> Commit:
 
 
 @dataclass(frozen=True)
+class Activity:
+    id: int
+    kind: str
+    before: str
+    after: str
+    when: str
+    moment: datetime
+    actor: Actor | None
+
+
+def read_activity(value: object) -> Activity:
+    blob = as_obj(value)
+    ident, kind = int_of(blob, "id"), text_of(blob, "activity_type")
+    before, after = text_of(blob, "before"), text_of(blob, "after")
+    when = text_of(blob, "timestamp")
+    moment = parse_time(when)
+    if (
+        blob is None
+        or ident is None
+        or kind is None
+        or before is None
+        or after is None
+        or when is None
+        or moment is None
+        or not SHA_RE.match(before)
+        or not SHA_RE.match(after)
+    ):
+        unreadable("an activity entry has no id, type, before, after or time")
+    return Activity(ident, kind, before, after, when, moment, read_actor(blob.get("actor")))
+
+
+@dataclass(frozen=True)
 class Pull:
     number: int
     url: str
     head_sha: str
     merged_at: str
+    merged: datetime
     merged_by: Actor | None
 
 
@@ -286,6 +399,7 @@ class Review:
     user: Actor | None
     state: str
     commit_id: str | None
+    submitted: datetime | None
 
 
 def read_review(value: object) -> Review:
@@ -293,7 +407,56 @@ def read_review(value: object) -> Review:
     state = text_of(blob, "state")
     if blob is None or state is None:
         unreadable("a review has no state")
-    return Review(read_actor(blob.get("user")), state, text_of(blob, "commit_id"))
+    return Review(
+        read_actor(blob.get("user")),
+        state,
+        text_of(blob, "commit_id"),
+        parse_time(text_of(blob, "submitted_at")),
+    )
+
+
+@dataclass(frozen=True)
+class CheckRun:
+    id: int
+    name: str
+    app: int | None
+    status: str
+    conclusion: str | None
+    started: datetime | None
+    completed: datetime | None
+
+
+def read_check_run(value: object) -> CheckRun:
+    blob = as_obj(value)
+    name, status, ident = text_of(blob, "name"), text_of(blob, "status"), int_of(blob, "id")
+    if blob is None or name is None or status is None or ident is None:
+        unreadable("a check run has no id, name or status")
+    return CheckRun(
+        ident,
+        name,
+        int_of(as_obj(blob.get("app")), "id"),
+        status,
+        text_of(blob, "conclusion"),
+        parse_time(text_of(blob, "started_at")),
+        parse_time(text_of(blob, "completed_at")),
+    )
+
+
+@dataclass(frozen=True)
+class StatusEntry:
+    id: int
+    context: str
+    state: str
+    created: datetime
+
+
+def read_status(value: object) -> StatusEntry:
+    blob = as_obj(value)
+    ident, context, state = int_of(blob, "id"), text_of(blob, "context"), text_of(blob, "state")
+    created = parse_time(text_of(blob, "created_at"))
+    if ident is None or context is None or state is None or created is None:
+        unreadable("a commit status has no id, context, state or time")
+    return StatusEntry(ident, context, state, created)
 
 
 @dataclass(frozen=True)
@@ -323,14 +486,21 @@ def read_pull(blob: object, number: int) -> Pull:
     if pull is None or sha is None or url is None or int_of(pull, "number") != number:
         unreadable(f"pull request #{number} answered a shape this tool cannot read")
     merged_at = text_of(pull, "merged_at")
-    if merged_at is None:
+    merged = parse_time(merged_at)
+    if merged_at is None or merged is None:
         unreadable(f"pull request #{number} has no merge time")
-    return Pull(number, url, sha, merged_at, read_actor(pull.get("merged_by")))
+    return Pull(number, url, sha, merged_at, merged, read_actor(pull.get("merged_by")))
 
 
-def merged_into(blob: object, branch: str) -> int | None:
-    """The number of a merged pull request into `branch`, from an associated-pull list entry.
-    An open or closed-unmerged pull request, or one into another branch, is not a route."""
+@dataclass(frozen=True)
+class Associated:
+    number: int
+    merge_commit: str | None
+
+
+def read_associated(blob: object, branch: str) -> Associated | None:
+    """A merged pull request into `branch`, from an associated-pull list entry. An open or
+    closed-unmerged pull request, or one into another branch, is not a route."""
     entry = as_obj(blob)
     number = int_of(entry, "number")
     if entry is None or number is None:
@@ -338,7 +508,46 @@ def merged_into(blob: object, branch: str) -> int | None:
     base = as_obj(entry.get("base"))
     if text_of(entry, "merged_at") is None or text_of(base, "ref") != branch:
         return None
-    return number
+    return Associated(number, text_of(entry, "merge_commit_sha"))
+
+
+@dataclass(frozen=True)
+class Gating:
+    gated: bool
+    reason: str
+    admin_bypass: bool | None
+
+
+def read_gating(environment: object, custom: object) -> Gating:
+    """Whether an environment waits for an approval, from BOTH reads: its protection rules,
+    and its custom deployment protection rules, which appear only at their own endpoint."""
+    blob = as_obj(environment)
+    rules = as_list(blob.get("protection_rules")) if blob is not None else None
+    holder = as_obj(custom)
+    customs = (
+        as_list(holder.get("custom_deployment_protection_rules")) if holder is not None else None
+    )
+    if blob is None or rules is None or customs is None:
+        unreadable("an environment answered a shape this tool cannot read")
+    bypass_raw = blob.get("can_admins_bypass")
+    bypass = bypass_raw if isinstance(bypass_raw, bool) else None
+    reasons: list[str] = []
+    for rule in rules:
+        kind = text_of(as_obj(rule), "type")
+        if kind is None:
+            unreadable("a protection rule has no type")
+        if kind == "required_reviewers":
+            reasons.append("required reviewers")
+        elif kind not in UNGATED_RULES:
+            reasons.append(f"a rule of type {clean(kind, 40)}")
+    for entry in customs:
+        custom_rule = as_obj(entry)
+        enabled = custom_rule.get("enabled") if custom_rule is not None else None
+        if not isinstance(enabled, bool):
+            unreadable("a custom protection rule has no enabled flag")
+        if enabled:
+            reasons.append("a custom protection rule")
+    return Gating(bool(reasons), ", ".join(reasons), bypass)
 
 
 # --- configuration -----------------------------------------------------------------
@@ -349,49 +558,60 @@ class Config:
     repos: tuple[str, ...]
     window_hours: float
     allowed_mergers: frozenset[str]
-    merger_bot_ids: frozenset[int]
+    merger_ids: frozenset[int]
     reviewer_login: str
     reviewer_id: int
     owners: frozenset[str]
+    owner_ids: frozenset[int]
     deploy_workflows: dict[str, tuple[str, ...]] = field(default_factory=dict)
-
-    def approver_logins(self) -> frozenset[str]:
-        return self.allowed_mergers | self.owners | {self.reviewer_login.casefold()}
+    gated_environments: dict[str, tuple[str, ...]] = field(default_factory=dict)
 
 
 def split_list(text: str) -> list[str]:
     return [part for part in re.split(r"[,\s]+", text) if part]
 
 
-def parse_deploy_workflows(text: str, repos: Sequence[str]) -> dict[str, tuple[str, ...]]:
+def parse_ids(text: str, what: str) -> frozenset[int]:
+    parts = split_list(text)
+    if not all(part.isdigit() for part in parts):
+        refuse(f"{what} must be numeric user ids")
+    return frozenset(int(part) for part in parts)
+
+
+def parse_repo_map(
+    text: str, repos: Sequence[str], what: str, item_re: re.Pattern[str]
+) -> dict[str, tuple[str, ...]]:
     try:
         decoded: object = json.loads(text or "{}")
     except ValueError:
-        refuse("the deploy workflows are not JSON")
+        refuse(f"{what} is not JSON")
     mapping = as_obj(decoded)
     if mapping is None:
-        refuse("the deploy workflows must be a JSON object of repository to file names")
-    deploy: dict[str, tuple[str, ...]] = {}
-    for repo, files in mapping.items():
-        names = as_list(files)
-        if repo not in repos or names is None:
-            refuse("a deploy workflow entry is not a listed repository with a list of files")
-        for entry in names:
-            if not isinstance(entry, str) or not WORKFLOW_FILE_RE.match(entry):
-                refuse("a deploy workflow is not a workflow file name")
-        deploy[repo] = tuple(cast("list[str]", names))
-    return deploy
+        refuse(f"{what} must be a JSON object of repository to a list of names")
+    found: dict[str, tuple[str, ...]] = {}
+    for repo, names in mapping.items():
+        listed = as_list(names)
+        if repo not in repos or listed is None:
+            refuse(f"{what} has an entry that is not a listed repository with a list of names")
+        for entry in listed:
+            if not isinstance(entry, str) or not item_re.match(entry):
+                refuse(f"{what} has a name that is not valid")
+        found[repo] = tuple(cast("list[str]", listed))
+    return found
 
 
 def parse_config(
+    *,
     repos: str,
-    window_hours: str,
-    allowed_mergers: str,
-    merger_bot_ids: str,
     reviewer_login: str,
     reviewer_id: str,
-    owners: str,
-    deploy_workflows: str,
+    window_hours: str = "26",
+    allowed_mergers: str = "",
+    allowed_merger_ids: str = "",
+    owners: str = "",
+    owner_ids: str = "",
+    deploy_workflows: str = "{}",
+    gated_environments: str = "{}",
 ) -> Config:
     repo_list = split_list(repos)
     if not repo_list:
@@ -404,20 +624,23 @@ def parse_config(
         refuse("the window is not a number of hours")
     if not 0 < hours <= MAX_WINDOW_HOURS:
         refuse(f"the window must be more than 0 and at most {MAX_WINDOW_HOURS} hours")
-    bot_ids = split_list(merger_bot_ids)
-    if not all(part.isdigit() for part in bot_ids):
-        refuse("a merger bot id is not a number")
     if not reviewer_login or not reviewer_id.isdigit() or int(reviewer_id) <= 0:
         refuse("the reviewer bot needs a login and a numeric user id")
     return Config(
         repos=tuple(repo_list),
         window_hours=hours,
         allowed_mergers=frozenset(n.casefold() for n in split_list(allowed_mergers)),
-        merger_bot_ids=frozenset(int(i) for i in bot_ids),
+        merger_ids=parse_ids(allowed_merger_ids, "the allowed merger ids"),
         reviewer_login=reviewer_login,
         reviewer_id=int(reviewer_id),
         owners=frozenset(n.casefold() for n in split_list(owners)),
-        deploy_workflows=parse_deploy_workflows(deploy_workflows, repo_list),
+        owner_ids=parse_ids(owner_ids, "the owner ids"),
+        deploy_workflows=parse_repo_map(
+            deploy_workflows, repo_list, "the deploy workflows", WORKFLOW_FILE_RE
+        ),
+        gated_environments=parse_repo_map(
+            gated_environments, repo_list, "the gated environments", ENVIRONMENT_RE
+        ),
     )
 
 
@@ -452,6 +675,7 @@ class Exc:
 class RepoReport:
     repo: str
     default_branch: str = ""
+    activity: int = 0
     commits: int = 0
     pulls: int = 0
     deployments: int = 0
@@ -482,52 +706,64 @@ def stamp(moment: datetime) -> str:
     return moment.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
+def period_for(hours: float) -> str:
+    for limit, name in PERIODS:
+        if hours <= limit:
+            return name
+    return "year"
+
+
 # --- the rules: pure functions over parsed JSON ------------------------------------
 
 
-def bot_matches(actor: Actor, cfg: Config) -> bool:
-    return actor.type == "Bot" and (not cfg.merger_bot_ids or actor.id in cfg.merger_bot_ids)
+def identity_allowed(actor: Actor | None, logins: frozenset[str], ids: frozenset[int]) -> bool:
+    """A login on the list, with the type GitHub gives it (a login ending in [bot] is a Bot,
+    any other is a User), and, when ids are listed, one of those numeric ids."""
+    if actor is None or actor.login.casefold() not in logins:
+        return False
+    wanted = "Bot" if actor.login.endswith("[bot]") else "User"
+    return actor.type == wanted and (not ids or actor.id in ids)
 
 
 def merger_allowed(actor: Actor | None, cfg: Config) -> bool:
-    """A bot login is accepted only as a Bot, and by id when ids are configured: a user
-    cannot take a login with brackets, but the type and id are what GitHub assigns."""
-    if actor is None or actor.login.casefold() not in cfg.allowed_mergers:
-        return False
-    if actor.login.endswith("[bot]"):
-        return bot_matches(actor, cfg)
-    return actor.type == "User"
+    return identity_allowed(actor, cfg.allowed_mergers, cfg.merger_ids) or identity_allowed(
+        actor, cfg.owners, cfg.owner_ids
+    )
+
+
+def is_reviewer_bot(actor: Actor, cfg: Config) -> bool:
+    return actor.type == "Bot" and actor.login == cfg.reviewer_login and actor.id == cfg.reviewer_id
 
 
 def approver_allowed(actor: Actor | None, cfg: Config) -> bool:
-    """Who may approve a deployment: the allowed mergers, the owners and the reviewer bot."""
-    if actor is None:
-        return False
-    if actor.login == cfg.reviewer_login:
-        return actor.type == "Bot" and actor.id == cfg.reviewer_id
-    if actor.login.casefold() not in cfg.approver_logins():
-        return False
-    if actor.login.endswith("[bot]"):
-        return bot_matches(actor, cfg)
-    return actor.type == "User"
+    """Who may approve a deployment: the reviewer bot, the allowed mergers and the owners."""
+    if actor is not None and is_reviewer_bot(actor, cfg):
+        return True
+    return merger_allowed(actor, cfg)
 
 
 def is_qualifying_reviewer(actor: Actor, cfg: Config) -> bool:
     """The reviewer bot, by login, id and type, or an owner account."""
     if actor.login.endswith("[bot]"):
-        return (
-            actor.type == "Bot" and actor.login == cfg.reviewer_login and actor.id == cfg.reviewer_id
-        )
-    return actor.type == "User" and actor.login.casefold() in cfg.owners
+        return is_reviewer_bot(actor, cfg)
+    return identity_allowed(actor, cfg.owners, cfg.owner_ids)
 
 
-def has_qualifying_approval(reviews: Sequence[Review], head_sha: str, cfg: Config) -> bool:
-    """True when a qualifying reviewer's latest decisive review is an approval of exactly
-    the final head. A later change request or a dismissal withdraws an approval, and an
-    approval of an earlier head is not one of this head."""
+def has_qualifying_approval(
+    reviews: Sequence[Review], head_sha: str, merged: datetime, cfg: Config
+) -> bool:
+    """True when a qualifying reviewer's latest decisive review, given no later than the merge,
+    is an approval of exactly the final head. A later change request or a dismissal withdraws an
+    approval, an approval of an earlier head is not one of this head, and an approval after the
+    merge approves nothing that was merged."""
     latest: dict[int, Review] = {}
     for review in reviews:
-        if review.user is None or review.state not in DECISIVE_REVIEW_STATES:
+        if (
+            review.user is None
+            or review.state not in DECISIVE_REVIEW_STATES
+            or review.submitted is None
+            or review.submitted > merged
+        ):
             continue
         latest[review.user.id] = review
     return any(
@@ -539,33 +775,51 @@ def has_qualifying_approval(reviews: Sequence[Review], head_sha: str, cfg: Confi
     )
 
 
-def failing_check_runs(runs: Sequence[object]) -> list[str]:
-    names: list[str] = []
-    for entry in runs:
-        blob = as_obj(entry)
-        name = text_of(blob, "name")
-        if blob is None or name is None:
-            unreadable("a check run has no name")
-        conclusion = blob.get("conclusion")
-        if isinstance(conclusion, str) and conclusion in RED_CONCLUSIONS:
-            names.append(name)
-    return names
+@dataclass(frozen=True)
+class CheckState:
+    red: list[str]
+    considered: int
 
 
-def failing_statuses(combined: object) -> list[str]:
-    blob = as_obj(combined)
-    state = text_of(blob, "state")
-    if blob is None or state is None:
-        unreadable("the combined status has no state")
-    if state not in RED_STATES:
-        return []
-    names: list[str] = []
-    for entry in as_list(blob.get("statuses")) or []:
-        item = as_obj(entry)
-        context = text_of(item, "context")
-        if context is not None and text_of(item, "state") in RED_STATES:
-            names.append(context)
-    return names or ["(a commit status)"]
+def judge_check_runs(runs: Sequence[CheckRun], merged: datetime) -> CheckState:
+    """The state of each check as of the merge. Per check (name and app) the latest attempt that
+    started no later than the merge counts; a later re-run cannot hide it. A check that had not
+    completed by the merge is red, and so is one that ended in a failing conclusion."""
+    latest: dict[tuple[str, int | None], CheckRun] = {}
+    epoch = datetime.min.replace(tzinfo=UTC)
+    for run in runs:
+        if run.started is not None and run.started > merged:
+            continue
+        key = (run.name, run.app)
+        held = latest.get(key)
+        if held is None or (run.started or epoch, run.id) > (held.started or epoch, held.id):
+            latest[key] = run
+    red: list[str] = []
+    for run in latest.values():
+        unfinished = run.status != "completed" or run.completed is None or run.completed > merged
+        if unfinished:
+            red.append(f"{run.name} (not finished at merge)")
+        elif run.conclusion in RED_CONCLUSIONS:
+            red.append(f"{run.name} ({run.conclusion})")
+    return CheckState(red, len(latest))
+
+
+def judge_statuses(entries: Sequence[StatusEntry], merged: datetime) -> CheckState:
+    """The same for commit statuses: the latest per context no later than the merge. A pending
+    status at the merge is red. A context whose only statuses came after the merge counts only if
+    one of them failed."""
+    before: dict[str, StatusEntry] = {}
+    after_red: set[str] = set()
+    for entry in entries:
+        if entry.created <= merged:
+            held = before.get(entry.context)
+            if held is None or (entry.created, entry.id) > (held.created, held.id):
+                before[entry.context] = entry
+        elif entry.state in RED_STATES:
+            after_red.add(entry.context)
+    red = [f"{c} ({e.state})" for c, e in before.items() if e.state != "success"]
+    red += [f"{c} (failed after merge)" for c in sorted(after_red) if c not in before]
+    return CheckState(red, len(before))
 
 
 def commit_exception(repo: str, branch: str, commit: Commit) -> Exc:
@@ -581,16 +835,74 @@ def commit_exception(repo: str, branch: str, commit: Commit) -> Exc:
         when=commit.date,
         url=commit.url,
         description=(
-            f"Commit {short(commit.sha)} on {branch} has no merged pull request; "
-            f"author {author}, committer {committer}, verified {verified}."
+            f"Commit {short(commit.sha)} on {branch} has no merged pull request and no push in the "
+            f"activity feed; author {author}, committer {committer}, verified {verified}."
         ),
     )
 
 
+def actor_name(actor: Actor | None) -> str:
+    return actor.login if actor is not None else "unknown"
+
+
+def push_exception(
+    repo: str, branch: str, entry: Activity, commits: Sequence[Commit] | None
+) -> Exc:
+    """A direct push is a record naming the actor and the commits the push brought."""
+    text = f"Direct push to {branch} by {actor_name(entry.actor)}: {short(entry.before)}..{short(entry.after)}, no pull request."
+    if commits is None:
+        text += " The commits could not be listed."
+    elif not commits:
+        text += " No new commits (the branch moved to an existing commit)."
+    else:
+        shas = ", ".join(short(c.sha) for c in commits[:SHOWN])
+        more = f" and {len(commits) - SHOWN} more" if len(commits) > SHOWN else ""
+        authors = ", ".join(sorted({c.author or "no GitHub account" for c in commits}))
+        committers = ", ".join(sorted({c.committer or "no GitHub account" for c in commits}))
+        verified = sum(1 for c in commits if c.verified)
+        text += (
+            f" {len(commits)} commit(s): {shas}{more}; authors {authors}; "
+            f"committers {committers}; {verified} of {len(commits)} verified."
+        )
+    return Exc(
+        repo,
+        KIND_NO_PR,
+        entry.after,
+        None,
+        actor_name(entry.actor),
+        entry.when,
+        f"https://github.com/{repo}/commit/{entry.after}",
+        text,
+    )
+
+
+def rewrite_exception(repo: str, branch: str, entry: Activity) -> Exc:
+    what = {
+        "force_push": f"Force push to {branch}: the head moved from {short(entry.before)} to {short(entry.after)}",
+        "branch_deletion": f"The branch {branch} was deleted (it was at {short(entry.before)})",
+        "branch_creation": f"The branch {branch} was created (at {short(entry.after)})",
+    }[entry.kind]
+    return Exc(
+        repo,
+        KIND_REWRITTEN,
+        entry.after,
+        None,
+        actor_name(entry.actor),
+        entry.when,
+        f"https://github.com/{repo}/commit/{entry.after}",
+        f"{what} by {actor_name(entry.actor)}; history may have changed.",
+    )
+
+
 def pull_exceptions(
-    repo: str, pull: Pull, reviews: Sequence[Review], red_names: Sequence[str], cfg: Config
+    repo: str,
+    pull: Pull,
+    reviews: Sequence[Review],
+    checks: CheckState,
+    statuses: CheckState,
+    cfg: Config,
 ) -> list[Exc]:
-    who = pull.merged_by.login if pull.merged_by is not None else "unknown"
+    who = actor_name(pull.merged_by)
     found: list[Exc] = []
 
     def record(kind: str, description: str) -> None:
@@ -604,19 +916,26 @@ def pull_exceptions(
             KIND_MERGER,
             f"PR #{pull.number} was merged by {who} ({kind_of}), who is not on the allowed list.",
         )
-    if not has_qualifying_approval(reviews, pull.head_sha, cfg):
+    if not has_qualifying_approval(reviews, pull.head_sha, pull.merged, cfg):
         record(
             KIND_UNAPPROVED,
-            f"PR #{pull.number} was merged at head {short(pull.head_sha)} with no approval "
-            "by the reviewer or an owner at that head.",
+            f"PR #{pull.number} was merged at head {short(pull.head_sha)} with no approval by the "
+            "reviewer or an owner at that head, given before the merge.",
         )
-    if red_names:
-        shown = ", ".join(clean(n, 60) for n in red_names[:SHOWN_RED])
-        more = len(red_names) - SHOWN_RED
+    red = checks.red + statuses.red
+    if red:
+        shown = ", ".join(clean(n, 60) for n in red[:SHOWN])
+        more = len(red) - SHOWN
         tail = f" and {more} more" if more > 0 else ""
         record(
             KIND_RED,
-            f"PR #{pull.number} head {short(pull.head_sha)} has failing checks: {shown}{tail}.",
+            f"PR #{pull.number} head {short(pull.head_sha)} had failing or unfinished checks at "
+            f"the merge: {shown}{tail}.",
+        )
+    if checks.considered + statuses.considered == 0 and not red:
+        record(
+            KIND_NO_CHECKS,
+            f"PR #{pull.number} head {short(pull.head_sha)} had no check run and no status at the merge.",
         )
     return found
 
@@ -633,7 +952,7 @@ def approval_exceptions(repo: str, run: Run, approvals: Sequence[object], cfg: C
         actor = read_actor(blob.get("user"))
         if approver_allowed(actor, cfg):
             continue
-        login = actor.login if actor is not None else "unknown"
+        login = actor_name(actor)
         kind_of = actor.type if actor is not None else "no approver recorded"
         found.append(
             Exc(
@@ -665,24 +984,6 @@ def covered_environments(approvals: Sequence[object]) -> set[str]:
     return covered
 
 
-def hidden_approval_reason(rules: Sequence[object]) -> str | None:
-    """Why an approval of this environment cannot be read, or None when none is needed."""
-    types: set[str] = set()
-    for rule in rules:
-        kind = text_of(as_obj(rule), "type")
-        if kind is None:
-            return "a protection rule of unknown type"
-        types.add(kind)
-    if types - LISTED_RULES:
-        return "a custom deployment protection rule, whose approval the API does not list"
-    if "required_reviewers" in types:
-        return (
-            "required reviewers, yet the approvals list is empty "
-            "(an administrator bypass is not listed either)"
-        )
-    return None
-
-
 def started_by_run(statuses: Sequence[object], run_id: int) -> bool:
     """A deployment belongs to the run when a status log URL names the run, and it
     deployed when a status shows the gate let the job start."""
@@ -701,163 +1002,459 @@ def started_by_run(statuses: Sequence[object], run_id: int) -> bool:
     return belongs and started
 
 
+def bypass_note(gating: Gating) -> str:
+    return {True: " Administrators can bypass the environment.", False: "", None: ""}[
+        gating.admin_bypass
+    ]
+
+
 # --- one repository at a time -------------------------------------------------------
 
 
 class Auditor:
     """Reads repositories through `api`. Every read that fails becomes an `unreadable`
-    record; nothing is skipped."""
+    record; nothing is skipped. A rate limit that outlasts the retries ends the repository."""
 
     def __init__(self, api: Api, cfg: Config, now: datetime) -> None:
         self._api = api
         self._cfg = cfg
         self._now = now
-        self._since = stamp(now - timedelta(hours=cfg.window_hours))
+        self._since_dt = now - timedelta(hours=cfg.window_hours)
+        self._since = stamp(self._since_dt)
+        self._gating: dict[tuple[str, str], Gating] = {}
+        self._on_default: dict[tuple[str, str], bool] = {}
 
     @property
     def since(self) -> str:
         return self._since
+
+    @staticmethod
+    def _soft(error: ApiError) -> None:
+        """A rate limit is not one more unreadable record: it ends the repository."""
+        if isinstance(error, RateLimitError):
+            raise error
 
     def _unreadable(
         self, repo: str, sha: str, pr: int | None, url: str, when: str, who: str, what: str
     ) -> Exc:
         return Exc(repo, KIND_UNREADABLE, sha, pr, who, when, url, clean("Could not read: " + what))
 
+    def _note(
+        self,
+        report: RepoReport,
+        what: str,
+        sha: str = "",
+        pr: int | None = None,
+        url: str = "",
+        when: str = "",
+        who: str = "unknown",
+    ) -> None:
+        link = url or f"https://github.com/{report.repo}"
+        report.exceptions.append(
+            self._unreadable(report.repo, sha, pr, link, when or stamp(self._now), who, what)
+        )
+
     def audit(self, repo: str) -> RepoReport:
         report = RepoReport(repo)
-        base_url = "https://github.com/" + repo
         try:
             info = as_obj(self._api.get("/repos/" + repo))
             branch = text_of(info, "default_branch")
             if branch is None:
                 unreadable("the repository answered no default branch")
         except ApiError as error:
-            report.exceptions.append(
-                self._unreadable(repo, "", None, base_url, stamp(self._now), "unknown", str(error))
-            )
+            self._note(report, str(error))
             return report
         report.default_branch = branch
-        self._commits(repo, branch, base_url, report)
-        self._deployments(repo, branch, base_url, report)
+        try:
+            self._read(repo, branch, report)
+        except RateLimitError as error:
+            self._note(report, f"reading stopped for this repository: {error}")
         return report
 
-    def _commits(self, repo: str, branch: str, base_url: str, report: RepoReport) -> None:
+    def _read(self, repo: str, branch: str, report: RepoReport) -> None:
+        judged: set[int] = set()
+        covered: set[str] = set()
+        self._activity(repo, branch, report, judged, covered)
+        self._cross_check(repo, branch, report, judged, covered)
+        report.pulls = len(judged)
+        self._gated_environments(repo, report)
+        self._deployments(repo, branch, report)
+
+    # -- the activity feed: the primary source ------------------------------------
+
+    def _head(self, repo: str, branch: str) -> str:
         quoted = urllib.parse.quote(branch, safe="")
+        blob = as_obj(self._api.get(f"/repos/{repo}/branches/{quoted}"))
+        sha = text_of(as_obj(blob.get("commit")) if blob is not None else None, "sha")
+        if sha is None:
+            unreadable("the branch answered no head commit")
+        return sha
+
+    def _entries(self, repo: str, branch: str) -> tuple[str, list[Activity]]:
+        ref = urllib.parse.quote(f"refs/heads/{branch}", safe="/")
+        period = period_for(self._cfg.window_hours)
+        head = ""
+        entries: list[Activity] = []
+        for _ in range(2):
+            head = self._head(repo, branch)
+            raw = self._api.pages(
+                f"/repos/{repo}/activity?ref={ref}&time_period={period}&per_page=100"
+            )
+            entries = list(reversed([read_activity(item) for item in raw]))
+            if not entries or entries[-1].after == head:
+                break
+        return head, entries
+
+    def _activity(
+        self, repo: str, branch: str, report: RepoReport, judged: set[int], covered: set[str]
+    ) -> None:
         try:
-            raw = self._api.pages(f"/repos/{repo}/commits?sha={quoted}&since={self._since}&per_page=100")
-            commits = [read_commit(item) for item in raw]
+            head, entries = self._entries(repo, branch)
         except ApiError as error:
-            what = f"the commit list of {branch}: {error}"
-            report.exceptions.append(
-                self._unreadable(repo, "", None, base_url, stamp(self._now), "unknown", what)
+            self._soft(error)
+            self._note(report, f"the activity feed of {branch}: {error}")
+            return
+        if entries and entries[-1].after != head:
+            self._note(
+                report,
+                f"the newest activity entry ends at {short(entries[-1].after)} but {branch} is at "
+                f"{short(head)}: the feed does not reach the head",
+                sha=head,
+            )
+        for before, entry in pairwise(entries):
+            if entry.before != before.after and entry.moment >= self._since_dt:
+                self._note(
+                    report,
+                    f"a gap in the activity of {branch}: entry {entry.id} starts at {short(entry.before)} "
+                    f"but the entry before it ended at {short(before.after)}",
+                    sha=entry.before,
+                    when=entry.when,
+                    who=actor_name(entry.actor),
+                )
+        windowed = [e for e in entries if e.moment >= self._since_dt]
+        report.activity = len(windowed)
+        for entry in windowed:
+            covered.add(entry.after)
+            if entry.kind == PUSH_ACTIVITY:
+                self._push(repo, branch, entry, report, covered)
+            elif entry.kind in REWRITE_ACTIVITY:
+                report.exceptions.append(rewrite_exception(repo, branch, entry))
+            elif entry.kind in MERGE_ACTIVITY:
+                self._merge_entry(repo, branch, entry, report, judged)
+            else:
+                self._note(
+                    report,
+                    f"an activity entry of type {clean(entry.kind, 40)}, which this tool does not know",
+                    sha=entry.after,
+                    when=entry.when,
+                    who=actor_name(entry.actor),
+                )
+
+    def _push(
+        self, repo: str, branch: str, entry: Activity, report: RepoReport, covered: set[str]
+    ) -> None:
+        commits: list[Commit] | None = None
+        if set(entry.before) != {"0"}:
+            try:
+                raw = self._api.pages(
+                    f"/repos/{repo}/compare/{entry.before}...{entry.after}?per_page=100", "commits"
+                )
+                commits = [read_commit(item) for item in raw]
+            except ApiError as error:
+                self._soft(error)
+        for commit in commits or []:
+            covered.add(commit.sha)
+        report.exceptions.append(push_exception(repo, branch, entry, commits))
+
+    def _merge_entry(
+        self, repo: str, branch: str, entry: Activity, report: RepoReport, judged: set[int]
+    ) -> None:
+        who = actor_name(entry.actor)
+        url = f"https://github.com/{repo}/commit/{entry.after}"
+        try:
+            found = self._merged_pulls(repo, branch, entry.after)
+        except ApiError as error:
+            self._soft(error)
+            self._note(
+                report,
+                f"the pull request of merge {short(entry.after)}: {error}",
+                sha=entry.after,
+                url=url,
+                when=entry.when,
+                who=who,
             )
             return
-        report.commits = len(commits)
-        judged: set[int] = set()
+        if not found:
+            report.exceptions.append(
+                Exc(
+                    repo,
+                    KIND_NO_PR,
+                    entry.after,
+                    None,
+                    who,
+                    entry.when,
+                    url,
+                    f"The activity feed records a merge to {branch} at {short(entry.after)} by {who}, "
+                    "but no merged pull request is associated with that commit.",
+                )
+            )
+            return
+        known = [a.merge_commit for a in found if a.merge_commit is not None]
+        if known and entry.after not in known:
+            report.exceptions.append(
+                Exc(
+                    repo,
+                    KIND_NO_PR,
+                    entry.after,
+                    found[0].number,
+                    who,
+                    entry.when,
+                    url,
+                    f"Commit {short(entry.after)} on {branch} is not the merge result of PR #{found[0].number} "
+                    f"(that merge commit is {short(known[0])}).",
+                )
+            )
+        for assoc in found:
+            self._pull(repo, assoc.number, entry.after, url, entry.when, report, judged)
+
+    def _merged_pulls(self, repo: str, branch: str, sha: str) -> list[Associated]:
+        raw = self._api.pages(f"/repos/{repo}/commits/{sha}/pulls?per_page=100")
+        found = [read_associated(item, branch) for item in raw]
+        return sorted((a for a in found if a is not None), key=lambda a: a.number)
+
+    # -- the commit list: a cross-check -------------------------------------------
+
+    def _cross_check(
+        self, repo: str, branch: str, report: RepoReport, judged: set[int], covered: set[str]
+    ) -> None:
+        quoted = urllib.parse.quote(branch, safe="")
+        try:
+            raw = self._api.pages(
+                f"/repos/{repo}/commits?sha={quoted}&since={self._since}&per_page=100"
+            )
+            commits = [read_commit(item) for item in raw]
+        except ApiError as error:
+            self._soft(error)
+            self._note(report, f"the commit list of {branch}: {error}")
+            report.commits = len(covered)
+            return
+        report.commits = len(covered | {c.sha for c in commits})
         for commit in commits:
+            if commit.sha in covered:
+                continue
             try:
-                associated = self._api.pages(f"/repos/{repo}/commits/{commit.sha}/pulls?per_page=100")
-                numbers = sorted({n for n in (merged_into(p, branch) for p in associated) if n is not None})
+                found = self._merged_pulls(repo, branch, commit.sha)
             except ApiError as error:
-                what = f"the pull requests of commit {short(commit.sha)}: {error}"
-                who = commit.committer or "unknown"
-                report.exceptions.append(
-                    self._unreadable(repo, commit.sha, None, commit.url, commit.date, who, what)
+                self._soft(error)
+                self._note(
+                    report,
+                    f"the pull requests of commit {short(commit.sha)}: {error}",
+                    sha=commit.sha,
+                    url=commit.url,
+                    when=commit.date,
+                    who=commit.committer or "unknown",
                 )
                 continue
-            if not numbers:
+            if not found:
                 report.exceptions.append(commit_exception(repo, branch, commit))
-            for number in numbers:
-                if number not in judged:
-                    judged.add(number)
-                    self._pull(repo, number, commit, report)
-        report.pulls = len(judged)
+            for assoc in found:
+                self._pull(repo, assoc.number, commit.sha, commit.url, commit.date, report, judged)
 
-    def _pull(self, repo: str, number: int, commit: Commit, report: RepoReport) -> None:
+    # -- one pull request ---------------------------------------------------------
+
+    def _pull(
+        self,
+        repo: str,
+        number: int,
+        sha: str,
+        url: str,
+        when: str,
+        report: RepoReport,
+        judged: set[int],
+    ) -> None:
+        if number in judged:
+            return
+        judged.add(number)
         try:
             pull = read_pull(self._api.get(f"/repos/{repo}/pulls/{number}"), number)
             reviews = [
                 read_review(r)
                 for r in self._api.pages(f"/repos/{repo}/pulls/{number}/reviews?per_page=100")
             ]
-            runs = self._api.pages(
-                f"/repos/{repo}/commits/{pull.head_sha}/check-runs?per_page=100", "check_runs"
-            )
-            red = failing_check_runs(runs)
-            red += failing_statuses(self._api.get(f"/repos/{repo}/commits/{pull.head_sha}/status"))
-        except ApiError as error:
-            url = f"https://github.com/{repo}/pull/{number}"
-            report.exceptions.append(
-                self._unreadable(
-                    repo, commit.sha, number, url, commit.date, "unknown", f"pull request #{number}: {error}"
+            runs = [
+                read_check_run(r)
+                for r in self._api.pages(
+                    f"/repos/{repo}/commits/{pull.head_sha}/check-runs?filter=all&per_page=100",
+                    "check_runs",
                 )
+            ]
+            statuses = [
+                read_status(s)
+                for s in self._api.pages(
+                    f"/repos/{repo}/commits/{pull.head_sha}/statuses?per_page=100"
+                )
+            ]
+        except ApiError as error:
+            self._soft(error)
+            self._note(
+                report,
+                f"pull request #{number}: {error}",
+                sha=sha,
+                pr=number,
+                url=f"https://github.com/{repo}/pull/{number}",
+                when=when,
             )
             return
-        report.exceptions.extend(pull_exceptions(repo, pull, reviews, red, self._cfg))
+        checks = judge_check_runs(runs, pull.merged)
+        report.exceptions.extend(
+            pull_exceptions(
+                repo, pull, reviews, checks, judge_statuses(statuses, pull.merged), self._cfg
+            )
+        )
 
-    def _deployments(self, repo: str, branch: str, base_url: str, report: RepoReport) -> None:
+    # -- environments and deployments ---------------------------------------------
+
+    def _gating_of(self, repo: str, env: str) -> Gating:
+        key = (repo, env)
+        if key not in self._gating:
+            quoted = urllib.parse.quote(env, safe="")
+            environment = self._api.get(f"/repos/{repo}/environments/{quoted}")
+            custom = self._api.get(
+                f"/repos/{repo}/environments/{quoted}/deployment_protection_rules"
+            )
+            self._gating[key] = read_gating(environment, custom)
+        return self._gating[key]
+
+    def _gated_environments(self, repo: str, report: RepoReport) -> None:
+        """An environment the caller says must be gated, found ungated."""
+        for env in self._cfg.gated_environments.get(repo, ()):
+            try:
+                gating = self._gating_of(repo, env)
+            except ApiError as error:
+                self._soft(error)
+                self._note(report, f"environment {clean(env, 60)}: {error}")
+                continue
+            if not gating.gated:
+                report.exceptions.append(
+                    Exc(
+                        repo,
+                        KIND_UNGATED,
+                        "",
+                        None,
+                        "unknown",
+                        stamp(self._now),
+                        f"https://github.com/{repo}/settings/environments",
+                        f"Environment {clean(env, 60)} must be gated, but it has no required reviewers and "
+                        f"no enabled custom protection rule.{bypass_note(gating)}",
+                    )
+                )
+
+    def _runs(self, repo: str, branch: str, workflow: str) -> list[Run]:
         quoted = urllib.parse.quote(branch, safe="")
         created = urllib.parse.quote(">=" + self._since, safe="")
+        base = f"/repos/{repo}/actions/workflows/{workflow}/runs"
+        found: dict[int, Run] = {}
+        # The runs of the default branch, and every manual dispatch: a dispatch can name any ref.
+        for query in (f"branch={quoted}", "event=workflow_dispatch"):
+            for item in self._api.pages(
+                f"{base}?{query}&created={created}&per_page=100", "workflow_runs"
+            ):
+                run = read_run(item, workflow)
+                found[run.id] = run
+        return [found[i] for i in sorted(found)]
+
+    def _deployments(self, repo: str, branch: str, report: RepoReport) -> None:
         for workflow in self._cfg.deploy_workflows.get(repo, ()):
-            path = (
-                f"/repos/{repo}/actions/workflows/{workflow}/runs"
-                f"?branch={quoted}&created={created}&per_page=100"
-            )
             try:
-                runs = [read_run(item, workflow) for item in self._api.pages(path, "workflow_runs")]
+                runs = self._runs(repo, branch, workflow)
             except ApiError as error:
-                what = f"the runs of {workflow}: {error}"
-                report.exceptions.append(
-                    self._unreadable(repo, "", None, base_url, stamp(self._now), "unknown", what)
-                )
+                self._soft(error)
+                self._note(report, f"the runs of {workflow}: {error}")
                 continue
             report.deployments += len(runs)
             for run in runs:
-                self._run(repo, run, report)
+                self._run(repo, branch, run, report)
 
-    def _run(self, repo: str, run: Run, report: RepoReport) -> None:
+    def _run(self, repo: str, branch: str, run: Run, report: RepoReport) -> None:
         try:
             listed = as_list(self._api.get(f"/repos/{repo}/actions/runs/{run.id}/approvals"))
             if listed is None:
                 unreadable("the approvals answered a shape this tool cannot read")
             report.exceptions.extend(approval_exceptions(repo, run, listed, self._cfg))
-            hidden = self._hidden_environments(repo, run, covered_environments(listed))
+            covered = covered_environments(listed)
+            for env in self._deployed_environments(repo, run):
+                self._judge_deployment(repo, branch, run, env, env in covered, report)
         except ApiError as error:
-            what = f"run {run.id} of {run.workflow}: {error}"
-            report.exceptions.append(
-                self._unreadable(repo, run.head_sha, None, run.url, run.created_at, run.actor, what)
-            )
-            return
-        for env, reason in hidden:
-            what = f"who approved run {run.id} for environment {clean(env, 60)}: it is gated by {reason}"
-            report.exceptions.append(
-                self._unreadable(repo, run.head_sha, None, run.url, run.created_at, run.actor, what)
+            self._soft(error)
+            self._note(
+                report,
+                f"run {run.id} of {run.workflow}: {error}",
+                sha=run.head_sha,
+                url=run.url,
+                when=run.created_at,
+                who=run.actor,
             )
 
-    def _hidden_environments(self, repo: str, run: Run, covered: set[str]) -> list[tuple[str, str]]:
-        """Environments this run deployed to whose approver the API did not list."""
-        hidden: list[tuple[str, str]] = []
-        seen: set[str] = set()
+    def _judge_deployment(
+        self, repo: str, branch: str, run: Run, env: str, approved: bool, report: RepoReport
+    ) -> None:
+        gating = Gating(True, "an approval", None) if approved else self._gating_of(repo, env)
+        if not gating.gated:
+            return
+        if not approved:
+            report.exceptions.append(
+                Exc(
+                    repo,
+                    KIND_NO_APPROVAL,
+                    run.head_sha,
+                    None,
+                    run.actor,
+                    run.created_at,
+                    run.url,
+                    f"Run {run.id} of {run.workflow} deployed to {clean(env, 60)}, which is gated by "
+                    f"{gating.reason}, with no approved approval listed.{bypass_note(gating)}",
+                )
+            )
+        if not self._sha_on_branch(repo, branch, run.head_sha):
+            report.exceptions.append(
+                Exc(
+                    repo,
+                    KIND_OFF_BRANCH,
+                    run.head_sha,
+                    None,
+                    run.actor,
+                    run.created_at,
+                    run.url,
+                    f"Run {run.id} of {run.workflow} deployed {short(run.head_sha)} to {clean(env, 60)}, "
+                    f"and that commit is not on {branch}.",
+                )
+            )
+
+    def _sha_on_branch(self, repo: str, branch: str, sha: str) -> bool:
+        key = (repo, sha)
+        if key not in self._on_default:
+            quoted = urllib.parse.quote(branch, safe="")
+            blob = as_obj(self._api.get(f"/repos/{repo}/compare/{quoted}...{sha}"))
+            status = text_of(blob, "status")
+            if status is None:
+                unreadable("the comparison answered no status")
+            self._on_default[key] = status in {"identical", "behind"}
+        return self._on_default[key]
+
+    def _deployed_environments(self, repo: str, run: Run) -> list[str]:
+        """Environments this run's jobs started a deployment in."""
+        deployed: list[str] = []
         for entry in self._api.pages(f"/repos/{repo}/deployments?sha={run.head_sha}&per_page=100"):
             blob = as_obj(entry)
             ident, env = int_of(blob, "id"), text_of(blob, "environment")
             if ident is None or env is None:
                 unreadable("a deployment has no id or environment")
-            if env in covered or env in seen:
+            if env in deployed:
                 continue
             statuses = self._api.pages(f"/repos/{repo}/deployments/{ident}/statuses?per_page=100")
-            if not started_by_run(statuses, run.id):
-                continue
-            seen.add(env)
-            quoted = urllib.parse.quote(env, safe="")
-            environment = as_obj(self._api.get(f"/repos/{repo}/environments/{quoted}"))
-            rules = as_list(environment.get("protection_rules")) if environment is not None else None
-            if rules is None:
-                unreadable(f"environment {clean(env, 60)} answered no protection rules")
-            reason = hidden_approval_reason(rules)
-            if reason is not None:
-                hidden.append((env, reason))
-        return hidden
+            if started_by_run(statuses, run.id):
+                deployed.append(env)
+        return deployed
 
 
 def audit_all(api: Api, cfg: Config, now: datetime) -> Report:
@@ -878,7 +1475,7 @@ def clean_line(report: Report) -> str:
 
 
 def cell(text: str) -> str:
-    return clean(text, 220).replace("|", "\\|").replace("`", "'")
+    return clean(text, 260).replace("|", "\\|").replace("`", "'")
 
 
 def subject_cell(e: Exc) -> str:
@@ -922,13 +1519,13 @@ def render_markdown(report: Report) -> str:
     lines += [
         f"Window: since {report.since} ({report.window_hours:g} hours), read at {report.generated_at}.",
         "",
-        "| Repo | Default branch | Commits | Pull requests | Deployments | Exceptions |",
-        "| --- | --- | --- | --- | --- | --- |",
+        "| Repo | Default branch | Activity entries | Commits | Pull requests | Deployments | Exceptions |",
+        "| --- | --- | --- | --- | --- | --- | --- |",
     ]
     for r in report.repos:
         lines.append(
-            f"| {cell(r.repo)} | {cell(r.default_branch or 'unknown')} | {r.commits} | {r.pulls} "
-            f"| {r.deployments} | {len(r.exceptions)} |"
+            f"| {cell(r.repo)} | {cell(r.default_branch or 'unknown')} | {r.activity} | {r.commits} "
+            f"| {r.pulls} | {r.deployments} | {len(r.exceptions)} |"
         )
     return "\n".join(lines) + "\n"
 
@@ -950,6 +1547,7 @@ def report_json(report: Report) -> dict[str, object]:
             {
                 "repo": r.repo,
                 "default_branch": r.default_branch,
+                "activity_entries": r.activity,
                 "commits": r.commits,
                 "pull_requests": r.pulls,
                 "deployments": r.deployments,
@@ -965,21 +1563,26 @@ def report_json(report: Report) -> dict[str, object]:
 
 
 def issue_title(count: int, day: str) -> str:
-    return f"Ledger: {count} exception(s) on {day}"
+    return f"{ISSUE_TITLE_PREFIX}{count} exception(s) on {day}"
 
 
-def issue_marker(caller_repo: str, day: str) -> str:
-    return f"<!-- ledger-run: {caller_repo} {day} -->"
+def issue_marker(caller_repo: str) -> str:
+    return f"<!-- ledger-caller: {caller_repo} -->"
+
+
+def night_marker(day: str) -> str:
+    return f"<!-- ledger-night: {day} -->"
 
 
 def issue_body(
     caller_repo: str, day: str, run_url: str, exceptions: Sequence[Exc], counts_line: str
 ) -> str:
     lines = [
-        issue_marker(caller_repo, day),
+        issue_marker(caller_repo),
         (
-            f"The ledger of `{caller_repo}` found {len(exceptions)} exception(s). "
-            "Each is a record for a person to judge, not a verdict."
+            f"The ledger of `{caller_repo}` found {len(exceptions)} exception(s) on {day}. "
+            "Each is a record for a person to judge, not a verdict. The issue stays open and is "
+            "updated; each night with exceptions adds a comment."
         ),
         "",
         *render_table(exceptions),
@@ -991,33 +1594,63 @@ def issue_body(
     return "\n".join(lines) + "\n"
 
 
+def night_comment(day: str, run_url: str, exceptions: Sequence[Exc], counts_line: str) -> str:
+    lines = [
+        night_marker(day),
+        f"{len(exceptions)} exception(s) on {day}.",
+        "",
+        *render_table(exceptions),
+        "",
+        f"Looked at: {counts_line.removeprefix('No exceptions in ')}.",
+        "",
+        "Run: " + run_url,
+    ]
+    return "\n".join(lines) + "\n"
+
+
+def find_open_issue(api: Api, caller_repo: str) -> int | None:
+    """The one open ledger issue of this caller: an exact title prefix and the marker line,
+    read through the issues list (not the search index, which lags)."""
+    marker = issue_marker(caller_repo)
+    for item in api.pages(f"/repos/{ISSUE_REPO}/issues?state=open&per_page=100"):
+        blob = as_obj(item)
+        number = int_of(blob, "number")
+        if number is None or (blob is not None and "pull_request" in blob):
+            continue
+        body = text_of(blob, "body") or ""
+        if (text_of(blob, "title") or "").startswith(
+            ISSUE_TITLE_PREFIX
+        ) and marker in body.splitlines():
+            return number
+    return None
+
+
 def upsert_issue(
     api: Api, caller_repo: str, day: str, run_url: str, exceptions: Sequence[Exc], counts_line: str
 ) -> str:
-    """Open the issue for this caller and day, or update it when one is open. One issue per
-    caller and day: a second run on the same day edits it."""
+    """Keep one open issue per caller, updated each run, with one comment per night that has
+    exceptions. A second run on the same night edits that night's comment."""
     title = issue_title(len(exceptions), day)
     body = issue_body(caller_repo, day, run_url, exceptions, counts_line)
-    marker = issue_marker(caller_repo, day)
-    query = f'repo:{ISSUE_REPO} is:issue is:open in:title "Ledger:"'
-    found = as_obj(api.get("/search/issues?per_page=100&q=" + urllib.parse.quote(query)))
-    items = as_list(found.get("items")) if found is not None else None
-    if items is None:
-        unreadable("the issue search answered a shape this tool cannot read")
-    for item in items:
+    number = find_open_issue(api, caller_repo)
+    if number is None:
+        created = int_of(
+            as_obj(api.send("POST", f"/repos/{ISSUE_REPO}/issues", {"title": title, "body": body})),
+            "number",
+        )
+        if created is None:
+            unreadable("the new issue answered no number")
+        return f"opened {ISSUE_REPO}#{created}"
+    api.send("PATCH", f"/repos/{ISSUE_REPO}/issues/{number}", {"title": title, "body": body})
+    comment = night_comment(day, run_url, exceptions, counts_line)
+    for item in api.pages(f"/repos/{ISSUE_REPO}/issues/{number}/comments?per_page=100"):
         blob = as_obj(item)
-        number = int_of(blob, "number")
-        mine = marker in (text_of(blob, "body") or "")
-        if number is not None and mine and (text_of(blob, "title") or "").startswith("Ledger: "):
-            api.send("PATCH", f"/repos/{ISSUE_REPO}/issues/{number}", {"title": title, "body": body})
-            return f"updated {ISSUE_REPO}#{number}"
-    created = int_of(
-        as_obj(api.send("POST", f"/repos/{ISSUE_REPO}/issues", {"title": title, "body": body})),
-        "number",
-    )
-    if created is None:
-        unreadable("the new issue answered no number")
-    return f"opened {ISSUE_REPO}#{created}"
+        ident = int_of(blob, "id")
+        if ident is not None and night_marker(day) in (text_of(blob, "body") or "").splitlines():
+            api.send("PATCH", f"/repos/{ISSUE_REPO}/issues/comments/{ident}", {"body": comment})
+            return f"updated {ISSUE_REPO}#{number} and its comment for {day}"
+    api.send("POST", f"/repos/{ISSUE_REPO}/issues/{number}/comments", {"body": comment})
+    return f"updated {ISSUE_REPO}#{number} and commented for {day}"
 
 
 def read_report(text: str) -> tuple[list[Exc], str]:
@@ -1030,7 +1663,9 @@ def read_report(text: str) -> tuple[list[Exc], str]:
     found: list[Exc] = []
     for entry in entries:
         item = as_obj(entry)
-        fields = [text_of(item, k) for k in ("repo", "kind", "sha", "who", "when", "url", "description")]
+        fields = [
+            text_of(item, k) for k in ("repo", "kind", "sha", "who", "when", "url", "description")
+        ]
         if item is None or any(f is None for f in fields):
             refuse("the report holds a malformed exception")
         repo, kind, sha, who, when, url, description = (f or "" for f in fields)
@@ -1070,11 +1705,13 @@ def build_parser() -> argparse.ArgumentParser:
     audit.add_argument("--repos", required=True)
     audit.add_argument("--window-hours", default="26")
     audit.add_argument("--allowed-mergers", default="")
-    audit.add_argument("--merger-bot-ids", default="")
+    audit.add_argument("--allowed-merger-ids", default="")
     audit.add_argument("--reviewer-login", required=True)
     audit.add_argument("--reviewer-id", required=True)
     audit.add_argument("--owners", default="")
+    audit.add_argument("--owner-ids", default="")
     audit.add_argument("--deploy-workflows", default="{}")
+    audit.add_argument("--gated-environments", default="{}")
     audit.add_argument("--json-out", required=True)
     audit.add_argument("--summary-out", default="")
     issue = sub.add_parser("issue", help="open or update the issue for a report with exceptions")
@@ -1087,14 +1724,16 @@ def build_parser() -> argparse.ArgumentParser:
 
 def run_audit(args: argparse.Namespace, api: Api | None = None, now: datetime | None = None) -> int:
     cfg = parse_config(
-        args.repos,
-        args.window_hours,
-        args.allowed_mergers,
-        args.merger_bot_ids,
-        args.reviewer_login,
-        args.reviewer_id,
-        args.owners,
-        args.deploy_workflows,
+        repos=args.repos,
+        window_hours=args.window_hours,
+        allowed_mergers=args.allowed_mergers,
+        allowed_merger_ids=args.allowed_merger_ids,
+        reviewer_login=args.reviewer_login,
+        reviewer_id=args.reviewer_id,
+        owners=args.owners,
+        owner_ids=args.owner_ids,
+        deploy_workflows=args.deploy_workflows,
+        gated_environments=args.gated_environments,
     )
     reader: Api = api if api is not None else HttpApi(token_from_env())
     report = audit_all(reader, cfg, now if now is not None else datetime.now(UTC))
@@ -1118,7 +1757,7 @@ def run_issue(args: argparse.Namespace, api: Api | None = None) -> int:
     with open(args.report, encoding="utf-8") as handle:
         exceptions, counts_line = read_report(handle.read())
     if not exceptions:
-        print("No exceptions, so no issue.")
+        print("No exceptions, so no issue and no comment.")
         return 0
     if not DAY_RE.match(args.day) or not REPO_RE.match(args.caller_repo):
         refuse("the day or the caller repository is malformed")

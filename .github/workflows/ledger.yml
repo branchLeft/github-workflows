@@ -1,12 +1,14 @@
 name: Ledger (reusable)
 
-# A detective control. It reads what reached each repository's default branch in the last
-# window and compares it with what the delivery route produces, then reports every
-# exception: a commit with no pull request, a merge without a qualifying approval at its
-# final head, a merge by an account outside the allowed list, a merge with a red check, a
-# deployment approved by an account outside the allowed list, and anything it could not
-# read. It judges nothing and changes nothing. The rules, what it sees and what it cannot
-# are in tools/ledger.md; the code is tools/ledger.py.
+# A detective control. It reads the activity feed of each repository's default branch in
+# the last window (written by GitHub, so it does not depend on commit dates) and compares it
+# with what the delivery route produces, then reports every exception: a push with no pull
+# request, a rewrite of the branch's history, a merge without a qualifying approval given
+# before the merge, a merge by an account outside the allowed list, a merge with a red or
+# missing check, a deployment to a gated environment with no approval or approved by an
+# account outside the allowed list, an environment that must be gated and is not, and
+# anything it could not read. It judges nothing and changes nothing. The rules, what it
+# sees and what it cannot are in tools/ledger.md; the code is tools/ledger.py.
 #
 # One job, `ledger`. It holds read scopes only. The token that reads the repositories is
 # the caller's `ledger_token` secret when given, else the job's own token, which can read
@@ -39,13 +41,14 @@ on:
         type: string
         required: false
         default: 'branchleft-agent[bot]'
-      merger-bot-ids:
+      allowed-merger-ids:
         description: >-
-          Optional numeric user ids of the bots in allowed-mergers. When set, a bot
-          merger must have one of these ids as well as an allowed login.
+          Numeric user ids of the accounts in allowed-mergers. When set, a merger
+          named in allowed-mergers must have one of these ids as well as its login
+          and the type its login implies. Empty checks login and type only.
         type: string
         required: false
-        default: ''
+        default: '326212494'
       reviewer-bot-login:
         description: The login of the bot whose approval the route requires.
         type: string
@@ -65,10 +68,27 @@ on:
         type: string
         required: false
         default: ''
+      owner-ids:
+        description: >-
+          Numeric user ids of the accounts in owner-logins. When set, an owner
+          must have one of these ids as well as its login. Empty checks login
+          and type only. There is no default: the caller names its owners.
+        type: string
+        required: false
+        default: ''
       deploy-workflows:
         description: >-
           A JSON object of repository to the deploy workflow file names to read,
           for example {"owner/name": ["deploy.yml"]}. Empty object reads none.
+        type: string
+        required: false
+        default: '{}'
+      gated-environments:
+        description: >-
+          A JSON object of repository to the environment names that must be
+          gated by required reviewers or an enabled custom protection rule, for
+          example {"owner/name": ["production"]}. One found ungated is reported.
+          Empty object checks none.
         type: string
         required: false
         default: '{}'
@@ -212,22 +232,26 @@ jobs:
           REPOS: ${{ inputs.repos || github.repository }}
           WINDOW_HOURS: ${{ inputs.window-hours }}
           ALLOWED_MERGERS: ${{ inputs.allowed-mergers }}
-          MERGER_BOT_IDS: ${{ inputs.merger-bot-ids }}
+          ALLOWED_MERGER_IDS: ${{ inputs.allowed-merger-ids }}
           REVIEWER_LOGIN: ${{ inputs.reviewer-bot-login }}
           REVIEWER_ID: ${{ inputs.reviewer-bot-id }}
           OWNERS: ${{ inputs.owner-logins }}
+          OWNER_IDS: ${{ inputs.owner-ids }}
           DEPLOY_WORKFLOWS: ${{ inputs.deploy-workflows }}
+          GATED_ENVIRONMENTS: ${{ inputs.gated-environments }}
         run: |
           set -euo pipefail
           python3 "$GITHUB_WORKSPACE/.gw/tools/ledger.py" audit \
             --repos "$REPOS" \
             --window-hours "$WINDOW_HOURS" \
             --allowed-mergers "$ALLOWED_MERGERS" \
-            --merger-bot-ids "$MERGER_BOT_IDS" \
+            --allowed-merger-ids "$ALLOWED_MERGER_IDS" \
             --reviewer-login "$REVIEWER_LOGIN" \
             --reviewer-id "$REVIEWER_ID" \
             --owners "$OWNERS" \
+            --owner-ids "$OWNER_IDS" \
             --deploy-workflows "$DEPLOY_WORKFLOWS" \
+            --gated-environments "$GATED_ENVIRONMENTS" \
             --json-out "$RUNNER_TEMP/ledger.json" \
             --summary-out "$GITHUB_STEP_SUMMARY"
 

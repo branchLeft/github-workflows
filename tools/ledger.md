@@ -8,11 +8,26 @@ The reusable workflow is [`.github/workflows/ledger.yml`](../.github/workflows/l
 
 A commit on a default branch came from a pull request that
 
-- was merged by an allowed account (the agent App's bot, or an owner account),
-- has an `APPROVED` review by the reviewer bot, or by an owner account, whose `commit_id` equals the pull request's final head commit, and
-- had no failed check at that head.
+- was merged by an allowed account (the agent App's bot, or an owner account), matched by login, account type and numeric id,
+- has an `APPROVED` review by the reviewer bot, or by an owner account, whose `commit_id` equals the pull request's final head commit and which was submitted no later than the merge, and
+- had checks at that head, none of them red or unfinished at the moment of the merge.
 
 Dependabot pull requests follow the same approval rule. The ledger reports whatever left that route.
+
+## The primary source: the branch's activity feed
+
+The ledger does not trust commit dates, which the author of a commit chooses. Its primary source is the feed GitHub writes for the branch, `GET /repos/{owner}/{repo}/activity?ref=refs/heads/{default}`. Each entry has a type, an actor, and the `before` and `after` commits of the ref.
+
+| Entry type | What the ledger does |
+| --- | --- |
+| `push` | A `no-pull-request` record naming the actor and the commits between `before` and `after`, read from the compare endpoint. Four commits pushed one at a time are four records; one push of four is one record that names all four. |
+| `force_push`, `branch_deletion`, `branch_creation` | A `history-rewritten` record naming the actor. A deleted and re-created branch is two records. |
+| `pr_merge`, `merge_queue_merge` | The merge commit is looked up in its pull requests (`GET /commits/{sha}/pulls`), compared with the pull request's `merge_commit_sha`, and the pull request goes through the checks below. |
+| any other type | `unreadable`: the ledger does not guess what an entry it does not know means. |
+
+The chain must be continuous. Each entry's `before` must equal the previous entry's `after`, and the newest `after` must equal the branch's current head (read again once if the branch moved while the feed was read). A gap, or a feed that stops short of the head, is an `unreadable` record, because something moved the branch that the feed does not show.
+
+The commit list for the window is read as a cross-check only. A commit it lists that the feed does not account for is looked up the same way as a merge entry: no merged pull request into the branch makes it a `no-pull-request` record.
 
 ## The checks
 
@@ -20,41 +35,47 @@ Each exception is one record: repository, kind, commit sha, pull request number 
 
 | Kind | Reported when |
 | --- | --- |
-| `no-pull-request` | A commit on the default branch inside the window has no merged pull request into that branch (`GET /commits/{sha}/pulls`). An open or unmerged pull request that holds the commit is not a route. The record carries the author login, the committer login, and whether GitHub marks the commit verified. It does not say whether the commit was legitimate. |
-| `unapproved-merge` | A merged pull request has no qualifying approval at its final head. A reviewer's latest decisive review counts: a later change request or a dismissal withdraws an approval, a comment does not, and an approval of an earlier head is not an approval of this one. |
-| `unexpected-merger` | A pull request was merged by an account that is not in the allowed list, or whose merger is not recorded. A login ending in `[bot]` is accepted only as a `Bot` account, and by numeric id when `merger-bot-ids` is set. |
-| `red-at-merge` | The head commit has a check run that ended `failure`, `cancelled`, `timed_out` or `startup_failure`, or a combined commit status of `failure` or `error`. `neutral`, `skipped`, `stale` and `success` are fine. A check that has not completed is not red. |
-| `deployment-by-unexpected-actor` | A run of a configured deploy workflow, on the default branch inside the window, has an environment approval in state `approved` given by an account outside the allowed list. |
-| `unreadable` | Anything the ledger tried to read and could not, or could read but not understand: an API error, a shape it does not know, a repository the token cannot see, a deployment approval the API does not expose. It is never skipped and never read as clean. |
+| `no-pull-request` | A `push` entry in the feed, a merge entry with no merged pull request into the branch, a merge commit that is not its pull request's `merge_commit_sha`, or a listed commit the feed does not account for. An open or unmerged pull request that holds the commit is not a route. The record names the actor and the authors, committers and verified count. It does not say whether the commit was legitimate. |
+| `history-rewritten` | A `force_push`, `branch_deletion` or `branch_creation` entry. |
+| `unapproved-merge` | A merged pull request has no qualifying approval at its final head, given no later than `merged_at`. A reviewer's latest decisive review counts: a later change request or a dismissal withdraws an approval, a comment does not, an approval of an earlier head is not an approval of this one, and an approval submitted after the merge approves nothing that was merged. |
+| `unexpected-merger` | A pull request was merged by an account that is not allowed, or whose merger is not recorded. A login ending in `[bot]` is accepted only as a `Bot`, any other only as a `User`, and a numeric id must match when ids are given. Owner accounts are allowed mergers. |
+| `red-at-merge` | Judged as of `merged_at`, over every run read for the head (`filter=all`): per check name and app, the latest attempt that started no later than the merge counts. It is red if it had not completed by the merge, or ended `failure`, `cancelled`, `timed_out` or `startup_failure`. A re-run after the merge cannot hide it. A commit status counts the same way: the latest per context at the merge, red unless `success`; a status that failed only after the merge is red too. `neutral`, `skipped`, `stale` and `success` are fine. A job cancelled before its matrix expanded shows under its unexpanded name (`${{ matrix.x }}`) and is reported as cancelled; it is a record for a person to dismiss. |
+| `no-checks` | The head had no check run and no status at the merge, and nothing was red. |
+| `deployment-without-approval` | A run of a configured deploy workflow deployed to an environment that is gated, and no `approved` entry of that run's approvals covers that environment. |
+| `deployment-by-unexpected-actor` | An `approved` approval of a run is by an account outside the allowed list: the reviewer bot, the allowed mergers and the owners, each by login, type and numeric id. |
+| `deployment-off-branch` | A run deployed to a gated environment at a commit that is not on the default branch. Runs are matched by the default branch and by manual dispatch, and the head commit is compared with the branch. |
+| `environment-ungated` | An environment the caller says must be gated has neither required reviewers nor an enabled custom protection rule. |
+| `unreadable` | Anything the ledger tried to read and could not, or could read but not understand: an API error, a shape it does not know, a repository the token cannot see, a gap in the feed. After bounded retries of a rate limit, the repository is one `unreadable` record. It is never skipped and never read as clean. |
 
 The reviewer bot is identified by login, numeric user id and type `Bot` together. A user account with the bot's login cannot exist, and a bot with the right login but another id is not the reviewer.
 
-The allowed list for deployment approvals is the allowed mergers, the owner logins, and the reviewer bot. There is no separate input.
+## Deployments and gating
 
-## What each deployment approval looks like to the API
+Whether an environment is gated is read from two endpoints, because neither shows all of it:
 
-This is the part that is only partly visible, so it is stated plainly.
+- `GET /repos/{o}/{r}/environments/{env}`: its `protection_rules` (required reviewers, wait timer, branch policy) and `can_admins_bypass`.
+- `GET /repos/{o}/{r}/environments/{env}/deployment_protection_rules`: its custom deployment protection rules, which the first endpoint does not list.
 
-| How the run was gated | What the ledger can read | What it reports |
-| --- | --- | --- |
-| Required reviewers on the environment | `GET /actions/runs/{id}/approvals` lists each approver, the state and the environments. | An `approved` approval by an account outside the allowed list is `deployment-by-unexpected-actor`. A `rejected` one is not an approval and is ignored. |
-| A custom deployment protection rule (an App approves) | The approvals list is empty, even for a run that was approved. The deployment's own record names the actor that triggered the run, not the approver. | `unreadable`: the run deployed to an environment whose approver the API does not list. |
-| Required reviewers, yet an empty approvals list on a run that started | Nothing. An administrator bypass is not listed either. | `unreadable`. |
-| Branch policy or a wait timer only | Nothing to read, because no approval was needed. | Nothing. The run is counted. |
+An environment is gated when it has required reviewers, any rule type this tool does not recognise, or an enabled custom rule. A branch policy or a wait timer alone is not a gate. When a custom rule approves a deployment (an App), the approval is recorded in the run's approvals list with the environments it covered, like a reviewer's, so it is readable.
 
-For a run with an empty approvals list the ledger reads `GET /deployments?sha=` for the run's commit, the statuses of each deployment to find the ones that belong to this run and that reached `in_progress`, `success` or `inactive` (the states that only appear once the gate has let the job start), and then `GET /environments/{name}` for the environment's protection rules. A rule type it does not recognise is treated as one whose approver is hidden. A deployment still `waiting` has nothing to read yet and is not reported.
+For each run of a configured deploy workflow in the window, the ledger reads the run's approvals (`GET /actions/runs/{id}/approvals`), then the deployments of the run's commit and their statuses to find the environments this run's jobs actually started in (a status that names the run and reached `in_progress`, `success` or `inactive`). A deployment still `waiting` has nothing to read yet and is not reported.
 
-The consequence: a repository whose gated environments use a custom protection rule will show one `unreadable` record per such run, every night, until the approver is made visible some other way. That is deliberate. A clean result there would be a statement the ledger cannot back.
+| Situation | Result |
+| --- | --- |
+| Gated environment, an `approved` entry covers it, approver allowed | Clean. |
+| Gated environment, an `approved` entry covers it, approver not allowed | `deployment-by-unexpected-actor`. |
+| Gated environment, no `approved` entry covers it | `deployment-without-approval`, noting whether administrators can bypass. |
+| Environment not gated | Nothing. The run is counted. |
+| Either environment endpoint errors | `unreadable`. |
+
+A night with ordinary, approved deployments is green. The ledger does not read approvals it cannot see as clean, and it does not call a normal approval unreadable.
 
 ## What it cannot see
 
 - **What an agent read.** The ledger sees what reached a branch and who touched it. Reading a file, a secret or a log leaves no trace in these endpoints.
 - **An exception made inside an actor's permissions.** A merge by an allowed account, with a qualifying approval, green checks and a pull request that should not have been written, is clean. The ledger checks the route, not the judgement.
-- **Approvals GitHub does not expose.** See the table above. Custom protection rule approvals and administrator bypasses are invisible, and are reported as `unreadable` rather than passed.
-- **Anything outside the window.** The window is 26 hours by default so a nightly run overlaps the one before it. A commit older than the window is not read, and a run that was skipped for longer than the window leaves a gap.
-- **A check's result at the instant of the merge.** It reads the latest result for the head commit when it runs. A check re-run after the merge can turn a red into a green, or the reverse.
-- **A merge with no checks at all.** A head with no check runs and no status is not an exception here.
-- **Force pushes and rewritten history.** The commit list is what the default branch holds when the ledger reads it.
+- **An approval that left no record.** An administrator bypass of an environment is not listed in the approvals; the ledger reports the deployment as unapproved and notes that administrators could bypass, but cannot tell a bypass from an approval it did not receive.
+- **Anything outside the window, and the feed's own limits.** The window is 26 hours by default so a nightly run overlaps the one before it. The feed is asked for the smallest period that holds the window, and a run that was skipped for longer than the window leaves a gap nobody reads.
 - **Whether a pull request's head is the code that was reviewed.** It checks the approval's commit against the final head, not the diff between them.
 - **Repositories it was not given, and repositories the token cannot read.** The second is reported as `unreadable`; the first is invisible.
 - **The audit log.** It answers 404 on this plan, so nothing here depends on it.
@@ -68,11 +89,13 @@ All have defaults, so a caller passes only what differs.
 | `repos` | the caller's repository | `owner/name`, separated by commas, spaces or new lines. |
 | `window-hours` | `26` | How far back to read. More than 0, at most 744. |
 | `allowed-mergers` | `branchleft-agent[bot]` | Logins that may merge, separated by commas. Compared without regard to case. |
-| `merger-bot-ids` | empty | Numeric ids of the bots in `allowed-mergers`. When set, a bot merger needs one of them. |
+| `allowed-merger-ids` | the id of that bot | Numeric ids of the accounts in `allowed-mergers`. When set, a merger needs one of them. |
 | `reviewer-bot-login` | `branchleft-reviewer[bot]` | The bot whose approval the route requires. |
 | `reviewer-bot-id` | the id of that bot | Its numeric user id. |
-| `owner-logins` | empty | Owner accounts. Their approval counts, and they may approve a deployment. Pass them from the caller; they are not committed here. |
+| `owner-logins` | empty | Owner accounts. Their approval counts, they may merge, and they may approve a deployment. Pass them from the caller; they are not committed here. |
+| `owner-ids` | empty | Numeric ids of the owner accounts. When set, an owner needs one of them. Pass them from the caller. |
 | `deploy-workflows` | `{}` | A JSON object of repository to deploy workflow file names, for example `{"owner/name": ["deploy.yml"]}`. A repository listed here must also be in `repos`. |
+| `gated-environments` | `{}` | A JSON object of repository to environment names that must be gated, for example `{"owner/name": ["production"]}`. One found ungated is `environment-ungated`. |
 | `open-issue` | `false` | Open or update one issue when there is an exception. See below. |
 | `timeout-minutes` | `30` | Bound of the job. |
 
@@ -83,15 +106,21 @@ All have defaults, so a caller passes only what differs.
 
 ## The output
 
-- **A JSON file**, the artifact `ledger-report`, kept 30 days: the window, the totals (`repos`, `commits`, `pull_requests`, `deployments`, `exceptions`), one entry per repository, and every exception.
-- **A job summary.** With exceptions, a table of them. Without, the plain line `No exceptions in N commits, M pull requests, K deployments across R repos`, followed by a table of what each repository contributed. A clean result shows what was looked at: a repository that quietly returned zero commits is visible. A deployment is a run of a configured deploy workflow.
+- **A JSON file**, the artifact `ledger-report`, kept 30 days: the window, the totals (`repos`, `commits`, `pull_requests`, `deployments`, `exceptions`), one entry per repository (with its activity entries), and every exception.
+- **A job summary.** With exceptions, a table of them. Without, the plain line `No exceptions in N commits, M pull requests, K deployments across R repos`, followed by a table of what each repository contributed. A clean result shows what was looked at: a repository that quietly returned zero entries is visible. A deployment is a run of a configured deploy workflow.
 - **The exit status.** 0 for no exception and nothing unreadable, 1 for at least one record of any kind (`unreadable` included), 2 for a malformed call, which is a refusal and never a pass.
 
-A repository the ledger cannot read is one `unreadable` record. A failure on one commit, pull request or run is one `unreadable` record and the rest are still read.
+A repository the ledger cannot read is one `unreadable` record. A failure on one entry, pull request or run is one `unreadable` record and the rest are still read.
+
+### Rate limits
+
+A `429`, or a `403` that carries `Retry-After` or says the budget is spent, is waited out as GitHub asks (capped at two minutes a wait) and retried up to three times. A `403` for a missing permission is not a rate limit and is not retried. If the limit is still there after the retries, that repository ends with one `unreadable` record and the next repository is read. Server errors are retried twice.
 
 ## The issue
 
-With `open-issue: true`, a step after the audit opens or updates one issue titled `Ledger: N exception(s) on YYYY-MM-DD`, listing the records. The issue goes in the workspace repository, never in the caller's: the organisation standard CI-15 says a workflow opens issues only there, through a credential scoped to it, and that a workflow never holds `issues: write`. So the step runs with the `issues_token` secret, and the job's permissions are read scopes only. A second run on the same day for the same caller edits the issue it opened. With no exception no issue is opened, and the red job is the signal on its own.
+With `open-issue: true`, a step after the audit keeps one open issue per caller, titled `Ledger: N exception(s) on YYYY-MM-DD`, listing the records. It is found by the exact title prefix and a marker line naming the caller in its body, through the issues list (not search, whose index lags). A night with exceptions edits the issue and adds one comment, marked with the night's date; a second run the same night edits that comment instead of adding another. A night with no exception writes nothing, neither an issue nor a comment, and the red job is the signal on its own.
+
+The issue goes in the workspace repository, never in the caller's: the organisation standard CI-15 says a workflow opens issues only there, through a credential scoped to it, and that a workflow never holds `issues: write`. So the step runs with the `issues_token` secret, and the job's permissions are read scopes only. The target is not an input.
 
 The record text is built from logins, shas and numbers only. Commit messages and pull request titles are not copied into the issue.
 
@@ -121,7 +150,9 @@ jobs:
     uses: branchLeft/github-workflows/.github/workflows/ledger.yml@vX.Y.Z
     with:
       owner-logins: owner-one,owner-two
+      owner-ids: '1001,1002'
       deploy-workflows: '{"owner/name": ["deploy.yml"]}'
+      gated-environments: '{"owner/name": ["production"]}'
     secrets:
       ledger_token: ${{ secrets.LEDGER_TOKEN }}
 ```
@@ -133,7 +164,7 @@ jobs:
 
 ### A private repository, and other repositories
 
-The job's own token can read only the repository it runs in. A caller in a private repository, such as the workspace, therefore reads that repository with no secret, and a caller that lists other repositories, public or private, passes `ledger_token`: a fine-grained token or an App installation token with read access to contents, pull requests, checks, commit statuses, actions and deployments, and to whatever the environments endpoint needs for that token type. A repository the token cannot read is `unreadable`, never skipped.
+The job's own token can read only the repository it runs in. A caller in a private repository, such as the workspace, therefore reads that repository with no secret, and a caller that lists other repositories, public or private, passes `ledger_token`: a fine-grained token or an App installation token with read access to contents, pull requests, checks, commit statuses, actions, deployments and environments. A repository the token cannot read is `unreadable`, never skipped.
 
 A public repository's pull requests, reviews and checks are readable by any token. A private repository's are not, so a ledger run from outside it needs the token.
 
@@ -143,15 +174,18 @@ A public repository's pull requests, reviews and checks are readable by any toke
 read -rs GH_TOKEN; export GH_TOKEN
 python3 tools/ledger.py audit \
   --repos "owner/name" --window-hours 72 \
-  --allowed-mergers "branchleft-agent[bot],owner-one" \
+  --allowed-mergers "branchleft-agent[bot]" --allowed-merger-ids 326212494 \
   --reviewer-login "branchleft-reviewer[bot]" --reviewer-id 334340710 \
-  --owners "owner-one" --json-out ledger.json --summary-out summary.md
+  --owners "owner-one" --owner-ids 1001 \
+  --deploy-workflows '{"owner/name": ["deploy.yml"]}' \
+  --gated-environments '{"owner/name": ["production"]}' \
+  --json-out ledger.json --summary-out summary.md
 ```
 
 It reads only. `summary-out` is appended to, so a fresh path is a fresh summary.
 
 ## What the tests prove
 
-[`test_ledger.py`](test_ledger.py) holds a fixture for each exception kind, each shown red (the record is reported) beside a neighbour that is green, and a clean fixture that is green. One fixture is the shape found in a private repository: four commits pushed straight to its default branch by an owner account, with no pull request, which must come out as four `no-pull-request` records. The network client is tested against a local server for pagination, a redirect, a foreign next link, a retried server error and a body that is not JSON.
+[`test_ledger.py`](test_ledger.py) holds a fixture for each exception kind, each shown red (the record is reported) beside a neighbour that is green, and a clean fixture that is green. The fixtures include the ways a route can be laundered: a back-dated commit pushed straight to the branch, four commits pushed one by one, a force push, a deleted and re-created branch, a gap in the feed, an approval submitted after the merge, a merge with no check, a check still running at the merge, a failing re-run after it, a deployment with no approval on an environment that shows only a branch policy at its first endpoint, and an approval by an account outside the allowed list. The network client is tested against a local server for pagination, a redirect, a foreign next link, a retried server error, a rate limit with `Retry-After`, a permission `403` that is not retried, and a body that is not JSON.
 
 [`test_ledger_sabotage.py`](test_ledger_sabotage.py) lists each guard with the edit that breaks it. Every edit must turn the tests red, an edit that no longer matches the source fails the run as stale, and the unedited tool must be green.
