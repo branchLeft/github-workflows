@@ -549,6 +549,32 @@ wait for the last. The job takes as long as its slowest host, not the sum of the
 - Without `continue-past-failed-apply` the hosts are asked in turn, as before, because
   the first failure must stop the hosts after it. See the next section.
 
+##### A host that is a hop is applied last
+
+An apply that cuts a host's SSH session while the host is a hop for other hosts (the jump
+host, or the second hop) can lose the session of every host reached through it, and the step
+then reports a host that finished as failed. So the apply, with `continue-past-failed-apply:
+true`, applies the selected hosts in waves, each wave started at once and waited for to its end:
+
+1. every selected host that is not a hop;
+2. a selected host whose address is the second hop (`ssh_jump2_host`);
+3. a selected host whose address is the first hop (`ssh_jump_host`).
+
+- A host is a hop when its host part, after any `user@` and in lower case, equals the hop's.
+  A host that is both is in wave 3. A hop that was not selected (its plan failed) is not
+  applied, and the hosts reached through it stay in wave 1.
+- A failure in a wave never stops the next: that input's contract is that every selected host
+  is attempted. The table lists every selected host with its wave, in a last column.
+- The step ordering fails closed. Nothing is a hop only when the secret of the hop is unset. A
+  hop that is set and cannot be read, or a selected host that cannot be read while a hop is
+  set, stops the step before a key is written or a host asked.
+- Host names are secrets: the log gives each wave by count only (`wave 2: 1 host`).
+- The plan has no waves. A plan is a check-mode run, which changes nothing on a host, so a
+  host that is a hop cannot lose a session to it, and waves would only lengthen it.
+- The ordering is made by `host_fanout.py waves` (`.github/actions/ssh-check-hosts`), from the
+  step's own environment. A host's last result is not read back: a session cut by something
+  else is still reported as a failed apply.
+
 #### When one host fails its apply (`continue-past-failed-apply`)
 
 By default the apply step stops at the first host whose apply fails (the call, or the

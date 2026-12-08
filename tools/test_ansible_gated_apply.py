@@ -9005,11 +9005,12 @@ class HostsAtOnceTests(unittest.TestCase):
         result = self.apply(sandbox, [HOST_ONE, HOST_TWO])
         self.assertEqual(result.code, 0, result.log)
         for number in (1, 2):
-            _, started, ended, seconds, outcome, _ = table_row(result.summary, number)
+            _, started, ended, seconds, outcome, _, wave = table_row(result.summary, number)
             self.assertRegex(started, r"^\d\d:\d\d:\d\d$")
             self.assertRegex(ended, r"^\d\d:\d\d:\d\d$")
             self.assertRegex(seconds, r"^\d+$")
             self.assertEqual(outcome, "ok")
+            self.assertEqual(wave, "1")
         self.assertIn("Every host succeeded.", result.summary)
         self.assertNotIn("deploy@", result.log + result.summary)
 
@@ -9081,6 +9082,196 @@ class HostsAtOnceTests(unittest.TestCase):
         self.assertFalse(lines[0].startswith("### Check"), lines[0])
         self.assertTrue(any(line.startswith("### Check, host by host") for line in lines))
         self.assertEqual(table_row(sandbox.summary.read_text(), 2)[5], "ssh exit 11")
+
+
+# The stand-in for ssh that writes when each call of a host begins and when it ends, in one file, and
+# takes half a second over each call. A host asked after another has ended begins after that host's
+# last "end" line; a host asked while another is running begins before it.
+_EVENT_LOG = (
+    'echo "begin $dest $n" >> "$STUB_DIR/events.log"\n'
+    "sleep 0.5\n"
+    'echo "end $dest $n" >> "$STUB_DIR/events.log"\n'
+)
+assert SSH_STUB.count('base="$STUB_DIR/$dest"\n') == 1
+EVENT_SSH_STUB = SSH_STUB.replace('base="$STUB_DIR/$dest"\n', _EVENT_LOG + 'base="$STUB_DIR/$dest"\n', 1)
+
+FIRST_HOP = "hop@Host-Three"
+SECOND_HOP = "relay@HOST-TWO"
+HOST_FOUR = "deploy@host-four"
+# The hops come first in the list, so no wave is the list's own order. Host numbers: 1 the first hop, 2 the
+# second hop, 3 and 4 neither.
+HOP_HOSTS = [HOST_THREE, HOST_TWO, HOST_ONE, HOST_FOUR]
+HOP_NAMES = re.compile(r"host-(one|two|three|four)|gateway|relay|hop@|deploy@", re.IGNORECASE)
+
+
+def hop_values(**changes: str) -> dict[str, str]:
+    values = {
+        "HOSTS": hosts_text(HOP_HOSTS),
+        "JUMP_HOST": FIRST_HOP,
+        "JUMP_KEY": JUMP_KEY,
+        "JUMP2_HOST": SECOND_HOP,
+        "JUMP2_KEY": JUMP2_KEY,
+        "JUMP2_HOSTS": f"{HOST_FOUR}\n",
+        "CONTINUE_PAST_FAILED_APPLY": "true",
+    }
+    values.update(changes)
+    return values
+
+
+def events_of(sandbox: Sandbox) -> list[tuple[str, str]]:
+    """The begin and end lines of every call, in the order they were written."""
+    path = sandbox.stubs / "events.log"
+    return [(words[0], words[1]) for words in (line.split(" ") for line in path.read_text().splitlines())]
+
+
+def first_begin(events: list[tuple[str, str]], dest: str) -> int:
+    return events.index(("begin", dest))
+
+
+def last_end(events: list[tuple[str, str]], dest: str) -> int:
+    return max(index for index, event in enumerate(events) if event == ("end", dest))
+
+
+class HopWaveTests(unittest.TestCase):
+    """With the hosts at once, a host that is a hop for others is applied after the hosts reached through it."""
+
+    def sandbox(self, hosts: list[str], failing: tuple[str, ...] = ()) -> Sandbox:
+        sandbox = Sandbox(self)
+        sandbox.stub("ssh", EVENT_SSH_STUB)
+        for host in hosts:
+            if host in failing:
+                sandbox.host(host, 30, summary_line("failed", 30, "apply", "@SHA@", 0, "playbook-failed"))
+            else:
+                sandbox.host(host, 10, APPLIED, second=(0, UNCHANGED, ""))
+        return sandbox
+
+    def apply(self, sandbox: Sandbox, **changes: str) -> Result:
+        return sandbox.run(find_step_named("apply", "Apply on each host"), apply_env(**hop_values(**changes)), shared_actions_workspace(sandbox))
+
+    def waves(self, result: Result, count: int) -> list[str]:
+        return [table_row(result.summary, number)[6] for number in range(1, count + 1)]
+
+    def test_the_first_hop_is_applied_last_and_the_second_hop_before_it_after_every_other_host_has_ended(self) -> None:
+        sandbox = self.sandbox(HOP_HOSTS)
+        result = self.apply(sandbox)
+        self.assertEqual(result.code, 0, result.log)
+        events = events_of(sandbox)
+        for other in (HOST_ONE, HOST_FOUR):
+            self.assertGreater(first_begin(events, HOST_TWO), last_end(events, other), "the second hop began before a host of wave 1 had ended")
+            self.assertGreater(first_begin(events, HOST_THREE), last_end(events, other), "the first hop began before a host of wave 1 had ended")
+        self.assertGreater(first_begin(events, HOST_THREE), last_end(events, HOST_TWO), "the first hop began before the second hop had ended")
+        self.assertEqual([sandbox.calls(host) for host in HOP_HOSTS], [2, 2, 2, 2])
+
+    def test_the_hops_are_found_by_their_host_part_whatever_the_user_or_the_case(self) -> None:
+        sandbox = self.sandbox(HOP_HOSTS)
+        result = self.apply(sandbox)
+        self.assertEqual(result.code, 0, result.log)
+        self.assertEqual(self.waves(result, 4), ["3", "2", "1", "1"], result.summary)
+
+    def test_the_log_gives_each_wave_by_count_only_and_no_host_name(self) -> None:
+        sandbox = self.sandbox(HOP_HOSTS)
+        result = self.apply(sandbox)
+        self.assertEqual(result.code, 0, result.log)
+        wave_lines = [line for line in result.log.splitlines() if re.match(r"wave \d: ", line)]
+        self.assertEqual(wave_lines, ["wave 1: 2 hosts", "wave 2: 1 host", "wave 3: 1 host"])
+        self.assertEqual(result.log.count(" has ended."), 3)
+        self.assertIsNone(HOP_NAMES.search(result.log + result.summary), result.log)
+
+    def test_the_table_shows_every_selected_host_with_its_wave_and_the_record_holds_it_too(self) -> None:
+        sandbox = self.sandbox(HOP_HOSTS)
+        result = self.apply(sandbox)
+        self.assertEqual(result.code, 0, result.log)
+        self.assertIn("| Host | Started (UTC) | Ended (UTC) | Seconds | Result | Detail | Wave |", result.summary)
+        record = json.loads((sandbox.temp / "ansible-apply-fanout" / "fanout.json").read_text())
+        self.assertEqual({host["number"]: host["wave"] for host in record["hosts"]}, {1: 3, 2: 2, 3: 1, 4: 1})
+
+    def test_a_failed_host_of_an_earlier_wave_does_not_stop_a_later_wave(self) -> None:
+        cases = {
+            "a host of wave 1": (HOST_ONE,),
+            "the second hop": (HOST_TWO,),
+            "every host but the first hop": (HOST_ONE, HOST_TWO, HOST_FOUR),
+        }
+        for name, failing in cases.items():
+            with self.subTest(name):
+                sandbox = self.sandbox(HOP_HOSTS, failing)
+                result = self.apply(sandbox)
+                self.assertNotEqual(result.code, 0, result.log)
+                self.assertEqual(sandbox.calls(HOST_THREE), 2, result.log)
+                self.assertEqual(sandbox.calls(HOST_TWO), 1 if HOST_TWO in failing else 2, result.log)
+                self.assertEqual(self.waves(result, 4), ["3", "2", "1", "1"], result.summary)
+                events = events_of(sandbox)
+                self.assertGreater(first_begin(events, HOST_THREE), last_end(events, HOST_TWO), "the first hop began before the second hop had ended")
+                self.assertIn("Host 1: applied, then a second run that changed nothing.", result.summary)
+                self.assertIn(f"{len(failing)} host(s) failed their apply", result.log)
+
+    def test_with_no_hop_configured_there_is_one_wave_as_before(self) -> None:
+        sandbox = self.sandbox(HOP_HOSTS)
+        result = self.apply(sandbox, JUMP_HOST="", JUMP_KEY="", JUMP2_HOST="", JUMP2_KEY="", JUMP2_HOSTS="")
+        self.assertEqual(result.code, 0, result.log)
+        wave_lines = [line for line in result.log.splitlines() if re.match(r"wave \d: ", line)]
+        self.assertEqual(wave_lines, ["wave 1: 4 hosts"])
+        self.assertEqual(result.log.count(" has ended."), 1)
+        self.assertEqual(self.waves(result, 4), ["1", "1", "1", "1"], result.summary)
+
+    def test_a_hop_that_was_not_planned_is_not_applied_and_the_others_stay_in_wave_one(self) -> None:
+        sandbox = self.sandbox(HOP_HOSTS)
+        result = self.apply(sandbox, APPLY_HOSTS="3 4")
+        self.assertEqual(result.code, 0, result.log)
+        self.assertEqual([sandbox.calls(host) for host in HOP_HOSTS], [0, 0, 2, 2])
+        self.assertEqual([table_row(result.summary, number)[6] for number in (3, 4)], ["1", "1"])
+        self.assertIn("Host 1: skipped, its plan failed.", result.summary)
+
+    def test_the_second_hop_alone_is_a_second_wave(self) -> None:
+        hosts = [HOST_TWO, HOST_ONE, HOST_FOUR]
+        sandbox = self.sandbox(hosts)
+        result = self.apply(sandbox, HOSTS=hosts_text(hosts), JUMP_HOST="hop@gateway.example")
+        self.assertEqual(result.code, 0, result.log)
+        self.assertEqual(self.waves(result, 3), ["2", "1", "1"], result.summary)
+        events = events_of(sandbox)
+        for other in (HOST_ONE, HOST_FOUR):
+            self.assertGreater(first_begin(events, HOST_TWO), last_end(events, other), "the second hop began before a host of wave 1 had ended")
+        self.assertIn("wave 2: 1 host", result.log)
+        self.assertNotIn("wave 3", result.log)
+
+    def test_the_first_hop_alone_is_a_second_wave_of_its_own(self) -> None:
+        hosts = [HOST_THREE, HOST_ONE]
+        sandbox = self.sandbox(hosts)
+        result = self.apply(sandbox, HOSTS=hosts_text(hosts), JUMP2_HOST="", JUMP2_KEY="", JUMP2_HOSTS="")
+        self.assertEqual(result.code, 0, result.log)
+        self.assertEqual(self.waves(result, 2), ["3", "1"], result.summary)
+        events = events_of(sandbox)
+        self.assertGreater(first_begin(events, HOST_THREE), last_end(events, HOST_ONE), "the first hop began before a host of wave 1 had ended")
+
+    def test_a_selected_host_that_cannot_be_compared_with_a_hop_refuses_before_any_host_or_key(self) -> None:
+        hosts = [HOST_ONE, "deploy@bad host"]
+        sandbox = self.sandbox(hosts)
+        result = self.apply(sandbox, HOSTS=hosts_text(hosts), JUMP2_HOST="", JUMP2_KEY="", JUMP2_HOSTS="")
+        self.assertNotEqual(result.code, 0, result.log)
+        self.assertIn("Host 2 is not of the form user@host, so it cannot be compared with the hops.", result.log)
+        self.assertIn("The hosts could not be put in waves.", result.log)
+        self.assertEqual(sandbox.ssh_log(), [])
+        self.assertFalse((sandbox.temp / "ansible-apply" / "id").exists())
+        self.assertNotIn("bad host", result.log + result.summary)
+
+    def test_a_host_that_is_not_selected_is_not_compared(self) -> None:
+        hosts = [HOST_ONE, "deploy@bad host"]
+        sandbox = self.sandbox(hosts)
+        result = self.apply(sandbox, HOSTS=hosts_text(hosts), APPLY_HOSTS="1", JUMP2_HOST="", JUMP2_KEY="", JUMP2_HOSTS="")
+        self.assertEqual(result.code, 0, result.log)
+        self.assertEqual([sandbox.calls(host) for host in hosts], [2, 0])
+
+    def test_without_the_input_the_hosts_stay_in_the_lists_order_with_no_wave(self) -> None:
+        sandbox = self.sandbox(HOP_HOSTS)
+        result = self.apply(sandbox, CONTINUE_PAST_FAILED_APPLY="false")
+        self.assertEqual(result.code, 0, result.log)
+        events = events_of(sandbox)
+        order = [dest for kind, dest in events if kind == "begin"]
+        self.assertEqual(order, [dest for host in HOP_HOSTS for dest in (host, host)])
+        self.assertEqual(len(table_row(result.summary, 1)), 6)
+        self.assertNotIn("Wave", result.summary)
+        self.assertNotIn("wave", result.log)
+        self.assertFalse((sandbox.temp / "ansible-apply-fanout" / "waves.txt").exists())
+        self.assertNotIn("wave", (sandbox.temp / "ansible-apply-fanout" / "fanout.json").read_text())
 
 
 if __name__ == "__main__":

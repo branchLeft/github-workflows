@@ -11,6 +11,7 @@ from . import (
     continue_apply,
     delivery,
     drift_check,
+    hop_waves,
     host_keys,
     hosts_at_once,
     jump,
@@ -47,6 +48,7 @@ CASES: list[Case] = [
         continue_apply,
         host_keys,
         hosts_at_once,
+        hop_waves,
     )
     for case in module.CASES
 ]

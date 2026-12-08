@@ -1,0 +1,75 @@
+"""A host that is a hop for others is applied only after the hosts reached through it have ended, and a failure never stops a later wave."""
+
+from __future__ import annotations
+
+from ..files import GATED_APPLY
+from ..model import Case, Edit
+from ..suites import HOP_WAVES
+
+FANOUT = ".github/actions/ssh-check-hosts/host_fanout.py"
+ORDERED = "test_the_first_hop_is_applied_last_and_the_second_hop_before_it_after_every_other_host_has_ended"
+FAILED_WAVE = "test_a_failed_host_of_an_earlier_wave_does_not_stop_a_later_wave"
+SECOND_HOP_ALONE = "test_the_second_hop_alone_is_a_second_wave"
+FIRST_HOP_ALONE = "test_the_first_hop_alone_is_a_second_wave_of_its_own"
+TABLE = "test_the_table_shows_every_selected_host_with_its_wave_and_the_record_holds_it_too"
+UNREADABLE = "test_a_selected_host_that_cannot_be_compared_with_a_hop_refuses_before_any_host_or_key"
+
+CASES: list[Case] = [
+    Case(
+        "hop waves: the first hop is applied in wave 1 with the hosts reached through it",
+        [Edit(FANOUT, "            if address == first:\n                wave = 3", "            if address == first:\n                wave = 1")],
+        [HOP_WAVES(ORDERED), HOP_WAVES(FIRST_HOP_ALONE)],
+    ),
+    Case(
+        "hop waves: the second hop is applied in wave 1 with the hosts reached through it",
+        [Edit(FANOUT, "if second is not None and address == second:\n                wave = 2", "if second is not None and address == second:\n                wave = 1")],
+        [HOP_WAVES(ORDERED), HOP_WAVES(SECOND_HOP_ALONE)],
+    ),
+    Case(
+        "hop waves: the hops are told by the whole destination, so another user hides them",
+        [Edit(FANOUT, "    return found.group(1).lower()", "    return found.group(0).lower()")],
+        [HOP_WAVES(ORDERED)],
+    ),
+    Case(
+        "hop waves: the hops are told with the case of the name kept",
+        [Edit(FANOUT, "    return found.group(1).lower()", "    return found.group(1)")],
+        [HOP_WAVES(ORDERED)],
+    ),
+    Case(
+        "hop waves: a wave is started without waiting for the one before it to end",
+        [Edit(GATED_APPLY, '              done <<< "$HOSTS"\n              wait\n              if [ "$in_wave" -gt 0 ]; then', '              done <<< "$HOSTS"\n              if [ "$in_wave" -gt 0 ]; then')],
+        [HOP_WAVES(ORDERED)],
+    ),
+    Case(
+        "hop waves: a failure in a wave stops the waves after it",
+        [
+            Edit(
+                GATED_APPLY,
+                '              wait\n              if [ "$in_wave" -gt 0 ]; then',
+                '              wait\n              if grep -qvx 0 "$fanout"/*.fanout.exit; then break; fi\n              if [ "$in_wave" -gt 0 ]; then',
+            ),
+        ],
+        [HOP_WAVES(FAILED_WAVE)],
+    ),
+    Case(
+        "hop waves: a selected host that cannot be read is taken for no hop",
+        [
+            Edit(
+                FANOUT,
+                '                raise WaveError("host", number) from None',
+                '                address = ""',
+            ),
+        ],
+        [HOP_WAVES(UNREADABLE)],
+    ),
+    Case(
+        "hop waves: the waves are not given to the report, so the table has no wave",
+        [Edit(GATED_APPLY, '            report_args+=(--waves "$fanout/waves.txt")', "            true")],
+        [HOP_WAVES(TABLE)],
+    ),
+    Case(
+        "hop waves: the waves file holds no host, so no host is put in any wave",
+        [Edit(GATED_APPLY, '            python3 "$fanout_script" waves --out "$fanout/waves.txt" || fail "The hosts could not be put in waves."', '            : > "$fanout/waves.txt"')],
+        [HOP_WAVES(ORDERED)],
+    ),
+]

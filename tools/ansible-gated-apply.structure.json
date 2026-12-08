@@ -761,7 +761,7 @@
               "SSH_KEY": "${{ secrets.ssh_apply_key }}"
             },
             "name": "Apply on each host, then run it again to prove nothing is left to change",
-            "run-sha256": "e39399b50f84f184090da6dfcb82f6fa1844275931ea05c9a5bea2ec0274f676"
+            "run-sha256": "15837801495a9caf522f5fbbebddd05bb5b0c852ae5cbf97665d284e3f4c3f14"
           }
         ],
         "timeout-minutes": "${{ inputs.apply-timeout-minutes }}"
@@ -1185,7 +1185,7 @@
           },
           "continue-past-failed-apply": {
             "default": false,
-            "description": "false (the default) stops the apply at the first host whose apply fails: the hosts after it get nothing in that run. true goes on to the hosts that remain after one host's apply fails (a failed first run, a second run that changed something, a lost connection, an answer that is not the expected line): each host's verdict is written to the step summary, the log and the summary name every host that failed and the reason, and the job still ends red. A host whose plan failed or was withheld is never applied either way. Leave it false when a commit can depend on an order across hosts, because a host after a failed one then runs without it.",
+            "description": "false (the default) stops the apply at the first host whose apply fails: the hosts after it get nothing in that run. true goes on to the hosts that remain after one host's apply fails (a failed first run, a second run that changed something, a lost connection, an answer that is not the expected line): each host's verdict is written to the step summary, the log and the summary name every host that failed and the reason, and the job still ends red. A host whose plan failed or was withheld is never applied either way. The hosts are applied at once in waves: a selected host that is the address of ssh_jump2_host is applied after the others have ended, and one that is the address of ssh_jump_host after that, so a host that other hosts are reached through is not applied while they are. Leave it false when a commit can depend on an order across hosts, because a host after a failed one then runs without it.",
             "required": false,
             "type": "boolean"
           },
