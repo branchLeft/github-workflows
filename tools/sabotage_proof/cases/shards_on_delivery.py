@@ -33,7 +33,7 @@ CASES: list[Case] = [
                     """,
                     14,
                 ),
-                indented('echo "A run that reaches no host must run lint and Molecule."', 14),
+                indented('echo "A run that reaches no host must run lint and Molecule."\n', 14),
             ),
         ],
         [GATE("test_a_run_that_reaches_no_host_cannot_skip_lint_or_the_shards_whatever_discover_said")],
@@ -50,7 +50,7 @@ CASES: list[Case] = [
                     """,
                     14,
                 ),
-                indented('echo "A delivery without shards must run lint and no Molecule shard."', 14),
+                indented('echo "A delivery without shards must run lint and no Molecule shard."\n', 14),
             ),
         ],
         [GATE("test_a_delivery_without_shards_is_red_if_a_shard_ran_or_discover_gave_another_answer")],
@@ -67,7 +67,7 @@ CASES: list[Case] = [
                     """,
                     12,
                 ),
-                indented('echo "A delivery with shards must run lint and Molecule together or skip both."', 12),
+                indented('echo "A delivery with shards must run lint and Molecule together or skip both."\n', 12),
             ),
         ],
         [GATE("test_a_delivery_with_the_shards_on_cannot_skip_only_one_of_lint_and_the_shards")],
@@ -97,24 +97,8 @@ CASES: list[Case] = [
         [
             Edit(
                 GATED_APPLY,
-                indented(
-                    """
-                    type: boolean
-                    required: false
-                    default: true
-                    prepare-command:
-                    """,
-                    6,
-                ),
-                indented(
-                    """
-                    type: boolean
-                    required: false
-                    default: false
-                    prepare-command:
-                    """,
-                    6,
-                ),
+                "        type: boolean\n        required: false\n        default: true\n      prepare-command:",
+                "        type: boolean\n        required: false\n        default: false\n      prepare-command:",
             ),
         ],
         [SKIP_RERUN_DECLARATION("test_run_shards_on_delivery_defaults_to_running_them")],
