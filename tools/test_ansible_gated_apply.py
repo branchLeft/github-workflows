@@ -2661,6 +2661,7 @@ class ApplyTests(unittest.TestCase):
         self.assertNotIn("host-one", result.log)
         self.assertNotIn("gateway.example", result.log)
         self.assertIn("task Copy to a host name via a host name ?(id) ?", result.log)
+        self.assertNotIn("$(id)", result.log)
         self.assertNotIn("\x1b", result.log)
 
     def test_a_missing_script_leaves_the_failure_as_it_was_with_only_the_playbook_added(self) -> None:
