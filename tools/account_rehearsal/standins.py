@@ -237,10 +237,11 @@ ls -la "$HOME" "$HOME/Library/Keychains"
         if Path(f"{PG_BIN}/initdb").exists():
             return
         _, found = self.sh("any Postgres on the image",
-                           "ls -d /opt/homebrew/opt/postgresql@*/bin 2>&1; "
-                           "ls /opt/homebrew/Cellar 2>&1 | grep -i postgres", check=False)
-        bins = sorted(ln for ln in found.splitlines() if ln.endswith("/bin")
-                      and "No such" not in ln)
+                           "for d in /opt/homebrew/opt/postgresql@*/bin(N); do echo $d; done; "
+                           "ls /opt/homebrew/Cellar 2>&1 | grep -i postgres; "
+                           "brew search postgresql 2>&1 | head -20", check=False)
+        bins = sorted(ln for ln in found.splitlines() if ln.startswith("/opt/homebrew/opt/")
+                      and ln.endswith("/bin"))
         if not bins:
             self.sh("install a supported Postgres", "brew install postgresql@17")
             bins = ["/opt/homebrew/opt/postgresql@17/bin"]
