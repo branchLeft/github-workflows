@@ -146,11 +146,11 @@ class Machine:
                 f"sudo /bin/sh -c 'umask 077; echo dummy > /private/var/rehearsal-runbook/"
                 f"keychain-password; chown {WRAP}:{WRAP} /private/var/rehearsal-runbook/"
                 f"keychain-password' && id {WRAP}")
-        program = ("import sys\\nsys.stderr.write(\\\"secret_run: unknown entry\\\\n\\\")\\n"
-                   "sys.exit(2)\\n")
+        program = ("'import sys' 'sys.stderr.write(\"secret_run: unknown entry\\\\n\")' "
+                   "'sys.exit(2)'")
         self.sh("the stand-in wrapper program, root-owned",
                 f"sudo install -d -o root -g wheel -m 755 /usr/local/libexec/rehearsal-runbook && "
-                f"printf '{program}' > /private/tmp/rehearsal-secret_run.py && "
+                f"printf '%s\\n' {program} > /private/tmp/rehearsal-secret_run.py && "
                 f"sudo install -o root -g wheel -m 644 /private/tmp/rehearsal-secret_run.py "
                 f"/usr/local/libexec/rehearsal-runbook/secret_run.py && "
                 f"rm -f /private/tmp/rehearsal-secret_run.py && "
@@ -279,7 +279,10 @@ ls -la "$HOME" "$HOME/Library/Keychains"
         _, listing = self.sh("apps on the image with a maker's team identifier",
                              "for a in /Applications/*.app; do t=$(/usr/bin/codesign -dv \"$a\" "
                              "2>&1 | sed -n 's/^TeamIdentifier=//p'); /usr/bin/codesign --verify "
-                             "--deep --strict \"$a\" >/dev/null 2>&1 && echo \"$a|$t\"; done",
+                             "--deep --strict \"$a\" >/dev/null 2>&1 && /usr/bin/codesign "
+                             "--verify --deep --strict -R=\"anchor apple generic and certificate "
+                             "leaf[subject.OU] = \\\"$t\\\"\" \"$a\" >/dev/null 2>&1 && "
+                             "echo \"$a|$t\"; done",
                              check=False)
         found: list[tuple[str, str]] = []
         for line in listing.splitlines():
@@ -287,9 +290,10 @@ ls -la "$HOME" "$HOME/Library/Keychains"
             if path.startswith("/Applications/") and re.fullmatch(r"[A-Z0-9]{10}", team):
                 found.append((path, team))
         self.ctx.expect["apps_found"] = str(len(found))
-        if len(found) < 2:
+        if not found:
             return
-        for (src, team), name, ou in zip(found[:2], ("Docker", "Claude"),
+        pair = [found[0], found[1] if len(found) > 1 else found[0]]
+        for (src, team), name, ou in zip(pair, ("Docker", "Claude"),
                                          ("9BNSXJN65R", "Q6L2SF6YDW"), strict=True):
             self.sh(f"stand-in {name}.app: a link to {src}",
                     f"sudo ln -s '{src}' /Applications/{name}.app")
@@ -326,7 +330,7 @@ ls -la "$HOME" "$HOME/Library/Keychains"
         Path("/private/tmp/rehearsal-package.zip").write_bytes(data)
         self.sh("the downloaded zip, as the browser leaves it in Downloads",
                 f"sudo install -o {self.ctx.admin} -g staff -m 644 /private/tmp/rehearsal-package.zip "
-                f"'{dest}' && ls -l '{dest}'")
+                f"'{dest}' && sudo ls -l '{dest}'")
         self.ctx.expect["zip_sha256"] = hashlib.sha256(data).hexdigest()
         self.ctx.expect["managed_sha256"] = hashlib.sha256(
             (pkg / "managed-settings.json").read_bytes()).hexdigest()

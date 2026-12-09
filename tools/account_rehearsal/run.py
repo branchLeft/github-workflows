@@ -156,6 +156,7 @@ class Runner:
         print(f"block text:\n{body}", flush=True)
         outcome = self.terminal(which).run(body, answers=answers, typed=value,
                                            timeout=use.timeout)
+        self.ctx.good = block.good
         verdict, detail = self.judge(outcome, use.checks)
         self.show(ident, which, block, body, outcome, verdict, detail)
         self.record(ident, block.card, verdict, which, detail or " ".join(outcome.prompts), primary)
@@ -270,11 +271,11 @@ def scenario(r: Runner) -> None:
     _, home_view = m.sh("the agent account's home as sysadminctl made it",
                         f"ls -lde {home(c.agent)}", check=False)
     r.side("4.x", "4", True, f"agent home after sysadminctl: {home_view}", note=True)
-    r.block("4.2", typed="rehearsal-scratch2", label="4.2 (scratch name)", primary=False)
-    r.block("4.4", label="4.4 (a scratch standard account)", primary=False)
-    r.block("4.gb", label="4.gb (the scratch account)")
-    r.gone("4.gb.x", "4", "rehearsal-scratch2", "card 4 go-back: deletes the account and its home")
+    r.block("4.gb", label="4.gb (the card's go-back, on the agent account just made)")
+    r.gone("4.gb.x", "4", c.agent, "card 4 go-back: deletes the account and its home")
     r.block("4.2", label="4.2 (typed again after the go-back)", primary=False)
+    r.block("4.4", label="4.4 (again after the go-back)", primary=False)
+    r.block("4.5", label="4.5 (again after the go-back)", primary=False)
 
     # ---- card 5
     r.block("5.1")
@@ -300,6 +301,11 @@ def scenario(r: Runner) -> None:
     r.block("6.4")
     r.block("6.5")
     r.block("6.gb.i1", "admin", label="6.gb (the card's go-back)", primary=False)
+    _, modes6 = m.sh("the two homes after the card 6 go-back",
+                     f"ls -ld {home(c.admin)} {home(c.present)}", check=False)
+    r.side("6.x", "6", all(ln.startswith("drwxr-xr-x") for ln in modes6.splitlines()
+                           if ln.startswith("d")) and modes6.count("drwxr-xr-x") == 2,
+           f"after the go-back both homes are 755: {modes6!r}")
     r.block("6.4", label="6.4 (sealed again)", primary=False)
 
     # ---- card 7
@@ -322,8 +328,11 @@ def scenario(r: Runner) -> None:
             f"files made by `sudo -u A tar | sudo -u B tar`: {modes2!r}")
     r.block("7.gb", "admin", label="7.gb (the card's go-back)", primary=False)
     _, left = m.sh("what the go-back left", f"sudo ls -A {home(c.agent)}", check=False)
-    r.side("7.x3", "7", "workspace" not in left and ".config" not in left,
-            f"after the go-back the agent home holds: {left!r}")
+    _, config_left = m.sh("what the go-back left in .config", f"sudo ls -A {home(c.agent)}/.config",
+                          check=False)
+    r.side("7.x3", "7", all(x not in left for x in ("workspace", ".claude")) and not
+           config_left.strip(),
+           f"after the go-back the agent home holds: {left!r}; its .config holds: {config_left!r}")
     for step in ("7.5", "7.6", "7.7", "7.8", "7.9", "7.10", "7.11", "7.12", "7.13"):
         r.block(step, label=f"{step} (again after the go-back)", primary=False)
 
@@ -341,6 +350,9 @@ def scenario(r: Runner) -> None:
     # ---- card 9
     for step in ("9.1", "9.2", "9.3", "9.4", "9.5"):
         r.block(step)
+    m.sh("what still runs as the present account after the kill",
+         f"/bin/ps -U {c.present} -o pid,ppid,stat,etime,command; "
+         f"/usr/bin/pgrep -u {c.present} | /usr/bin/wc -l", check=False)
     r.not_rehearsable("9.6")
     r.end_terminal("present")
     r.end_terminal("admin")

@@ -27,6 +27,7 @@ class Ctx:
     probe_labels: list[str] = field(default_factory=list)
     console_user: str = ""
     uid_delta: int = 1
+    good: str = ""
     notes: list[str] = field(default_factory=list)
 
     @property
@@ -193,11 +194,15 @@ def make_specs(c: Ctx) -> dict[str, Spec]:
     add("2.3", rc0(), nlines(1), has(r"^git version .* \(Apple Git-\d+\)$"))
     add("2.4",
         alt(exact(rf"^{p},[0-9A-F-]{{36}}$", rf"^{n},[0-9A-F-]{{36}}$"),
-            empty(),
-            "FileVault is off on the runner, so `fdesetup list` prints nothing; the line "
-            "format and the two-account list are not rehearsable here"),
+            call(fde_format),
+            "`fdesetup list` prints `name,identifier` lines as the card says, but lists only "
+            "accounts holding a secure token; the stand-in accounts were made by script and "
+            "hold none, so the two-account list is not rehearsable here"),
         answers=("admin",))
-    add("2.5", exact(r"^1$"))
+    add("2.5", alt(exact(r"^1$"), exact(r"^0$"),
+                   "the runner logs its own account in by itself, so the count is 0; the card "
+                   "says what a name printed means, and this is that case, on the runner's own "
+                   "account"))
     add("2.gb.i1", rc0(), empty(), answers=("admin",))
     add("5.gb.i1", rc0(), empty(), answers=("admin",))
     add("5.gb.i2", rc0(), empty())
@@ -232,8 +237,7 @@ def make_specs(c: Ctx) -> dict[str, Spec]:
     add("6.4", rc0(), nlines(2), has(rf"^drwx------\+ .* /Users/{n}$"),
         has(rf"^drwx------\+ .* /Users/{p}$"), answers=("admin",))
     add("6.5", exact(r"Permission denied$", r"Permission denied$"), answers=("admin", "admin"))
-    add("6.gb.i1", rc0(), nlines(2), has(rf"^drwxr-xr-x\+ .* /Users/{n}$"),
-        has(rf"^drwxr-xr-x\+ .* /Users/{p}$"), answers=("admin",))
+    add("6.gb.i1", rc0(), empty(), answers=("admin",))
     add("7.1", rc0(), empty(), typed="OLD_USER")
     add("7.2", rc0(), empty(), typed="AGENT_USER")
     add("7.3", exact(rf"^/Users/{p} /Users/{a}$"))
@@ -258,15 +262,17 @@ def make_specs(c: Ctx) -> dict[str, Spec]:
     add("8.3", rc0(), nlines(5), has(rf"^{a} ALL = \(_rehearsalwrap\)"),
         has(r"parsed OK$"), answers=("admin",))
     add("8.4", rc0(), has(r"parsed OK$"), lacks(r"(?i)error|warning"), answers=("admin",))
-    add("8.5", has(r"\(_rehearsalwrap\) NOPASSWD:.*python3\.9"), lacks(r"\(ALL"),
+    add("8.5", call(lambda o, c: None if re.search(
+            r"\(_rehearsalwrap\) NOPASSWD:\s+/Library/Developer/CommandLineTools/\S*python3\.9",
+            " ".join(o.lines)) else "no rule naming the Command Line Tools Python"),
+        lacks(r"\(ALL"),
         call(lambda o, c: None if len([ln for ln in o.lines if re.match(r"^\s+\(", ln)]) == 1
              else "not exactly one rule line for the agent account"),
         has(r"^0$"), answers=("admin", "admin"))
     add("8.6", rc0(), nlines(1), has(r"^secret_run:"), answers=("admin",))
     add("8.gb", rc0(), has(r"parsed OK$"), answers=("admin",))
     add("9.1", rc0(), empty(), typed="OLD_USER")
-    add("9.2", rc0(), has(r"^postgres "), has(r"^redis-server "), has(r"^ollama "),
-        answers=("admin",))
+    add("9.2", rc0(), call(lsof_names), call(lsof_has_names), answers=("admin",))
     add("9.3", rc0(), lacks(r"No such file"),
         has(r"^homebrew\.mxcl\.postgresql@14\.plist\.disabled$"),
         has(r"^homebrew\.mxcl\.redis\.plist\.disabled$"),
@@ -280,9 +286,9 @@ def make_specs(c: Ctx) -> dict[str, Spec]:
     add("9.7", rc0(), empty(), typed="OLD_USER")
     add("9.8", call(lambda o, c: None if o.lines and o.lines[0].strip() == "0"
                     else f"first line {o.lines[:1]!r}, card: 0"),
-        lacks(r"^(postgres|redis-ser|ollama|limactl|com\.docke|claude)"),
+        call(lsof_names), lacks(r"^(postgres|redis-ser|ollama|limactl|com\.docke|claude)"),
         lacks(r":(5432|6379|11434) "), answers=("admin",))
-    add("10.2", exact(rf"^{a}$", r"^0$", r"^0$"))
+    add("10.2", exact(rf"^{a}$", r"^0$", r"^\s*0$"))
     add("12.1", rc0(), empty(), typed="OLD_USER")
     add("12.2", rc0(), empty(), typed="NEW_USER")
     add("12.3", exact(rf"^/Users/{p} /Users/{n}$"))
@@ -293,7 +299,7 @@ def make_specs(c: Ctx) -> dict[str, Spec]:
             f"digest does not start with the card-5 digest {c.digest16!r}"))
     add("12.6", rc0(), nlines(3), lacks(r"No such file"))
     add("12.7", probes_all("REFUSED"))
-    add("12.9", rc0(), lacks(r"^(postgres|redis-ser|ollama)\s"), lacks(rf"^\S+\s+\d+\s+{p}\s"),
+    add("12.9", rc0(), call(lsof_names), lacks(r"^(postgres|redis-ser|ollama)\s"), lacks(rf"^\S+\s+\d+\s+{p}\s"),
         lacks(r":(5432|6379|11434) "), answers=("admin",))
     add("13.2", rc0(), call(listening_check), answers=("admin",))
     add("13.3", probes_all("REFUSED"))
@@ -314,6 +320,30 @@ def make_specs(c: Ctx) -> dict[str, Spec]:
     add("17.4", rc0(), no_problem_text(), answers=("admin",))
     add("17.v.i1", call(accounts_check))
     return s
+
+
+def fde_format(o: Outcome, c: Ctx) -> str | None:
+    ok = bool(o.lines) and all(re.fullmatch(r"[^,\s]+,[0-9A-F-]{36}", ln) for ln in o.lines)
+    return None if ok else f"lines {o.lines[:3]!r} are not `name,identifier`"
+
+
+def card_names(c: Ctx) -> list[str]:
+    return re.findall(r"`([^`]+)`", c.good)
+
+
+def lsof_names(o: Outcome, c: Ctx) -> str | None:
+    """lsof cuts a command name at nine characters: a card naming a longer one cannot match."""
+    long = [t for t in card_names(c) if re.fullmatch(r"[A-Za-z][A-Za-z0-9._-]{9,}", t)]
+    return None if not long else (
+        f"the card names {long}, but lsof prints at most nine characters of a command name")
+
+
+def lsof_has_names(o: Outcome, c: Ctx) -> str | None:
+    for word in ("postgres", "redis", "ollama"):
+        token = next((t for t in card_names(c) if t.startswith(word)), word)
+        if not any(ln.startswith(token + " ") for ln in o.lines):
+            return f"no line starts with {token!r}"
+    return None
 
 
 def controls_check(o: Outcome, c: Ctx) -> str | None:
