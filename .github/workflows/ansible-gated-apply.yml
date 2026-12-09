@@ -1411,6 +1411,7 @@ jobs:
           CONTINUE_PAST_FAILED_APPLY: ${{ inputs.continue-past-failed-apply }}
           FAILED_TASKS: ${{ needs.plan.outputs.failed_tasks }}
           ONLY_HOSTS: ${{ inputs.only-hosts }}
+          APPLY_NAMES: ${{ needs.plan.outputs.apply_names }}
         run: |
           set -euo pipefail
           fail() {
@@ -1948,7 +1949,7 @@ jobs:
           # The names of the hosts whose apply and second run both passed, for the caller of this
           # workflow, written before any way out below so that a red run still names the hosts that
           # did settle. Names only, from the playbook each host answered with.
-          applied_hosts=$(python3 "$select_script" names --dir "$fanout") || applied_hosts=""
+          applied_hosts=$(python3 "$select_script" names --dir "$fanout" --allowed "$APPLY_NAMES") || applied_hosts=""
           echo "applied_hosts=$applied_hosts" >> "$GITHUB_OUTPUT"
           failed=$(jq -r '.failed | length' "$fanout/fanout.json")
           failed_hosts=$(jq -r '.failed | map(tostring) | join(", ")' "$fanout/fanout.json")
@@ -2136,6 +2137,8 @@ jobs:
             done
             for name in $APPLIED_HOSTS; do
               [[ "$name" =~ $name_re ]] || continue
+              # A name the plan did not choose to apply is one that two hosts shared, so it is never settled.
+              printf '%s\n' "$apply_set" | grep -qxF -- "$name" || continue
               settled="$settled$name"$'\n'
             done
             for name in $UNNAMED_CHANGING_HOSTS; do

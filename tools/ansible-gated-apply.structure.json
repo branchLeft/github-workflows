@@ -777,6 +777,7 @@
           {
             "env": {
               "APPLY_HOSTS": "${{ steps.guard.outputs.apply_hosts }}",
+              "APPLY_NAMES": "${{ needs.plan.outputs.apply_names }}",
               "CONTINUE_PAST_FAILED_APPLY": "${{ inputs.continue-past-failed-apply }}",
               "FAILED_TASKS": "${{ needs.plan.outputs.failed_tasks }}",
               "HOSTS": "${{ secrets.ssh_hosts }}",
@@ -796,7 +797,7 @@
             },
             "id": "apply",
             "name": "Apply on each host, then run it again to prove nothing is left to change",
-            "run-sha256": "b9293bd609c4026eabe43dbfadfda7c45dc0aff2ca9b897b5a0b16a475917e09"
+            "run-sha256": "d9cd9c0172aefced630978a8a61a92ea539c52626493f95a339414b7475bc53d"
           }
         ],
         "timeout-minutes": "${{ inputs.apply-timeout-minutes }}"
@@ -849,7 +850,7 @@
             "id": "settle",
             "if": "always()",
             "name": "Name the hosts this run settled",
-            "run-sha256": "152f228e053f7c964f98343954959ed9d7214a60099ee0843e5e40f284b4a6c3"
+            "run-sha256": "ca73866cb94db41788e3847d418ddc1395abaec9041c2e31fa565dc3947dcc39"
           }
         ],
         "timeout-minutes": 5

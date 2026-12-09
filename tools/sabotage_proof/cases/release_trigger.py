@@ -295,8 +295,30 @@ CASES: list[Case] = [
         [SETTLED_HOSTS("test_the_hosts_that_only_hosts_held_back_are_named_sorted_and_are_not_settled")],
     ),
     Case(
+        "settled hosts: an applied name the plan did not choose is settled",
+        [Edit(GATED_APPLY, '              printf \'%s\\n\' "$apply_set" | grep -qxF -- "$name" || continue\n', "")],
+        [
+            SETTLED_HOSTS("test_a_name_that_two_planned_hosts_shared_is_never_settled_whatever_the_apply_did"),
+            SETTLED_HOSTS("test_an_applied_name_is_settled_only_when_the_plan_chose_it"),
+        ],
+    ),
+    Case(
+        "settled hosts: the apply names a host whose name the plan did not choose",
+        [Edit(GATED_APPLY, ' --allowed "$APPLY_NAMES")', ")")],
+        [
+            APPLIED_HOSTS("test_a_name_the_plan_did_not_choose_is_named_for_no_host_whichever_of_two_sharing_it_passed"),
+            APPLIED_HOSTS("test_a_host_that_passed_is_named_only_when_the_plan_chose_its_name"),
+        ],
+    ),
+    Case(
+        "host select (script): names ignores the names the plan chose",
+        [Edit(HOST_SELECT, "if args.allowed is not None:", "if False:")],
+        [HOST_SELECT_COMMANDS("test_names_keeps_only_the_names_the_plan_chose_so_a_shared_name_is_out_when_one_host_passed")],
+        HOST_SELECT_TESTS,
+    ),
+    Case(
         "settled hosts: a name that two applied hosts share is named",
-        [Edit(HOST_SELECT, 'print(" ".join(settle(only_once(names))))', 'print(" ".join(settle(names)))')],
+        [Edit(HOST_SELECT, "    single = only_once(names)\n", "    single = frozenset(names)\n")],
         [APPLIED_HOSTS("test_a_name_that_two_applied_hosts_share_is_named_for_neither")],
     ),
     Case(

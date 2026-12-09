@@ -877,6 +877,7 @@ class StructureTests(unittest.TestCase):
                 "CONTINUE_PAST_FAILED_APPLY": "${{ inputs.continue-past-failed-apply }}",
                 "FAILED_TASKS": "${{ needs.plan.outputs.failed_tasks }}",
                 "ONLY_HOSTS": "${{ inputs.only-hosts }}",
+                "APPLY_NAMES": "${{ needs.plan.outputs.apply_names }}",
             }),
             ("plan", "Read the task record of the caller's previous run", {
                 "GH_TOKEN": "${{ github.token }}",
@@ -3053,6 +3054,7 @@ def apply_env(**changes: str) -> dict[str, str]:
         "CONTINUE_PAST_FAILED_APPLY": "false",
         "FAILED_TASKS": "",
         "ONLY_HOSTS": "",
+        "APPLY_NAMES": "alpha bravo charlie",
     }
     values.update(changes)
     if "APPLY_HOSTS" not in changes:
@@ -3168,6 +3170,33 @@ class AppliedHostsOutputTests(unittest.TestCase):
         result = self.apply(sandbox)
         self.assertEqual(result.code, 0, result.log)
         self.assertEqual(result.outputs["applied_hosts"], "")
+
+    def test_a_name_the_plan_did_not_choose_is_named_for_no_host_whichever_of_two_sharing_it_passed(self) -> None:
+        # Host 1 plans clean and host 3 would change, both answer alpha: the plan drops the shared name from
+        # the names it applies, so no mix of passes and failures may bring it back.
+        mixes = {
+            "the clean one passes and the changing one fails": (0, 30),
+            "both pass": (0, 0),
+            "both fail": (30, 30),
+            "the clean one fails and the changing one passes": (30, 0),
+        }
+        for label, (clean_rc, changing_rc) in mixes.items():
+            with self.subTest(mix=label):
+                sandbox = Sandbox(self)
+                for host, rc in ((HOST_ONE, clean_rc), (HOST_TWO, changing_rc)):
+                    if rc == 30:
+                        sandbox.host(host, 30, with_playbook(PLAYBOOK_FAILED, "alpha"), FAILED_TASK_ERROR)
+                    else:
+                        sandbox.host(host, 10, with_playbook(APPLIED, "alpha"), second=(0, with_playbook(UNCHANGED, "alpha"), ""))
+                result = self.apply(sandbox, APPLY_NAMES="", CONTINUE_PAST_FAILED_APPLY="true")
+                self.assertEqual(result.outputs["applied_hosts"], "")
+
+    def test_a_host_that_passed_is_named_only_when_the_plan_chose_its_name(self) -> None:
+        sandbox = Sandbox(self)
+        self.settled(sandbox, HOST_ONE)
+        self.settled(sandbox, HOST_TWO)
+        result = self.apply(sandbox, APPLY_NAMES="bravo")
+        self.assertEqual(result.outputs["applied_hosts"], "bravo")
 
     def test_a_host_the_apply_set_left_out_says_so_in_the_summary_when_only_hosts_is_set(self) -> None:
         sandbox = Sandbox(self)
@@ -3912,6 +3941,18 @@ class SettledHostsTests(unittest.TestCase):
     def test_a_red_apply_names_the_hosts_that_passed_and_none_that_failed(self) -> None:
         result = self.settle(CLEAN_HOSTS="alpha", APPLY_NAMES="alpha bravo charlie", APPLIED_HOSTS="charlie", APPLY="failure")
         self.assertEqual(result.outputs["settled_hosts"], "charlie")
+
+    def test_a_name_that_two_planned_hosts_shared_is_never_settled_whatever_the_apply_did(self) -> None:
+        # The plan left the shared name out of its apply names; one host passing its apply must not bring it back.
+        for apply in ("failure", "success"):
+            with self.subTest(apply=apply):
+                result = self.settle(CLEAN_HOSTS="", APPLY_NAMES="", APPLIED_HOSTS="alpha", APPLY=apply)
+                self.assertEqual(result.code, 0, result.log)
+                self.assertEqual(result.outputs["settled_hosts"], "")
+
+    def test_an_applied_name_is_settled_only_when_the_plan_chose_it(self) -> None:
+        result = self.settle(APPLY_NAMES="bravo", APPLIED_HOSTS="alpha bravo", APPLY="failure")
+        self.assertEqual(result.outputs["settled_hosts"], "bravo")
 
     def test_a_run_with_nothing_clean_and_nothing_applied_names_nothing(self) -> None:
         self.assertEqual(self.settle().outputs["settled_hosts"], "")

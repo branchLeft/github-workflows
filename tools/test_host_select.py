@@ -233,6 +233,15 @@ class CommandTests(unittest.TestCase):
                 (directory / f"0000{number}.fanout.playbook").write_text(f"ansible/playbooks/{playbook}.yml\n")
             self.assertEqual(self.run_main("names", "--dir", scratch), (0, "bravo\n"))
 
+    def test_names_keeps_only_the_names_the_plan_chose_so_a_shared_name_is_out_when_one_host_passed(self) -> None:
+        with tempfile.TemporaryDirectory() as scratch:
+            directory = Path(scratch)
+            (directory / "00001.fanout.playbook").write_text("ansible/playbooks/alpha.yml\n")
+            (directory / "00002.fanout.playbook").write_text("ansible/playbooks/bravo.yml\n")
+            self.assertEqual(self.run_main("names", "--dir", scratch), (0, "alpha bravo\n"))
+            self.assertEqual(self.run_main("names", "--dir", scratch, "--allowed", ""), (0, "\n"))
+            self.assertEqual(self.run_main("names", "--dir", scratch, "--allowed", "bravo charlie"), (0, "bravo\n"))
+
     def test_select_refuses_two_hosts_with_one_name_when_names_are_given_and_says_no_name(self) -> None:
         with tempfile.TemporaryDirectory() as scratch:
             path = Path(scratch) / "rows.txt"

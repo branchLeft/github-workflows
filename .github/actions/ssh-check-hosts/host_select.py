@@ -161,8 +161,12 @@ def command_names(args: argparse.Namespace) -> int:
             continue
         if found is not None:
             names.append(found)
-    # A name two applied hosts share says nothing of either, so it is left out.
-    print(" ".join(settle(only_once(names))))
+    # A name two hosts share says nothing of either, so it is left out. The plan already left a shared name out
+    # of the names it chose to apply, so a name outside that list is left out too, whichever hosts passed.
+    single = only_once(names)
+    if args.allowed is not None:
+        single = single & frozenset(args.allowed.split())
+    print(" ".join(settle(single)))
     return 0
 
 
@@ -176,6 +180,7 @@ def build_parser() -> argparse.ArgumentParser:
     pick.add_argument("--rows", required=True)
     named = commands.add_parser("names", help="print the host names of the playbooks the applied hosts answered with")
     named.add_argument("--dir", required=True)
+    named.add_argument("--allowed", default=None, help="the names the plan chose to apply; a name outside it is left out")
     return parser
 
 
