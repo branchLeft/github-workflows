@@ -41,7 +41,10 @@ name: Ansible gated apply
 # run takes the unique group above for discover, lint and the Molecule legs, and the
 # plan and apply groups below as a push does, so plan and apply stay one at a time for
 # every event. It has no before-commit, so the caller's prepare-command is not run for
-# it, and a caller that sets one gets lint and Molecule in full on such a run.
+# it, and a caller that sets one gets lint and Molecule in full on such a run unless it
+# passes run-shards-on-delivery: false for that event (a schedule or a manual run is a
+# delivery, so the input holds there as on a push; the caller's own expression that is
+# true only for a push keeps the shards on a push). Lint still runs.
 #
 # A host that fails its plan fails the plan, and nothing is applied, unless the
 # caller sets skip-failed-hosts: then the plan goes on without the failed hosts,
@@ -260,14 +263,16 @@ on:
         default: false
       only-hosts:
         description: >-
-          Empty (the default): the apply covers every host that is clean or would change, as
-          before. Otherwise one line of host names separated by spaces, each of lowercase letters,
-          digits, dash and underscore (at most 32 characters, at most 64 names): the apply then
-          covers every host that would change, and a clean host only if it is named. Every host is
-          still planned. A host is named by the playbook its own answer gives (alpha for
-          ansible/playbooks/alpha.yml), never by its address, so a name that no host in the
-          caller's list answers with selects nothing. With this set the apply may cover fewer
-          hosts than the plan passed, and skip-failed-hosts is not needed for that.
+          Empty (the default): the apply covers every host that is clean or would change, as a
+          push always did. Otherwise one line of host names separated by spaces, each of lowercase
+          letters, digits, dash and underscore (at most 32 characters, at most 64 names): the apply
+          then covers only the named hosts whose plan was clean or would change. A host that would
+          change and is not named is held back, never applied, and is named in the output
+          unnamed_changing_hosts. Every host is still planned. A host is named by the playbook its
+          own answer gives (alpha for ansible/playbooks/alpha.yml), never by its address, so a name
+          that no host in the caller's list answers with selects nothing, and two hosts that answer
+          with one name make the plan fail. With this set the apply may cover fewer hosts than the
+          plan passed, and skip-failed-hosts is not needed for that.
         type: string
         required: false
         default: ''
@@ -275,12 +280,22 @@ on:
       settled_hosts:
         description: >-
           The names, separated by a space and sorted, of the hosts this run left at the commit it
-          ran for: every host whose plan was clean, and every host whose apply and second run both
-          changed nothing more. A name is the playbook name the host's own answer gave. Empty for a
-          run that reaches no host, for a dry run and when the plan did not pass. The run can be red
-          and still name hosts that did settle (one host of several failed its apply), so a caller
-          that acts on it checks what it needs of the run's result first. No address is ever in it.
+          ran for. A host is named only if it individually passed: its apply and second run both
+          changed nothing more, or its plan was clean and it was not in the apply set (so a host
+          that plans clean and then fails its apply is never named). When the apply never ran,
+          every host whose plan was clean is named. A name is the playbook name the host's own
+          answer gave, and a name two hosts answered with is left out. Empty for a run that reaches
+          no host, for a dry run and when the plan did not pass. A run that is red because one host
+          failed still names the other hosts that passed, so a caller that acts on it checks what
+          it needs of the run's result first. No address is ever in it.
         value: ${{ jobs.checks.outputs.settled_hosts }}
+      unnamed_changing_hosts:
+        description: >-
+          The names, separated by a space and sorted, of the hosts that would change at this run's
+          commit and that only-hosts left out of the apply, so a caller sees the drift it held
+          back. Empty without only-hosts, for a run that reaches no host, for a dry run and when the
+          plan did not pass. Names only, never an address.
+        value: ${{ jobs.checks.outputs.unnamed_changing_hosts }}
     secrets:
       ssh_hosts:
         description: >-
@@ -458,6 +473,10 @@ jobs:
           esac
           if [ -n "$ONLY_HOSTS" ]; then
             read -r -a only_hosts <<< "$ONLY_HOSTS"
+            if [ "${#only_hosts[@]}" -eq 0 ]; then
+              echo "::error::The only-hosts input names no host: leave it empty or name hosts."
+              exit 1
+            fi
             if [ "${#only_hosts[@]}" -gt 64 ]; then
               echo "::error::The only-hosts input names more than 64 hosts."
               exit 1
@@ -944,6 +963,8 @@ jobs:
       jump2_hosts_digest: ${{ steps.ssh.outputs.jump2-hosts-digest }}
       apply_hosts: ${{ steps.ssh.outputs.apply-hosts }}
       clean_hosts: ${{ steps.ssh.outputs.clean-hosts }}
+      apply_names: ${{ steps.ssh.outputs.apply-names }}
+      unnamed_changing_hosts: ${{ steps.ssh.outputs.unnamed-changing-hosts }}
       failed_hosts: ${{ steps.ssh.outputs.failed-hosts }}
       failed_tasks: ${{ steps.ssh.outputs.failed-tasks }}
     steps:
@@ -1389,6 +1410,7 @@ jobs:
           PUSH_PLAYBOOK: ${{ inputs.push-playbook }}
           CONTINUE_PAST_FAILED_APPLY: ${{ inputs.continue-past-failed-apply }}
           FAILED_TASKS: ${{ needs.plan.outputs.failed_tasks }}
+          ONLY_HOSTS: ${{ inputs.only-hosts }}
         run: |
           set -euo pipefail
           fail() {
@@ -1874,7 +1896,11 @@ jobs:
                 # plan knew no task.
                 skip_note=$(python3 "$task_script" skipped --tasks "$FAILED_TASKS" --host "$i" \
                   --hide="$dest" --hide="${dest#*@}" --hide="$JUMP_HOST" --hide="${JUMP_HOST#*@}" --hide="$JUMP2_HOST" --hide="${JUMP2_HOST#*@}" 2> /dev/null < /dev/null) || skip_note=""
-                printf 'Host %s: skipped, its plan failed%s.\n' "$i" "${skip_note:+, $skip_note}" >> "$GITHUB_STEP_SUMMARY"
+                if [ -n "$ONLY_HOSTS" ]; then
+                  printf 'Host %s: skipped, it is not in the apply set (its plan failed, or only-hosts left it out)%s.\n' "$i" "${skip_note:+, $skip_note}" >> "$GITHUB_STEP_SUMMARY"
+                else
+                  printf 'Host %s: skipped, its plan failed%s.\n' "$i" "${skip_note:+, $skip_note}" >> "$GITHUB_STEP_SUMMARY"
+                fi
                 continue
                 ;;
             esac
@@ -1948,7 +1974,11 @@ jobs:
             echo "Commit $SHA applied on $((applied - failed)) of $applied host(s)."
           fi
           if [ "$applied" -lt "$i" ]; then
-            echo "$((i - applied)) host(s) were skipped because their plan failed."
+            if [ -n "$ONLY_HOSTS" ]; then
+              echo "$((i - applied)) host(s) were not applied: their plan failed, or only-hosts left them out."
+            else
+              echo "$((i - applied)) host(s) were skipped because their plan failed."
+            fi
           fi
           if [ "$failed" -gt 0 ]; then
             printf 'Failed: host(s) %s. Each host after a failed one was still asked.\n' "$failed_hosts" >> "$GITHUB_STEP_SUMMARY"
@@ -1967,6 +1997,7 @@ jobs:
     timeout-minutes: 5
     outputs:
       settled_hosts: ${{ steps.settle.outputs.settled_hosts }}
+      unnamed_changing_hosts: ${{ steps.settle.outputs.unnamed_changing_hosts }}
     steps:
       - name: Require every job to have ended as expected
         env:
@@ -2066,11 +2097,15 @@ jobs:
           fi
           echo "Every job ended as expected."
 
-      # The names of the hosts this run left settled, for a caller to act on. It runs on every way
-      # out and never fails the job: any doubt gives an empty list. A host is settled when its plan
-      # was clean, or when its apply and its second run both changed nothing more. Nothing is named
-      # for a run that reaches no host, for a dry run or when the plan did not pass. The names are
-      # the playbook names the hosts' own answers gave, so no address is ever in them.
+      # The names of the hosts this run left settled, and of the hosts only-hosts held back, for a
+      # caller to act on. It runs on every way out and never fails the job: any doubt gives an
+      # empty list. A host is settled only if it individually passed: its apply and its second run
+      # both changed nothing more, or its plan was clean and it was not in the apply set. When the
+      # apply job ran at all (it did not end skipped), a clean host that was in the apply set counts
+      # only if it was applied, so a host that plans clean in check mode and then fails its apply is
+      # never named, red run or not. When the apply never ran, every clean host stays settled. Nothing
+      # is named for a run that reaches no host, for a dry run or when the plan did not pass. The
+      # names are the playbook names the hosts' own answers gave, so no address is ever in them.
       - name: Name the hosts this run settled
         id: settle
         if: always()
@@ -2078,22 +2113,40 @@ jobs:
           DELIVERY: ${{ needs.discover.outputs.delivery }}
           DRY_RUN: ${{ inputs.dry-run }}
           PLAN: ${{ needs.plan.result }}
+          APPLY: ${{ needs.apply.result }}
           CLEAN_HOSTS: ${{ needs.plan.outputs.clean_hosts }}
+          APPLY_NAMES: ${{ needs.plan.outputs.apply_names }}
           APPLIED_HOSTS: ${{ needs.apply.outputs.applied_hosts }}
+          UNNAMED_CHANGING_HOSTS: ${{ needs.plan.outputs.unnamed_changing_hosts }}
         run: |
           set -uo pipefail
           set -f
           export LC_ALL=C
           settled=""
+          held=""
           name_re='^[a-z0-9][a-z0-9_-]{0,31}$'
           if [ "$DELIVERY" = true ] && [ "$DRY_RUN" != true ] && [ "$PLAN" = success ]; then
-            for name in $CLEAN_HOSTS $APPLIED_HOSTS; do
-              if [[ "$name" =~ $name_re ]]; then
-                settled="$settled$name"$'\n'
+            apply_set=$(for name in $APPLY_NAMES; do printf '%s\n' "$name"; done)
+            for name in $CLEAN_HOSTS; do
+              [[ "$name" =~ $name_re ]] || continue
+              if [ "$APPLY" != skipped ] && printf '%s\n' "$apply_set" | grep -qxF -- "$name"; then
+                continue
               fi
+              settled="$settled$name"$'\n'
+            done
+            for name in $APPLIED_HOSTS; do
+              [[ "$name" =~ $name_re ]] || continue
+              settled="$settled$name"$'\n'
+            done
+            for name in $UNNAMED_CHANGING_HOSTS; do
+              [[ "$name" =~ $name_re ]] || continue
+              held="$held$name"$'\n'
             done
             settled=$(printf '%s' "$settled" | sort -u | tr '\n' ' ')
             settled="${settled% }"
+            held=$(printf '%s' "$held" | sort -u | tr '\n' ' ')
+            held="${held% }"
           fi
           echo "settled_hosts=$settled" >> "$GITHUB_OUTPUT"
-          echo "This run settled $(printf '%s' "$settled" | wc -w | tr -d ' ') host(s)."
+          echo "unnamed_changing_hosts=$held" >> "$GITHUB_OUTPUT"
+          echo "This run settled $(printf '%s' "$settled" | wc -w | tr -d ' ') host(s) and held back $(printf '%s' "$held" | wc -w | tr -d ' ') that would change."

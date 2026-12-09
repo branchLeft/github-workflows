@@ -73,7 +73,7 @@
       },
       "only-hosts": {
         "default": "",
-        "description": "Empty (the default): every host that is clean or would change is named in apply-hosts. Otherwise one line of host names, separated by spaces, each of lowercase letters, digits, dash and underscore (at most 32 characters, at most 64 names): apply-hosts then holds every host that would change, and a clean host only if its own answer names it. A host is named by the playbook it answers with (ansible/playbooks/alpha.yml is alpha), never by its address, so a name that no listed host answers with selects nothing. A plan setting: refused with fail-on-changes.",
+        "description": "Empty (the default): every host that is clean or would change is named in apply-hosts, as a push always did. Otherwise one line of host names, separated by spaces, each of lowercase letters, digits, dash and underscore (at most 32 characters, at most 64 names): apply-hosts then holds only the named hosts whose answer is clean or would change. A host that would change and is not named is held back, never applied, and is listed in unnamed-changing-hosts. A host is named by the playbook it answers with (ansible/playbooks/alpha.yml is alpha), never by its address, so a name that no listed host answers with selects nothing, and two hosts that answer with one name refuse the plan. A plan setting: refused with fail-on-changes.",
         "required": false
       },
       "previous-task-record": {
@@ -132,6 +132,10 @@
         "description": "The places in the hosts list, as numbers from 1 and separated by a space, of the hosts whose answer was clean or would change, in ascending order. Numbers and not names, because a host name is a secret and a job output that holds one is dropped. Without skip-failed-hosts and only-hosts it is every host whenever the step succeeds.",
         "value": "${{ steps.report.outputs.apply_hosts }}"
       },
+      "apply-names": {
+        "description": "The names, separated by a space and sorted, of the hosts in apply-hosts, each the playbook name its own answer gave. A name two hosts answered with is left out. Names only.",
+        "value": "${{ steps.report.outputs.apply_names }}"
+      },
       "clean-hosts": {
         "description": "The names, separated by a space and sorted, of the hosts whose answer was clean, each the playbook name its own answer gave (see only-hosts). Empty when none is clean. No address, and nothing a host did not answer.",
         "value": "${{ steps.report.outputs.clean_hosts }}"
@@ -175,6 +179,10 @@
       "push-hosts-digest": {
         "description": "The SHA-256 of the validated push list, so a later job can prove it uses the same push hosts. Empty when push-hosts is empty.",
         "value": "${{ steps.validate.outputs.push_hosts_digest }}"
+      },
+      "unnamed-changing-hosts": {
+        "description": "The names, separated by a space and sorted, of the hosts that would change and that only-hosts held back, so the caller can see the drift it left alone. Empty without only-hosts. Names only.",
+        "value": "${{ steps.report.outputs.unnamed_changing_hosts }}"
       }
     },
     "runs": {
@@ -249,7 +257,7 @@
           },
           "id": "report",
           "name": "Judge the answers, scan the diff and write the result",
-          "run-sha256": "70ff410f4444e12a699b9b85c8a5d17fd4e77f91e27b0cbbe71f04534cd3576a",
+          "run-sha256": "0efcf95ab34a334a5d312d22b6c1705ee147c25f74250609cf4a6db019803df0",
           "shell": "bash"
         },
         {
@@ -780,6 +788,7 @@
               "JUMP_HOST": "${{ secrets.ssh_jump_host }}",
               "JUMP_KEY": "${{ secrets.ssh_jump_key }}",
               "KNOWN_HOSTS": "${{ secrets.ssh_known_hosts }}",
+              "ONLY_HOSTS": "${{ inputs.only-hosts }}",
               "PUSH_HOSTS": "${{ secrets.ssh_push_hosts }}",
               "PUSH_PLAYBOOK": "${{ inputs.push-playbook }}",
               "SHA": "${{ needs.plan.outputs.sha }}",
@@ -787,7 +796,7 @@
             },
             "id": "apply",
             "name": "Apply on each host, then run it again to prove nothing is left to change",
-            "run-sha256": "c5b78da6be8583c4a97b281b84c0d0ab46097b19901c414b2efa665b00cd33f3"
+            "run-sha256": "b9293bd609c4026eabe43dbfadfda7c45dc0aff2ca9b897b5a0b16a475917e09"
           }
         ],
         "timeout-minutes": "${{ inputs.apply-timeout-minutes }}"
@@ -803,7 +812,8 @@
           "apply"
         ],
         "outputs": {
-          "settled_hosts": "${{ steps.settle.outputs.settled_hosts }}"
+          "settled_hosts": "${{ steps.settle.outputs.settled_hosts }}",
+          "unnamed_changing_hosts": "${{ steps.settle.outputs.unnamed_changing_hosts }}"
         },
         "runs-on": "ubuntu-24.04",
         "steps": [
@@ -828,15 +838,18 @@
           {
             "env": {
               "APPLIED_HOSTS": "${{ needs.apply.outputs.applied_hosts }}",
+              "APPLY": "${{ needs.apply.result }}",
+              "APPLY_NAMES": "${{ needs.plan.outputs.apply_names }}",
               "CLEAN_HOSTS": "${{ needs.plan.outputs.clean_hosts }}",
               "DELIVERY": "${{ needs.discover.outputs.delivery }}",
               "DRY_RUN": "${{ inputs.dry-run }}",
-              "PLAN": "${{ needs.plan.result }}"
+              "PLAN": "${{ needs.plan.result }}",
+              "UNNAMED_CHANGING_HOSTS": "${{ needs.plan.outputs.unnamed_changing_hosts }}"
             },
             "id": "settle",
             "if": "always()",
             "name": "Name the hosts this run settled",
-            "run-sha256": "d545cb522e9bbf775a7c41f8993c7b8ccdfaba34ea93ae8313dc51c5de004b48"
+            "run-sha256": "152f228e053f7c964f98343954959ed9d7214a60099ee0843e5e40f284b4a6c3"
           }
         ],
         "timeout-minutes": 5
@@ -881,7 +894,7 @@
             },
             "id": "context",
             "name": "Decide whether this run may reach a host",
-            "run-sha256": "54a0db46c80c26bcd2709c938c3a1c5b6003812a1aea31dbf6fe96681b2d78e4"
+            "run-sha256": "6f4884dbd1239a7338b0b260cd8196f9cc997b8162d680e3174bba67e5c10af6"
           },
           {
             "env": {
@@ -1024,6 +1037,7 @@
         ],
         "outputs": {
           "apply_hosts": "${{ steps.ssh.outputs.apply-hosts }}",
+          "apply_names": "${{ steps.ssh.outputs.apply-names }}",
           "clean_hosts": "${{ steps.ssh.outputs.clean-hosts }}",
           "failed_hosts": "${{ steps.ssh.outputs.failed-hosts }}",
           "failed_tasks": "${{ steps.ssh.outputs.failed-tasks }}",
@@ -1032,7 +1046,8 @@
           "jump2_hosts_digest": "${{ steps.ssh.outputs.jump2-hosts-digest }}",
           "push_hosts_digest": "${{ steps.ssh.outputs.push-hosts-digest }}",
           "sha": "${{ steps.guard.outputs.sha }}",
-          "shared_sha": "${{ steps.pin.outputs.sha }}"
+          "shared_sha": "${{ steps.pin.outputs.sha }}",
+          "unnamed_changing_hosts": "${{ steps.ssh.outputs.unnamed-changing-hosts }}"
         },
         "permissions": {
           "actions": "read",
@@ -1266,7 +1281,7 @@
           },
           "only-hosts": {
             "default": "",
-            "description": "Empty (the default): the apply covers every host that is clean or would change, as before. Otherwise one line of host names separated by spaces, each of lowercase letters, digits, dash and underscore (at most 32 characters, at most 64 names): the apply then covers every host that would change, and a clean host only if it is named. Every host is still planned. A host is named by the playbook its own answer gives (alpha for ansible/playbooks/alpha.yml), never by its address, so a name that no host in the caller's list answers with selects nothing. With this set the apply may cover fewer hosts than the plan passed, and skip-failed-hosts is not needed for that.",
+            "description": "Empty (the default): the apply covers every host that is clean or would change, as a push always did. Otherwise one line of host names separated by spaces, each of lowercase letters, digits, dash and underscore (at most 32 characters, at most 64 names): the apply then covers only the named hosts whose plan was clean or would change. A host that would change and is not named is held back, never applied, and is named in the output unnamed_changing_hosts. Every host is still planned. A host is named by the playbook its own answer gives (alpha for ansible/playbooks/alpha.yml), never by its address, so a name that no host in the caller's list answers with selects nothing, and two hosts that answer with one name make the plan fail. With this set the apply may cover fewer hosts than the plan passed, and skip-failed-hosts is not needed for that.",
             "required": false,
             "type": "string"
           },
@@ -1350,8 +1365,12 @@
         },
         "outputs": {
           "settled_hosts": {
-            "description": "The names, separated by a space and sorted, of the hosts this run left at the commit it ran for: every host whose plan was clean, and every host whose apply and second run both changed nothing more. A name is the playbook name the host's own answer gave. Empty for a run that reaches no host, for a dry run and when the plan did not pass. The run can be red and still name hosts that did settle (one host of several failed its apply), so a caller that acts on it checks what it needs of the run's result first. No address is ever in it.",
+            "description": "The names, separated by a space and sorted, of the hosts this run left at the commit it ran for. A host is named only if it individually passed: its apply and second run both changed nothing more, or its plan was clean and it was not in the apply set (so a host that plans clean and then fails its apply is never named). When the apply never ran, every host whose plan was clean is named. A name is the playbook name the host's own answer gave, and a name two hosts answered with is left out. Empty for a run that reaches no host, for a dry run and when the plan did not pass. A run that is red because one host failed still names the other hosts that passed, so a caller that acts on it checks what it needs of the run's result first. No address is ever in it.",
             "value": "${{ jobs.checks.outputs.settled_hosts }}"
+          },
+          "unnamed_changing_hosts": {
+            "description": "The names, separated by a space and sorted, of the hosts that would change at this run's commit and that only-hosts left out of the apply, so a caller sees the drift it held back. Empty without only-hosts, for a run that reaches no host, for a dry run and when the plan did not pass. Names only, never an address.",
+            "value": "${{ jobs.checks.outputs.unnamed_changing_hosts }}"
           }
         },
         "secrets": {

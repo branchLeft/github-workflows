@@ -613,8 +613,13 @@ discover job says `delivery=false`, and the plan and apply jobs each refuse agai
 For a schedule or a manual run the event must also say the repository is not a fork (a push is
 held to "not a fork" as it always was). A schedule or a manual run has no commit before it, so
 the caller's `prepare-command` is not run for it and, with one set, lint and Molecule run in
-full; it takes a group of its own for discover, lint and the Molecule legs and the same plan and
-apply groups as a push, so plan and apply stay one at a time for every event. A caller adds the
+full unless the caller passes `run-shards-on-delivery: false` for that event. A schedule or a
+manual run is a delivery, so that input holds there exactly as on a push: the Molecule shards
+are skipped and lint still runs. A caller that wants the shards on a push and not on a schedule
+passes an expression of its own that is true only for a push (`github.event_name == 'push'`);
+nothing else has to be passed. It takes a group of its own for discover, lint and the Molecule
+legs and the same plan and apply groups as a push, so plan and apply stay one at a time for
+every event. A caller adds the
 triggers it wants (`schedule:` or `workflow_dispatch:`) to its own workflow; nothing changes for
 a caller that keeps only `push`.
 
@@ -624,21 +629,34 @@ a caller that keeps only `push`.
 apply. Both name a host by the playbook its own answer gives (`ansible/playbooks/alpha.yml` is
 `alpha`), because the host list is a secret and a job output that holds an address is dropped.
 
-- **`only-hosts`** (input, empty by default). Every host is planned as before. With names given,
-  the apply covers every host whose plan would change something (a host that drifted is never
-  left behind) and a clean host only if it is named, so that its apply and the second run that
-  must change nothing are the proof for it. A clean host that is not named is not applied. A
-  name that no host in the caller's own `ssh_hosts` answers with selects nothing: the list can
-  only narrow what the plan found, never reach a host that is not listed. The log says how many
-  names matched no host and never prints one. The apply job accepts a partial list when this
-  input is set, as it does with `skip-failed-hosts`; a malformed list stops the run in the
+- **`only-hosts`** (input, empty by default). Empty: the apply covers every host that is clean
+  or would change, exactly as a push always did. With names given, every host is still planned,
+  but the apply covers only the named hosts whose plan was clean or would change. A host that
+  would change and is not named is held back and never applied; it is listed, by name, in the
+  workflow output `unnamed_changing_hosts`, so the caller sees the drift it left alone. A clean
+  host that is not named is not applied either. A name that no host in the caller's own
+  `ssh_hosts` answers with selects nothing: the list can only narrow what the plan found, never
+  reach a host that is not listed. The log says how many names matched no host and how many
+  hosts that would change were held back, and never prints a name. When every host that would
+  change is held back, no approval is asked: the plan reports no change for the apply. Two hosts
+  that answer with the same playbook name make the plan fail, because a name could not say
+  which host is meant. The apply job accepts a partial list when this input is set, as it does
+  with `skip-failed-hosts`; a malformed list, or one of spaces alone, stops the run in the
   discover job.
 - **`settled_hosts`** (output). The names, separated by a space and sorted, of the hosts this
-  run left at its commit: every host whose plan was clean and every host whose apply and second
-  run both passed. It is empty for a run that reaches no host, for a dry run and when the plan
-  did not pass. A run with one host failed can be red and still name the others, so a caller
-  that cuts anything from it checks the result it needs first. The apply job writes its part
-  before it can fail, so a red apply still names the hosts that settled.
+  run left at its commit. A host is named only if it individually passed: its apply and the
+  second run both changed nothing more, or its plan was clean and it was not in the apply set.
+  When the apply job ran at all, a host that planned clean and was in the apply set is named
+  only if it was applied and passed, so a host that plans clean in check mode and then fails its
+  apply is never named, whatever the run's colour. When the apply never ran (nothing to change,
+  or it was not approved), every host whose plan was clean is named. A run that is red because
+  one host failed still names the other hosts that passed their own apply; they did settle at
+  this commit, and a caller that cuts anything from the list checks the result it needs first.
+  It is empty for a run that reaches no host, for a dry run and when the plan did not pass. A
+  name that two hosts answered with is left out.
+- **`unnamed_changing_hosts`** (output). The names, separated by a space and sorted, of the
+  hosts that would change at this commit and that `only-hosts` left out of the apply. Empty
+  without `only-hosts`.
 
 A caller that wants them reads `needs.<job>.outputs.settled_hosts` and passes `only-hosts`
 from its own workflow; one that does neither is unchanged.
@@ -694,9 +712,9 @@ Any failure stops the job before the key is read.
 | `prepare-command` | empty | A `.py` file of the caller's repository, relative to `working-directory`, that the discover job runs on a delivery as `python3 <file> --before <commit before the push> --sha <pushed commit>`, so the caller's preparation costs no runner of its own. It prints `shards=true` or `shards=false`, `tested=true` or `tested=false` and, optionally, a `directories<<END` block of `role-directories` globs to test instead of the input. With `skip-rerun-after-merge-group`, lint and Molecule are skipped only when it says `shards=false` and `tested=true`; a failed command or an answer without both lines counts as `shards=true` and `tested=false`, so a failure runs more. The checkout then takes the full history. See "The order of the jobs". |
 | `skip-failed-hosts` | `false` | `false`: one host that fails its plan fails the plan and nothing is applied. `true`: the hosts that failed are left out, the apply (after approval) covers the hosts that passed, and the run ends red while any host was skipped. Leave it `false` when a commit can depend on an order across hosts. See "When one host fails its plan (`skip-failed-hosts`)". |
 | `continue-past-failed-apply` | `false` | `false`: the apply stops at the first host whose apply fails. `true`: it records that host in the step summary, goes on to the remaining planned hosts, names every failed host, and still ends red. A host whose plan failed is never applied either way. See "When one host fails its apply (`continue-past-failed-apply`)". |
-| `only-hosts` | empty | Empty: the apply covers every host that is clean or would change, as before. Otherwise one line of host names separated by spaces (lowercase letters, digits, dash and underscore; at most 32 characters each, at most 64 names): the apply covers every host that would change, and a clean host only if it is named. Every host is still planned. A host is named by the playbook its own answer gives, never by its address. See "Which hosts the apply covers, and what a run settled". |
+| `only-hosts` | empty | Empty: the apply covers every host that is clean or would change, as a push always did. Otherwise one line of host names separated by spaces (lowercase letters, digits, dash and underscore; at most 32 characters each, at most 64 names): the apply covers only the named hosts that are clean or would change; a host that would change and is not named is held back and listed in `unnamed_changing_hosts`. Every host is still planned. A host is named by the playbook its own answer gives, never by its address. See "Which hosts the apply covers, and what a run settled". |
 
-The workflow has one output, `settled_hosts`; see the same section.
+The workflow has two outputs, `settled_hosts` and `unnamed_changing_hosts`; see the same section.
 | `host-timeout-minutes` | 65 | One host call is stopped after this long (the host's own limit is one hour by default). |
 | `plan-timeout-minutes` | 90 | Bound of the plan job. |
 | `apply-timeout-minutes` | 180 | Bound of the apply job, not counting the wait for approval. |
@@ -1956,7 +1974,7 @@ job loads the host check"), and it takes the secrets as inputs.
 | `environment` | empty | The deployment environment named in the plan wording. Not read when `fail-on-changes` is `true`. |
 | `fail-on-changes` | `false` | `false` is the plan: a host that would change is a result, and the step fails only for a host that is not clean for another reason (it did not answer, refused, failed or had its diff withheld). `true` is the drift check: any answer that is not clean also fails the step, and the summary names the kind. |
 | `skip-failed-hosts` | `false` | `false` keeps the plan all-or-nothing. `true` lets the plan go on without the hosts that failed: every host is judged the same way, the step fails only when no host passed, and `apply-hosts` names the hosts that did. Ignored when `fail-on-changes` is `true`. See "When one host fails its plan" under `ansible-gated-apply.yml`. |
-| `only-hosts` | empty | One line of host names, separated by spaces, that picks the hosts `apply-hosts` holds: every host that would change, and a clean host only if its own answer names it (the playbook name, `alpha` for `ansible/playbooks/alpha.yml`). Empty keeps every clean or changing host. Refused with `fail-on-changes`. See "Which hosts the apply covers, and what a run settled" under `ansible-gated-apply.yml`. |
+| `only-hosts` | empty | One line of host names, separated by spaces, that picks the hosts `apply-hosts` holds: only the named hosts that are clean or would change (the playbook name, `alpha` for `ansible/playbooks/alpha.yml`). A host that would change and is not named is held back and listed in `unnamed-changing-hosts`. Empty keeps every clean or changing host. Refused with `fail-on-changes`. See "Which hosts the apply covers, and what a run settled" under `ansible-gated-apply.yml`. |
 | `previous-task-record` | empty | The path of the task record of the caller's previous run. A host that fails on the task it names for that host is flagged as a repeat. Empty, missing or unreadable flags nothing and is never a failure. |
 | `task-record-name` | empty | The name of the run artifact that keeps this run's task record, for the next run to read. Empty keeps none. |
 
@@ -1965,6 +1983,8 @@ job loads the host check"), and it takes the secrets as inputs.
 | `has-changes` | `false` only when every host answered clean for this commit (with `skip-failed-hosts`, every host that passed); `true` otherwise. |
 | `apply-hosts` | The places in the host list, from 1 and separated by a space, of the hosts whose answer was clean or would change. Numbers and not names, because a host name is a secret and a job output that holds one is dropped. |
 | `clean-hosts` | The names, separated by a space and sorted, of the hosts whose answer was clean, each the playbook name the host's own answer gave. Empty when none is. No address. |
+| `apply-names` | The names, separated by a space and sorted, of the hosts in `apply-hosts`, each the playbook name the host's own answer gave. A name two hosts answered with is left out. No address. |
+| `unnamed-changing-hosts` | The names, separated by a space and sorted, of the hosts that would change and that `only-hosts` held back. Empty without `only-hosts`. No address. |
 | `failed-hosts` | The number of hosts whose answer was a failure of any kind. Above 0 on a successful step only with `skip-failed-hosts`. |
 | `failed-tasks` | One JSON object on one line: a failed host's number in the host list and the note that names the task it failed on, with the repeat flag when it applies. `{}` when no task is known. See "The failed task and the repeat flag". |
 | `hosts-digest` | The SHA-256 of the validated host list. The apply job recomputes it from the same secret and refuses a list that differs. |

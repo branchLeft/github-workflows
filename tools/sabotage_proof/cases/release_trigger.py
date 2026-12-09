@@ -15,6 +15,7 @@ from ..suites import (
     APPLIED_HOSTS,
     APPLY_TRIGGER_EVENTS,
     FIND_PREVIOUS,
+    HOST_SELECT_COMMANDS,
     HOST_SELECT_NAMES,
     HOST_SELECT_ROWS,
     ONLY_HOSTS_APPLY_GUARD,
@@ -22,12 +23,14 @@ from ..suites import (
     ONLY_HOSTS_PLAN,
     ONLY_HOSTS_VALIDATE,
     PLAN_GUARD,
+    SCHEDULED_SHARDS,
     SETTLED_HOSTS,
     TRIGGER_EVENTS,
 )
 from ..text import indented
 
 NARROWING = "(not wanted or row.name in wanted)"
+CHOSEN = 'row.verdict in ("clean", "changes") and ' + NARROWING
 RANGE_CHECK = indented(
     r"""
     [ "$number" -le "$host_count" ] || fail "The planned apply hosts name a host beyond the end of the hosts list."
@@ -135,18 +138,41 @@ CASES: list[Case] = [
         ],
         [APPLY_TRIGGER_EVENTS("test_every_event_but_the_three_is_refused_even_on_the_default_branch")],
     ),
-    # only-hosts: it narrows the apply to the hosts it names (and to hosts that would change), and a name
-    # that no host in the caller's list answers with selects nothing.
+    # only-hosts: it narrows the apply to the hosts it names, a host that would change and is not named is
+    # held back and listed, and a name that no host in the caller's list answers with selects nothing.
     Case(
         "only-hosts: a clean host that is not named is applied all the same",
         [Edit(HOST_SELECT, NARROWING, "True")],
         [
             ONLY_HOSTS_PLAN("test_a_clean_host_that_is_not_named_is_not_applied_but_is_still_named_clean"),
-            ONLY_HOSTS_PLAN("test_a_named_clean_host_is_applied_with_every_host_that_would_change"),
+            ONLY_HOSTS_PLAN("test_only_the_named_hosts_that_are_clean_or_would_change_are_applied"),
         ],
     ),
     Case(
-        "only-hosts: a name that no host answers with turns the list into no list and every clean host is applied",
+        "only-hosts: a host that would change is applied whether or not it is named",
+        [Edit(HOST_SELECT, CHOSEN, 'row.verdict == "changes" or (row.verdict == "clean" and ' + NARROWING + ")")],
+        [
+            ONLY_HOSTS_PLAN("test_a_host_that_would_change_and_is_not_named_is_not_applied_and_is_listed"),
+            ONLY_HOSTS_PLAN("test_when_every_host_that_would_change_is_held_back_the_plan_reports_nothing_to_apply"),
+        ],
+    ),
+    Case(
+        "only-hosts: a host that would change and is named is left out",
+        [Edit(HOST_SELECT, CHOSEN, 'row.verdict == "clean" and ' + NARROWING)],
+        [ONLY_HOSTS_PLAN("test_a_host_that_would_change_and_is_named_is_applied_and_is_not_listed_as_held")],
+    ),
+    Case(
+        "only-hosts: the hosts that would change and are held back are not listed",
+        [Edit(HOST_SELECT, 'held = [row for row in rows if row.verdict == "changes" and row not in chosen]', "held: list[Row] = []")],
+        [ONLY_HOSTS_PLAN("test_a_host_that_would_change_and_is_not_named_is_not_applied_and_is_listed")],
+    ),
+    Case(
+        "only-hosts: an approval is asked although every host that would change is held back",
+        [Edit(ACTION, 'if [ -n "$ONLY_HOSTS" ] && [ "$changing_applied" -eq 0 ]; then\n          echo "has_changes=false"', 'if false; then\n          echo "has_changes=false"')],
+        [ONLY_HOSTS_PLAN("test_when_every_host_that_would_change_is_held_back_the_plan_reports_nothing_to_apply")],
+    ),
+    Case(
+        "only-hosts: a name that no host answers with turns the list into no list and every host is applied",
         [Edit(HOST_SELECT, NARROWING, "(not wanted.intersection(r.name for r in rows) or row.name in wanted)")],
         [
             ONLY_HOSTS_PLAN("test_a_name_that_no_host_answers_with_selects_nothing_and_is_counted_but_never_printed"),
@@ -160,13 +186,18 @@ CASES: list[Case] = [
     ),
     Case(
         "only-hosts: a host that failed its plan is applied when it is named",
-        [Edit(HOST_SELECT, 'row.verdict == "clean" and ' + NARROWING, 'row.verdict in ("clean", "failed") and ' + NARROWING)],
+        [Edit(HOST_SELECT, 'row.verdict in ("clean", "changes") and', 'row.verdict in ("clean", "changes", "failed") and')],
         [ONLY_HOSTS_PLAN("test_a_failed_host_is_never_applied_even_when_it_is_named")],
     ),
     Case(
-        "only-hosts: a host that would change is left out when it is not named",
-        [Edit(HOST_SELECT, 'row.verdict == "changes" or (', "False or (")],
-        [ONLY_HOSTS_PLAN("test_a_host_that_would_change_is_applied_whether_or_not_it_is_named")],
+        "only-hosts: two hosts that answer with one name do not refuse a selection by name",
+        [Edit(HOST_SELECT, "if wanted and single != answered:", "if False:")],
+        [ONLY_HOSTS_PLAN("test_two_hosts_that_answer_with_one_name_refuse_the_plan_before_anything_is_named")],
+    ),
+    Case(
+        "only-hosts: a name that two hosts answered with names both",
+        [Edit(HOST_SELECT, "return row.name if row.name in single else None", "return row.name")],
+        [ONLY_HOSTS_PLAN("test_two_hosts_that_answer_with_one_name_are_named_neither_when_no_names_were_given")],
     ),
     Case(
         "only-hosts: a playbook that is no host name is taken as a name all the same",
@@ -187,6 +218,17 @@ CASES: list[Case] = [
         "only-hosts: the discover job lets a list of more than sixty-four names through",
         [Edit(GATED_APPLY, 'if [ "${#only_hosts[@]}" -gt 64 ]; then', "if false; then")],
         [ONLY_HOSTS_INPUT("test_a_list_that_is_not_names_stops_the_run_and_the_log_does_not_repeat_it")],
+    ),
+    Case(
+        "only-hosts: the discover job lets a list of spaces alone through",
+        [Edit(GATED_APPLY, 'if [ "${#only_hosts[@]}" -eq 0 ]; then', "if false; then")],
+        [ONLY_HOSTS_INPUT("test_a_list_that_is_not_names_stops_the_run_and_the_log_does_not_repeat_it")],
+    ),
+    Case(
+        "only-hosts: the action lets a list of spaces alone through",
+        [Edit(HOST_SELECT, "if names is None or (args.only and not names):", "if names is None:")],
+        [HOST_SELECT_COMMANDS("test_check_refuses_a_value_of_spaces_alone")],
+        HOST_SELECT_TESTS,
     ),
     Case(
         "only-hosts: the action lets a list that is not names through",
@@ -226,13 +268,36 @@ CASES: list[Case] = [
     ),
     Case(
         "settled hosts: a name that is not a host name is kept",
-        [Edit(GATED_APPLY, 'if [[ "$name" =~ $name_re ]]; then', "if true; then")],
+        [Edit(GATED_APPLY, '[[ "$name" =~ $name_re ]] || continue', "true", 3)],
         [SETTLED_HOSTS("test_a_name_that_is_not_a_host_name_is_left_out_and_nothing_runs")],
     ),
     Case(
         "settled hosts: the hosts the apply settled are not named",
-        [Edit(GATED_APPLY, "for name in $CLEAN_HOSTS $APPLIED_HOSTS; do", "for name in $CLEAN_HOSTS; do")],
-        [SETTLED_HOSTS("test_the_clean_hosts_and_the_applied_hosts_are_named_once_each_sorted")],
+        [Edit(GATED_APPLY, "for name in $APPLIED_HOSTS; do", "for name in; do")],
+        [SETTLED_HOSTS("test_a_clean_host_that_the_apply_never_covered_stays_named_beside_the_hosts_it_applied")],
+    ),
+    Case(
+        "settled hosts: a host that plans clean and then fails its apply is named",
+        [Edit(GATED_APPLY, 'if [ "$APPLY" != skipped ] && printf \'%s\\n\' "$apply_set" | grep -qxF -- "$name"; then', "if false; then")],
+        [
+            SETTLED_HOSTS("test_a_host_that_planned_clean_and_was_applied_is_named_only_if_its_apply_passed"),
+            SETTLED_HOSTS("test_a_red_apply_names_the_hosts_that_passed_and_none_that_failed"),
+        ],
+    ),
+    Case(
+        "settled hosts: a clean host is dropped from the names though the apply never ran",
+        [Edit(GATED_APPLY, 'if [ "$APPLY" != skipped ] && printf', "if printf")],
+        [SETTLED_HOSTS("test_when_the_apply_never_ran_every_clean_host_is_named_once_sorted")],
+    ),
+    Case(
+        "settled hosts: the hosts only-hosts held back are not named",
+        [Edit(GATED_APPLY, "for name in $UNNAMED_CHANGING_HOSTS; do", "for name in; do")],
+        [SETTLED_HOSTS("test_the_hosts_that_only_hosts_held_back_are_named_sorted_and_are_not_settled")],
+    ),
+    Case(
+        "settled hosts: a name that two applied hosts share is named",
+        [Edit(HOST_SELECT, 'print(" ".join(settle(only_once(names))))', 'print(" ".join(settle(names)))')],
+        [APPLIED_HOSTS("test_a_name_that_two_applied_hosts_share_is_named_for_neither")],
     ),
     Case(
         "settled hosts: a host whose apply and second run have not both passed is named",
@@ -332,13 +397,25 @@ CASES: list[Case] = [
     Case(
         "host select (script): a clean host that is not named is applied all the same",
         [Edit(HOST_SELECT, NARROWING, "True")],
-        [HOST_SELECT_ROWS("test_a_named_clean_host_is_applied_and_so_is_every_host_that_would_change")],
+        [HOST_SELECT_ROWS("test_a_named_clean_host_is_applied_and_a_clean_host_not_named_is_not")],
+        HOST_SELECT_TESTS,
+    ),
+    Case(
+        "host select (script): a host that would change is applied whether or not it is named",
+        [Edit(HOST_SELECT, CHOSEN, 'row.verdict == "changes" or (row.verdict == "clean" and ' + NARROWING + ")")],
+        [HOST_SELECT_ROWS("test_a_host_that_would_change_and_is_not_named_is_never_applied_and_is_listed")],
         HOST_SELECT_TESTS,
     ),
     Case(
         "host select (script): a name that no host answers with turns the list into no list",
         [Edit(HOST_SELECT, NARROWING, "(not wanted.intersection(r.name for r in rows) or row.name in wanted)")],
-        [HOST_SELECT_ROWS("test_a_name_that_no_host_answers_with_selects_no_clean_host")],
+        [HOST_SELECT_ROWS("test_a_name_that_no_host_answers_with_selects_nothing")],
+        HOST_SELECT_TESTS,
+    ),
+    Case(
+        "host select (script): two hosts with one name do not refuse a selection by name",
+        [Edit(HOST_SELECT, "if wanted and single != answered:", "if False:")],
+        [HOST_SELECT_ROWS("test_two_hosts_with_one_name_refuse_a_selection_by_name")],
         HOST_SELECT_TESTS,
     ),
     Case(
@@ -346,5 +423,11 @@ CASES: list[Case] = [
         [Edit(HOST_SELECT, 'NAME = re.compile(r"^[a-z0-9][a-z0-9_-]{0,31}$")', 'NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,31}$")')],
         [HOST_SELECT_NAMES("test_a_playbook_that_is_no_host_name_stands_for_no_host")],
         HOST_SELECT_TESTS,
+    ),
+    # A schedule or a manual run is a delivery, so run-shards-on-delivery keeps its cost down as on a push.
+    Case(
+        "delivery cost: the input that skips the shards reads the event and so misses a schedule",
+        [Edit(GATED_APPLY, 'if [ "$DELIVERY" = true ] && [ "$RUN_SHARDS_ON_DELIVERY" = false ]; then', 'if [ "$DELIVERY" = true ] && [ "${EVENT_NAME:-}" = push ] && [ "$RUN_SHARDS_ON_DELIVERY" = false ]; then')],
+        [SCHEDULED_SHARDS("test_a_schedule_and_a_manual_run_are_deliveries_so_the_input_that_skips_the_shards_holds_for_them")],
     ),
 ]
