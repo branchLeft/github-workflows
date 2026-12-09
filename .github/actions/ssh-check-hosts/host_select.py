@@ -2,8 +2,8 @@
 
 The plan step of the ssh-check-hosts action writes one row per host (its place in the host list, its
 verdict and the playbook its own answer named) and calls `select`. The apply job calls `names` on the
-playbook each applied host answered with. A host is named by its playbook (`ansible/playbooks/edge1.yml`
-is `edge1`): the host list is a secret, so only these names, which the repository already shows, and
+playbook each applied host answered with. A host is named by its playbook (`ansible/playbooks/alpha.yml`
+is `alpha`): the host list is a secret, so only these names, which the repository already shows, and
 numbers ever reach an output. A name that no listed host answers with selects nothing.
 """
 

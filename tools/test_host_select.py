@@ -41,11 +41,11 @@ def rows() -> list[object]:
 class NameTests(unittest.TestCase):
     def test_a_playbook_path_stands_for_the_host_named_by_its_last_part(self) -> None:
         for playbook, name in (
-            ("ansible/playbooks/edge1.yml", "edge1"),
+            ("ansible/playbooks/alpha.yml", "alpha"),
             ("ansible/playbooks/db_1-x.yaml", "db_1-x"),
-            ("edge1.yml", "edge1"),
-            ("edge1", "edge1"),
-            ("a/b/c/mx1.yml", "mx1"),
+            ("alpha.yml", "alpha"),
+            ("alpha", "alpha"),
+            ("a/b/c/delta.yml", "delta"),
         ):
             with self.subTest(playbook=playbook):
                 self.assertEqual(MODULE.name_of_playbook(playbook), name)

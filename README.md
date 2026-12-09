@@ -621,8 +621,8 @@ a caller that keeps only `push`.
 #### Which hosts the apply covers, and what a run settled
 
 `only-hosts` and `settled_hosts` let a caller that releases host by host use the same plan and
-apply. Both name a host by the playbook its own answer gives (`ansible/playbooks/edge1.yml` is
-`edge1`), because the host list is a secret and a job output that holds an address is dropped.
+apply. Both name a host by the playbook its own answer gives (`ansible/playbooks/alpha.yml` is
+`alpha`), because the host list is a secret and a job output that holds an address is dropped.
 
 - **`only-hosts`** (input, empty by default). Every host is planned as before. With names given,
   the apply covers every host whose plan would change something (a host that drifted is never
@@ -1956,7 +1956,7 @@ job loads the host check"), and it takes the secrets as inputs.
 | `environment` | empty | The deployment environment named in the plan wording. Not read when `fail-on-changes` is `true`. |
 | `fail-on-changes` | `false` | `false` is the plan: a host that would change is a result, and the step fails only for a host that is not clean for another reason (it did not answer, refused, failed or had its diff withheld). `true` is the drift check: any answer that is not clean also fails the step, and the summary names the kind. |
 | `skip-failed-hosts` | `false` | `false` keeps the plan all-or-nothing. `true` lets the plan go on without the hosts that failed: every host is judged the same way, the step fails only when no host passed, and `apply-hosts` names the hosts that did. Ignored when `fail-on-changes` is `true`. See "When one host fails its plan" under `ansible-gated-apply.yml`. |
-| `only-hosts` | empty | One line of host names, separated by spaces, that picks the hosts `apply-hosts` holds: every host that would change, and a clean host only if its own answer names it (the playbook name, `edge1` for `ansible/playbooks/edge1.yml`). Empty keeps every clean or changing host. Refused with `fail-on-changes`. See "Which hosts the apply covers, and what a run settled" under `ansible-gated-apply.yml`. |
+| `only-hosts` | empty | One line of host names, separated by spaces, that picks the hosts `apply-hosts` holds: every host that would change, and a clean host only if its own answer names it (the playbook name, `alpha` for `ansible/playbooks/alpha.yml`). Empty keeps every clean or changing host. Refused with `fail-on-changes`. See "Which hosts the apply covers, and what a run settled" under `ansible-gated-apply.yml`. |
 | `previous-task-record` | empty | The path of the task record of the caller's previous run. A host that fails on the task it names for that host is flagged as a repeat. Empty, missing or unreadable flags nothing and is never a failure. |
 | `task-record-name` | empty | The name of the run artifact that keeps this run's task record, for the next run to read. Empty keeps none. |
 

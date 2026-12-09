@@ -2,14 +2,21 @@
 
 from __future__ import annotations
 
-from ..files import ACTION, GATED_APPLY, HOST_SELECT, HOST_SELECT_TESTS, TASK_RECORD, TASK_RECORD_TESTS
+from ..files import (
+    ACTION,
+    GATED_APPLY,
+    HOST_SELECT,
+    HOST_SELECT_TESTS,
+    TASK_RECORD,
+    TASK_RECORD_TESTS,
+)
 from ..model import Case, Edit
 from ..suites import (
     APPLIED_HOSTS,
     APPLY_TRIGGER_EVENTS,
     FIND_PREVIOUS,
-    HOST_SELECT as HOST_SELECT_SUITE,
     HOST_SELECT_NAMES,
+    HOST_SELECT_ROWS,
     ONLY_HOSTS_APPLY_GUARD,
     ONLY_HOSTS_INPUT,
     ONLY_HOSTS_PLAN,
@@ -325,13 +332,13 @@ CASES: list[Case] = [
     Case(
         "host select (script): a clean host that is not named is applied all the same",
         [Edit(HOST_SELECT, NARROWING, "True")],
-        [HOST_SELECT_SUITE("test_a_named_clean_host_is_applied_and_so_is_every_host_that_would_change")],
+        [HOST_SELECT_ROWS("test_a_named_clean_host_is_applied_and_so_is_every_host_that_would_change")],
         HOST_SELECT_TESTS,
     ),
     Case(
         "host select (script): a name that no host answers with turns the list into no list",
         [Edit(HOST_SELECT, NARROWING, "(not wanted.intersection(r.name for r in rows) or row.name in wanted)")],
-        [HOST_SELECT_SUITE("test_a_name_that_no_host_answers_with_selects_no_clean_host")],
+        [HOST_SELECT_ROWS("test_a_name_that_no_host_answers_with_selects_no_clean_host")],
         HOST_SELECT_TESTS,
     ),
     Case(

@@ -608,22 +608,22 @@ def build_cases() -> list[Case]:
             [
                 Edit(
                     APPLY,
-                    '[ "$EVENT_NAME" = push ] || fail "The plan job runs only for a push',
-                    '[ "$EVENT_NAME" != "" ] || fail "The plan job runs only for a push',
+                    '*) fail "The plan job runs only for a push, a schedule or a manual run',
+                    '*) true ;; # fail "The plan job runs only for a push, a schedule or a manual run',
                 )
             ],
-            [f"{UN}.test_the_plan_and_apply_jobs_still_run_only_for_a_push"],
+            [f"{UN}.test_the_plan_and_apply_jobs_still_refuse_every_event_but_a_push_a_schedule_and_a_manual_run_on_the_default_branch"],
         ),
         Case(
             "W10 the apply job runs for another event",
             [
                 Edit(
                     APPLY,
-                    '[ "$EVENT_NAME" = push ] || fail "The apply job runs only for a push',
-                    '[ "$EVENT_NAME" != "" ] || fail "The apply job runs only for a push',
+                    '*) fail "The apply job runs only for a push, a schedule or a manual run',
+                    '*) true ;; # fail "The apply job runs only for a push, a schedule or a manual run',
                 )
             ],
-            [f"{UN}.test_the_plan_and_apply_jobs_still_run_only_for_a_push"],
+            [f"{UN}.test_the_plan_and_apply_jobs_still_refuse_every_event_but_a_push_a_schedule_and_a_manual_run_on_the_default_branch"],
         ),
         Case(
             "W10 the apply job no longer waits for a change",
@@ -635,6 +635,11 @@ def build_cases() -> list[Case]:
                 )
             ],
             [f"{UN}.test_the_apply_still_waits_for_a_plan_that_found_a_change"],
+        ),
+        Case(
+            "W10 the apply workflow gets a manual trigger of its own",
+            [Edit(APPLY, "on:\n  workflow_call:\n", "on:\n  workflow_dispatch:\n  workflow_call:\n")],
+            [f"{UN}.test_the_apply_workflow_knows_nothing_of_a_step"],
         ),
         Case(
             "W10 the apply workflow learns a step",

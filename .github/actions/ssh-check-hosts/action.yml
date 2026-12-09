@@ -173,7 +173,7 @@ inputs:
       lowercase letters, digits, dash and underscore (at most 32 characters, at most 64
       names): apply-hosts then holds every host that would change, and a clean host only
       if its own answer names it. A host is named by the playbook it answers with
-      (ansible/playbooks/edge1.yml is edge1), never by its address, so a name that no
+      (ansible/playbooks/alpha.yml is alpha), never by its address, so a name that no
       listed host answers with selects nothing. A plan setting: refused with
       fail-on-changes.
     required: false

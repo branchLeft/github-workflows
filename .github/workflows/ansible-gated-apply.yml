@@ -264,8 +264,8 @@ on:
           before. Otherwise one line of host names separated by spaces, each of lowercase letters,
           digits, dash and underscore (at most 32 characters, at most 64 names): the apply then
           covers every host that would change, and a clean host only if it is named. Every host is
-          still planned. A host is named by the playbook its own answer gives (edge1 for
-          ansible/playbooks/edge1.yml), never by its address, so a name that no host in the
+          still planned. A host is named by the playbook its own answer gives (alpha for
+          ansible/playbooks/alpha.yml), never by its address, so a name that no host in the
           caller's list answers with selects nothing. With this set the apply may cover fewer
           hosts than the plan passed, and skip-failed-hosts is not needed for that.
         type: string

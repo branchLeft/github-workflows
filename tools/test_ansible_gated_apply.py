@@ -1272,7 +1272,7 @@ class OnlyHostsInputTests(unittest.TestCase):
         return Sandbox(self).run(find_step("discover", "context"), discover_env(ONLY_HOSTS=only_hosts))
 
     def test_no_list_and_a_list_of_names_pass(self) -> None:
-        for value in ("", "edge1", "edge1 db1  ops1", "a" + "b" * 31, " ".join(f"h{n}" for n in range(64)), "my_host-2"):
+        for value in ("", "alpha", "alpha bravo  charlie", "a" + "b" * 31, " ".join(f"h{n}" for n in range(64)), "my_host-2"):
             with self.subTest(value=value[:30]):
                 result = self.decide(value)
                 self.assertEqual(result.code, 0, result.log)
@@ -1281,14 +1281,14 @@ class OnlyHostsInputTests(unittest.TestCase):
     def test_a_list_that_is_not_names_stops_the_run_and_the_log_does_not_repeat_it(self) -> None:
         bad = {
             "upper case": "Edge1",
-            "an address": "deploy@10.0.0.1",
-            "a path": "ansible/playbooks/edge1.yml",
+            "an address": "deploy@host-one",
+            "a path": "ansible/playbooks/alpha.yml",
             "a glob": "edge*",
             "a name of 33 characters": "a" * 33,
-            "a leading dash": "-edge1",
-            "a second line": "edge1\ndb1",
-            "a carriage return": "edge1\rdb1",
-            "a quote": 'edge1"',
+            "a leading dash": "-alpha",
+            "a second line": "alpha\ndb1",
+            "a carriage return": "alpha\rdb1",
+            "a quote": 'alpha"',
             "a dollar": "$(id)",
             "65 names": " ".join(f"h{n}" for n in range(65)),
         }

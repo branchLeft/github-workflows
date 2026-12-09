@@ -60,5 +60,5 @@ APPLIED_HOSTS = Suite("AppliedHostsOutputTests")
 SETTLED_HOSTS = Suite("SettledHostsTests")
 # The suites of the two test modules that sit beside tools/test_ansible_gated_apply.py.
 FIND_PREVIOUS = Suite("FindPreviousTests")
-HOST_SELECT = Suite("SelectTests")
+HOST_SELECT_ROWS = Suite("SelectTests")
 HOST_SELECT_NAMES = Suite("NameTests")
