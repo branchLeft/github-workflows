@@ -302,7 +302,7 @@ allowed key.
 | `Discover the Ansible checks` | every run | validate the inputs, decide whether the run may reach a host, list the Molecule shards, fail on a `requirements.yml` that lists anything or a scenario that leaves Molecule's dependency step enabled | nothing |
 | `Lint the Ansible inputs` | every run | install the hash lock, then yamllint, ansible-lint (production profile, `--strict`, `--offline`), mypy, ruff | nothing |
 | `Molecule: <role>` | every run, one per role | the one step "Test the role": the caller's `role-test-command` if set, otherwise `molecule test` (with the idempotence step) then `molecule check`, on containers on the runner | nothing; fails if `DOCKER_HOST` is set (ANS-15) |
-| `Plan the apply (check mode on each host)` | a push to the default branch of the repository itself | ask each host for a check-mode run of this commit (through the [`ssh-check-hosts`](#githubactionsssh-check-hosts) action), show the diff, decide `has_changes` | the check key, the host list and the known-hosts lines; `actions: read` |
+| `Plan the apply (check mode on each host)` | a push, a schedule or a manual run on the default branch of the repository itself (see "Which runs reach a host") | ask each host for a check-mode run of this commit (through the [`ssh-check-hosts`](#githubactionsssh-check-hosts) action), show the diff, decide `has_changes` | the check key, the host list and the known-hosts lines; `actions: read` |
 | `Apply the planned commit (after approval)` | the same push, the plan succeeded, `has_changes` is not `false`, not a dry run | ask each host to apply the planned commit, then a second time to prove nothing is left | the apply key, the host list and the known-hosts lines, the environment's approval |
 | `Ansible checks passed` | every run, even after a failure | go red unless every job ended as expected for this kind of run | nothing |
 
@@ -508,10 +508,13 @@ digits, space and `_ . / : ; , ( ) = -` never reach a summary, a log line or the
   the task name of each failed host, and nothing else. A run with no failed host keeps an empty
   record, so a later run has nothing to repeat. The artifact is kept 30 days.
 - **The comparison.** Before the check, the plan job asks the run record for this run's workflow
-  and branch and lists the latest earlier push runs of that workflow (at most ten). The first one
-  that kept a record is read, and a host is a repeat when that record names the same task for the
-  same host label. A run that kept no record (it never reached the plan, or its record expired) is
-  passed over; a record that is found but unreadable stops the search.
+  and branch and lists the latest earlier runs of that workflow on the default branch (at most
+  ten), whatever started them: a push, a schedule or a manual run. The list is asked for by branch
+  alone with no filter on the event, and each run in it is held to the default branch and to those
+  three events before its record is read, so a run of any other branch or kind is never read.
+  The first one that kept a record is read, and a host is a repeat when that record names the same
+  task for the same host label. A run that kept no record (it never reached the plan, or its
+  record expired) is passed over; a record that is found but unreadable stops the search.
 - **Never a failure.** A missing, expired or unreadable previous record, or any error reading
   it, means no host is flagged and changes no verdict. The plan job's step for it cannot fail the
   job. The job needs the `actions: read` it already has.
@@ -601,6 +604,45 @@ before approving.
 Named limits: without this input an apply that fails on one host still stops the hosts
 after it (the first failure ends the run, as before); the hosts before it were applied.
 
+#### Which runs reach a host
+
+A run reaches a host only when it is a `push`, a `schedule` or a `workflow_dispatch` run **on
+the default branch of the repository itself**. A manual run of a branch or of a tag, a pull
+request, a merge queue run, a fork and any other event run the checks and reach no host: the
+discover job says `delivery=false`, and the plan and apply jobs each refuse again on their own.
+For a schedule or a manual run the event must also say the repository is not a fork (a push is
+held to "not a fork" as it always was). A schedule or a manual run has no commit before it, so
+the caller's `prepare-command` is not run for it and, with one set, lint and Molecule run in
+full; it takes a group of its own for discover, lint and the Molecule legs and the same plan and
+apply groups as a push, so plan and apply stay one at a time for every event. A caller adds the
+triggers it wants (`schedule:` or `workflow_dispatch:`) to its own workflow; nothing changes for
+a caller that keeps only `push`.
+
+#### Which hosts the apply covers, and what a run settled
+
+`only-hosts` and `settled_hosts` let a caller that releases host by host use the same plan and
+apply. Both name a host by the playbook its own answer gives (`ansible/playbooks/edge1.yml` is
+`edge1`), because the host list is a secret and a job output that holds an address is dropped.
+
+- **`only-hosts`** (input, empty by default). Every host is planned as before. With names given,
+  the apply covers every host whose plan would change something (a host that drifted is never
+  left behind) and a clean host only if it is named, so that its apply and the second run that
+  must change nothing are the proof for it. A clean host that is not named is not applied. A
+  name that no host in the caller's own `ssh_hosts` answers with selects nothing: the list can
+  only narrow what the plan found, never reach a host that is not listed. The log says how many
+  names matched no host and never prints one. The apply job accepts a partial list when this
+  input is set, as it does with `skip-failed-hosts`; a malformed list stops the run in the
+  discover job.
+- **`settled_hosts`** (output). The names, separated by a space and sorted, of the hosts this
+  run left at its commit: every host whose plan was clean and every host whose apply and second
+  run both passed. It is empty for a run that reaches no host, for a dry run and when the plan
+  did not pass. A run with one host failed can be red and still name the others, so a caller
+  that cuts anything from it checks the result it needs first. The apply job writes its part
+  before it can fail, so a red apply still names the hosts that settled.
+
+A caller that wants them reads `needs.<job>.outputs.settled_hosts` and passes `only-hosts`
+from its own workflow; one that does neither is unchanged.
+
 #### How the plan job loads the host check
 
 The host check is the composite action `ssh-check-hosts`, shared with
@@ -652,6 +694,9 @@ Any failure stops the job before the key is read.
 | `prepare-command` | empty | A `.py` file of the caller's repository, relative to `working-directory`, that the discover job runs on a delivery as `python3 <file> --before <commit before the push> --sha <pushed commit>`, so the caller's preparation costs no runner of its own. It prints `shards=true` or `shards=false`, `tested=true` or `tested=false` and, optionally, a `directories<<END` block of `role-directories` globs to test instead of the input. With `skip-rerun-after-merge-group`, lint and Molecule are skipped only when it says `shards=false` and `tested=true`; a failed command or an answer without both lines counts as `shards=true` and `tested=false`, so a failure runs more. The checkout then takes the full history. See "The order of the jobs". |
 | `skip-failed-hosts` | `false` | `false`: one host that fails its plan fails the plan and nothing is applied. `true`: the hosts that failed are left out, the apply (after approval) covers the hosts that passed, and the run ends red while any host was skipped. Leave it `false` when a commit can depend on an order across hosts. See "When one host fails its plan (`skip-failed-hosts`)". |
 | `continue-past-failed-apply` | `false` | `false`: the apply stops at the first host whose apply fails. `true`: it records that host in the step summary, goes on to the remaining planned hosts, names every failed host, and still ends red. A host whose plan failed is never applied either way. See "When one host fails its apply (`continue-past-failed-apply`)". |
+| `only-hosts` | empty | Empty: the apply covers every host that is clean or would change, as before. Otherwise one line of host names separated by spaces (lowercase letters, digits, dash and underscore; at most 32 characters each, at most 64 names): the apply covers every host that would change, and a clean host only if it is named. Every host is still planned. A host is named by the playbook its own answer gives, never by its address. See "Which hosts the apply covers, and what a run settled". |
+
+The workflow has one output, `settled_hosts`; see the same section.
 | `host-timeout-minutes` | 65 | One host call is stopped after this long (the host's own limit is one hour by default). |
 | `plan-timeout-minutes` | 90 | Bound of the plan job. |
 | `apply-timeout-minutes` | 180 | Bound of the apply job, not counting the wait for approval. |
@@ -1151,6 +1196,7 @@ jobs:
 | `host-label` | required | A short name for this set of hosts: letters, digits, dot, underscore and dash, at most 32 characters. It names no issue, since the check opens none. It is not a host name, because the hosts are secrets. |
 | `host-timeout-minutes` | 65 | One host call is stopped after this long. A whole number from 1. |
 | `push-playbook` | empty | With `ssh_push_hosts`, the playbook a pushed host's receiver is asked to check. See "Pushed hosts" under `ansible-gated-apply.yml`. |
+| `ref` | empty | Empty: the hosts are asked about the commit the run is for, the head of the default branch. Otherwise the full commit id (40 lowercase hex digits) they are asked about instead, for a caller whose hosts are held at an earlier commit. The guard reads from GitHub that it is the head of the default branch or one of its ancestors (`ahead` in the comparison of the ref with the head) and refuses any other commit, an id it cannot read and anything that is not an id, before a host is asked. A pushed host's bundle is made from a checkout of that commit. The run still has to be a schedule or a manual run on the default branch. |
 | `check-timeout-minutes` | 90 | Bound of the check job, from 10 to 350 (GitHub ends a job at 360). The hosts are asked at once and share this time less five minutes: a call is stopped at the smaller of `host-timeout-minutes` and what is left, and a host is not asked at all when none is left, and is judged `no-answer`. So a run of hung hosts ends red with an outcome; it does not wait for the job bound. |
 
 Three secrets are the same secrets as the plan job's: `ssh_hosts`,
@@ -1910,6 +1956,7 @@ job loads the host check"), and it takes the secrets as inputs.
 | `environment` | empty | The deployment environment named in the plan wording. Not read when `fail-on-changes` is `true`. |
 | `fail-on-changes` | `false` | `false` is the plan: a host that would change is a result, and the step fails only for a host that is not clean for another reason (it did not answer, refused, failed or had its diff withheld). `true` is the drift check: any answer that is not clean also fails the step, and the summary names the kind. |
 | `skip-failed-hosts` | `false` | `false` keeps the plan all-or-nothing. `true` lets the plan go on without the hosts that failed: every host is judged the same way, the step fails only when no host passed, and `apply-hosts` names the hosts that did. Ignored when `fail-on-changes` is `true`. See "When one host fails its plan" under `ansible-gated-apply.yml`. |
+| `only-hosts` | empty | One line of host names, separated by spaces, that picks the hosts `apply-hosts` holds: every host that would change, and a clean host only if its own answer names it (the playbook name, `edge1` for `ansible/playbooks/edge1.yml`). Empty keeps every clean or changing host. Refused with `fail-on-changes`. See "Which hosts the apply covers, and what a run settled" under `ansible-gated-apply.yml`. |
 | `previous-task-record` | empty | The path of the task record of the caller's previous run. A host that fails on the task it names for that host is flagged as a repeat. Empty, missing or unreadable flags nothing and is never a failure. |
 | `task-record-name` | empty | The name of the run artifact that keeps this run's task record, for the next run to read. Empty keeps none. |
 
@@ -1917,6 +1964,7 @@ job loads the host check"), and it takes the secrets as inputs.
 | --- | --- |
 | `has-changes` | `false` only when every host answered clean for this commit (with `skip-failed-hosts`, every host that passed); `true` otherwise. |
 | `apply-hosts` | The places in the host list, from 1 and separated by a space, of the hosts whose answer was clean or would change. Numbers and not names, because a host name is a secret and a job output that holds one is dropped. |
+| `clean-hosts` | The names, separated by a space and sorted, of the hosts whose answer was clean, each the playbook name the host's own answer gave. Empty when none is. No address. |
 | `failed-hosts` | The number of hosts whose answer was a failure of any kind. Above 0 on a successful step only with `skip-failed-hosts`. |
 | `failed-tasks` | One JSON object on one line: a failed host's number in the host list and the note that names the task it failed on, with the repeat flag when it applies. `{}` when no task is known. See "The failed task and the repeat flag". |
 | `hosts-digest` | The SHA-256 of the validated host list. The apply job recomputes it from the same secret and refuses a list that differs. |

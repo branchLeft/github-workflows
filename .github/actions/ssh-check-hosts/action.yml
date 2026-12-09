@@ -166,6 +166,18 @@ inputs:
       is true, which is the drift check and judges every host as before.
     required: false
     default: 'false'
+  only-hosts:
+    description: >-
+      Empty (the default): every host that is clean or would change is named in
+      apply-hosts. Otherwise one line of host names, separated by spaces, each of
+      lowercase letters, digits, dash and underscore (at most 32 characters, at most 64
+      names): apply-hosts then holds every host that would change, and a clean host only
+      if its own answer names it. A host is named by the playbook it answers with
+      (ansible/playbooks/edge1.yml is edge1), never by its address, so a name that no
+      listed host answers with selects nothing. A plan setting: refused with
+      fail-on-changes.
+    required: false
+    default: ''
   previous-task-record:
     description: >-
       The path of the task record of the caller's previous run, a file that
@@ -194,9 +206,15 @@ outputs:
       The places in the hosts list, as numbers from 1 and separated by a space,
       of the hosts whose answer was clean or would change, in ascending order.
       Numbers and not names, because a host name is a secret and a job output
-      that holds one is dropped. Without skip-failed-hosts it is every host
-      whenever the step succeeds.
+      that holds one is dropped. Without skip-failed-hosts and only-hosts it is
+      every host whenever the step succeeds.
     value: ${{ steps.report.outputs.apply_hosts }}
+  clean-hosts:
+    description: >-
+      The names, separated by a space and sorted, of the hosts whose answer was clean,
+      each the playbook name its own answer gave (see only-hosts). Empty when none is
+      clean. No address, and nothing a host did not answer.
+    value: ${{ steps.report.outputs.clean_hosts }}
   failed-hosts:
     description: >-
       The number of hosts whose answer was a failure of any kind. With
@@ -259,6 +277,7 @@ runs:
         DRY_RUN_STUB: ${{ inputs.dry-run-stub }}
         FAIL_ON_CHANGES: ${{ inputs.fail-on-changes }}
         SKIP_FAILED_HOSTS: ${{ inputs.skip-failed-hosts }}
+        ONLY_HOSTS: ${{ inputs.only-hosts }}
         HOST_TIMEOUT_MINUTES: ${{ inputs.host-timeout }}
         TOTAL_TIMEOUT_MINUTES: ${{ inputs.total-timeout }}
         SSH_KEY: ${{ inputs.check-key }}
@@ -285,6 +304,13 @@ runs:
         case "$DRY_RUN" in true | false) ;; *) fail "dry-run must be true or false." ;; esac
         case "$FAIL_ON_CHANGES" in true | false) ;; *) fail "fail-on-changes must be true or false." ;; esac
         case "$SKIP_FAILED_HOSTS" in true | false) ;; *) fail "skip-failed-hosts must be true or false." ;; esac
+        # The names of only-hosts are judged before any host is asked. The drift check judges every
+        # host as it is, so it takes no list.
+        if [ -n "$ONLY_HOSTS" ]; then
+          [ "$FAIL_ON_CHANGES" != true ] || fail "only-hosts is a setting of the plan and is refused with fail-on-changes."
+          python3 "$GITHUB_ACTION_PATH/host_select.py" check --only="$ONLY_HOSTS" > /dev/null \
+            || fail "only-hosts must be one line of at most 64 names, each of lowercase letters, digits, dash and underscore, at most 32 characters."
+        fi
         [[ "$HOST_TIMEOUT_MINUTES" =~ $minutes_re ]] || fail "host-timeout must be a whole number of minutes, at least 1."
         if [ -n "$TOTAL_TIMEOUT_MINUTES" ]; then
           [[ "$TOTAL_TIMEOUT_MINUTES" =~ $minutes_re ]] || fail "total-timeout must be empty or a whole number of minutes, at least 1."
@@ -772,6 +798,7 @@ runs:
         DRY_RUN: ${{ inputs.dry-run }}
         FAIL_ON_CHANGES: ${{ inputs.fail-on-changes }}
         SKIP_FAILED_HOSTS: ${{ inputs.skip-failed-hosts }}
+        ONLY_HOSTS: ${{ inputs.only-hosts }}
         SSH_KEY: ${{ inputs.check-key }}
         HOST_KEYS: ${{ inputs.host-check-keys }}
         JUMP_HOST: ${{ inputs.jump-host }}
@@ -868,6 +895,10 @@ runs:
         # changes. A name is a secret and a job output that holds one is dropped, so
         # the apply job is told numbers, and checks them against the host count.
         apply_hosts=""
+        # One row for each host: its place in the list, its verdict and the playbook its own answer
+        # named, for host_select.py below. A row holds no address.
+        selection="$plan_dir/selection.txt"
+        : > "$selection"
 
         for destfile in "$plan_dir"/*.dest; do
           base="${destfile%.dest}"
@@ -1068,6 +1099,7 @@ runs:
             playbook="${line##* playbook=}"
             playbook="${playbook%% *}"
           fi
+          printf '%s %s %s\n' "$((10#$n))" "$verdict" "$playbook" >> "$selection"
           playbook=$(redact_jumps "$playbook")
           level=error
           if [ "$kind" = ok ]; then
@@ -1114,6 +1146,20 @@ runs:
             tr -d '\r' < "$cleaned" | grep -E "$look_re" | sed "s/^/$label: /" >> "$looklog" || true
           fi
         done
+
+        # The names of the clean hosts, for the caller to tell which hosts need nothing. A host is
+        # named by the playbook of its own answer, so no listed address is ever in them. With
+        # only-hosts the apply set is chosen here too: every host that would change, and a clean
+        # host only when it is named. A name no host answered with selects nothing, and only the
+        # count of such names is logged.
+        selected=$(python3 "$GITHUB_ACTION_PATH/host_select.py" select --only="$ONLY_HOSTS" --rows "$selection") \
+          || { echo "::error::The hosts to apply could not be chosen from the answers."; exit 1; }
+        clean_hosts=$(printf '%s\n' "$selected" | sed -n 's/^clean_hosts=//p')
+        if [ -n "$ONLY_HOSTS" ]; then
+          apply_hosts=$(printf '%s\n' "$selected" | sed -n 's/^apply_hosts=//p')
+          unmatched=$(printf '%s\n' "$selected" | sed -n 's/^unmatched=//p')
+          echo "::notice::only-hosts selects clean hosts by name: $(printf '%s' "$apply_hosts" | wc -w | tr -d ' ') host(s) are to be applied, and $unmatched name(s) matched no host that answered."
+        fi
 
         # The outcome names the kind of each answer that was not clean, with a
         # count and never a host name, for the summary and for an alert.
@@ -1184,6 +1230,7 @@ runs:
         echo "outcome=$outcome" >> "$GITHUB_OUTPUT"
         echo "detail=${detail:-none}" >> "$GITHUB_OUTPUT"
         echo "apply_hosts=$apply_hosts" >> "$GITHUB_OUTPUT"
+        echo "clean_hosts=$clean_hosts" >> "$GITHUB_OUTPUT"
         echo "failed_hosts=$failed" >> "$GITHUB_OUTPUT"
         failed_tasks=$(python3 "$tasks_script" summary --previous "$PREVIOUS_TASK_RECORD" --record "$task_record" 2> /dev/null) || failed_tasks=""
         echo "failed_tasks=${failed_tasks:-"{}"}" >> "$GITHUB_OUTPUT"

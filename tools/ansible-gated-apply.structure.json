@@ -71,6 +71,11 @@
         "description": "The known_hosts lines of the hosts. Pass it from a secret. Empty only in a dry run.",
         "required": false
       },
+      "only-hosts": {
+        "default": "",
+        "description": "Empty (the default): every host that is clean or would change is named in apply-hosts. Otherwise one line of host names, separated by spaces, each of lowercase letters, digits, dash and underscore (at most 32 characters, at most 64 names): apply-hosts then holds every host that would change, and a clean host only if its own answer names it. A host is named by the playbook it answers with (ansible/playbooks/edge1.yml is edge1), never by its address, so a name that no listed host answers with selects nothing. A plan setting: refused with fail-on-changes.",
+        "required": false
+      },
       "previous-task-record": {
         "default": "",
         "description": "The path of the task record of the caller's previous run, a file that ssh_task_record.py wrote. A host that fails on the task the record names for it is flagged as a repeat. Empty (the default), missing or unreadable means no host is flagged; it is never a failure.",
@@ -124,8 +129,12 @@
     "name": "Check every host in check mode",
     "outputs": {
       "apply-hosts": {
-        "description": "The places in the hosts list, as numbers from 1 and separated by a space, of the hosts whose answer was clean or would change, in ascending order. Numbers and not names, because a host name is a secret and a job output that holds one is dropped. Without skip-failed-hosts it is every host whenever the step succeeds.",
+        "description": "The places in the hosts list, as numbers from 1 and separated by a space, of the hosts whose answer was clean or would change, in ascending order. Numbers and not names, because a host name is a secret and a job output that holds one is dropped. Without skip-failed-hosts and only-hosts it is every host whenever the step succeeds.",
         "value": "${{ steps.report.outputs.apply_hosts }}"
+      },
+      "clean-hosts": {
+        "description": "The names, separated by a space and sorted, of the hosts whose answer was clean, each the playbook name its own answer gave (see only-hosts). Empty when none is clean. No address, and nothing a host did not answer.",
+        "value": "${{ steps.report.outputs.clean_hosts }}"
       },
       "detail": {
         "description": "The outcome in words with counts, and no host name. Empty if the step stopped before it could judge.",
@@ -183,6 +192,7 @@
             "JUMP2_KEY": "${{ inputs.jump2-key }}",
             "JUMP_HOST": "${{ inputs.jump-host }}",
             "JUMP_KEY": "${{ inputs.jump-key }}",
+            "ONLY_HOSTS": "${{ inputs.only-hosts }}",
             "PUSH_DRY_RUN_STUB": "${{ inputs.push-dry-run-stub }}",
             "PUSH_HOSTS": "${{ inputs.push-hosts }}",
             "PUSH_PLAYBOOK": "${{ inputs.push-playbook }}",
@@ -194,7 +204,7 @@
           },
           "id": "validate",
           "name": "Validate the host list and the inputs",
-          "run-sha256": "045dfba08c20818bf5a16982e93592fc37b4f5cd5538c86cae08330b9d7d5434",
+          "run-sha256": "9db71658f8c10a8c8fb8db76ae136c4bb72f1c4f1041de368953b25a2b19a392",
           "shell": "bash"
         },
         {
@@ -231,6 +241,7 @@
             "HOST_KEYS": "${{ inputs.host-check-keys }}",
             "JUMP2_HOST": "${{ inputs.jump2-host }}",
             "JUMP_HOST": "${{ inputs.jump-host }}",
+            "ONLY_HOSTS": "${{ inputs.only-hosts }}",
             "PREVIOUS_TASK_RECORD": "${{ inputs.previous-task-record }}",
             "SHA": "${{ inputs.sha }}",
             "SKIP_FAILED_HOSTS": "${{ inputs.skip-failed-hosts }}",
@@ -238,7 +249,7 @@
           },
           "id": "report",
           "name": "Judge the answers, scan the diff and write the result",
-          "run-sha256": "61bb42be3e139c7dc7cf82a7b11f323dd3334f29f31b7212ffa24fa76c98649e",
+          "run-sha256": "70ff410f4444e12a699b9b85c8a5d17fd4e77f91e27b0cbbe71f04534cd3576a",
           "shell": "bash"
         },
         {
@@ -496,19 +507,22 @@
         "steps": [
           {
             "env": {
+              "CHECK_REF": "${{ inputs.ref }}",
               "CHECK_TIMEOUT": "${{ inputs.check-timeout-minutes }}",
               "DEFAULT_BRANCH": "${{ github.event.repository.default_branch }}",
               "ENVIRONMENT": "${{ inputs.environment }}",
               "EVENT_NAME": "${{ github.event_name }}",
+              "GH_TOKEN": "${{ github.token }}",
               "HOST_LABEL": "${{ inputs.host-label }}",
               "HOST_TIMEOUT": "${{ inputs.host-timeout-minutes }}",
               "IS_FORK": "${{ github.event.repository.fork }}",
               "REF": "${{ github.ref }}",
+              "REPO": "${{ github.repository }}",
               "SHA": "${{ github.sha }}"
             },
             "id": "guard",
             "name": "Refuse outside a schedule or a manual run on the default branch",
-            "run-sha256": "4873ae6cd924fde6c4bb783ebdcce852d59340d06c677a754398faca7d971b51"
+            "run-sha256": "6bbbfa6195d7f972cb29df07711379783ec05ca5966d770068f2754ff85045c8"
           },
           {
             "env": {
@@ -524,7 +538,8 @@
             "uses": "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
             "with": {
               "fetch-depth": 0,
-              "persist-credentials": false
+              "persist-credentials": false,
+              "ref": "${{ steps.guard.outputs.sha }}"
             }
           },
           {
@@ -574,7 +589,7 @@
               "push-hosts": "${{ secrets.ssh_push_hosts }}",
               "push-playbook": "${{ inputs.push-playbook }}",
               "push-repo-private": "${{ github.event.repository.private }}",
-              "sha": "${{ github.sha }}",
+              "sha": "${{ steps.guard.outputs.sha }}",
               "total-timeout": "${{ steps.guard.outputs.budget }}"
             }
           }
@@ -611,6 +626,12 @@
           "push-playbook": {
             "default": "",
             "description": "With the ssh_push_hosts secret, the playbook the receiver of a pushed host is asked to check: a relative path of letters, digits, dot, underscore, dash and slash, with no '..'. Ignored when ssh_push_hosts is empty.",
+            "required": false,
+            "type": "string"
+          },
+          "ref": {
+            "default": "",
+            "description": "Empty (the default): the hosts are asked what an apply of the commit this run is for, the head of the default branch, would change. Otherwise the full commit id, 40 lowercase hex digits, that they are asked about instead, for a caller whose hosts are held at an earlier commit of the default branch. The commit must be the head of the default branch or one of its ancestors, which the guard reads from GitHub before any host is asked; any other commit, an id it cannot read and a name that is not an id are refused. The run itself still has to be a schedule or a manual run on the default branch.",
             "required": false,
             "type": "string"
           }
@@ -679,6 +700,9 @@
           "shard",
           "plan"
         ],
+        "outputs": {
+          "applied_hosts": "${{ steps.apply.outputs.applied_hosts }}"
+        },
         "runs-on": "ubuntu-24.04",
         "steps": [
           {
@@ -691,6 +715,7 @@
               "HOSTS": "${{ secrets.ssh_hosts }}",
               "IS_FORK": "${{ github.event.repository.fork }}",
               "JUMP2_HOSTS": "${{ secrets.ssh_jump2_hosts }}",
+              "ONLY_HOSTS": "${{ inputs.only-hosts }}",
               "PLANNED_APPLY_HOSTS": "${{ needs.plan.outputs.apply_hosts }}",
               "PLANNED_DIGEST": "${{ needs.plan.outputs.hosts_digest }}",
               "PLANNED_JUMP2_DIGEST": "${{ needs.plan.outputs.jump2_hosts_digest }}",
@@ -705,7 +730,7 @@
             },
             "id": "guard",
             "name": "Refuse unless this is the approved, planned push",
-            "run-sha256": "a54e649b9f85d3539bb0d834bc56acc94479d8739509fbddd597be262cb8b7d2"
+            "run-sha256": "2aa574da8556352f9ccd1a5f79db98e140e89dfa01887291f316ff3964c0f25d"
           },
           {
             "if": "steps.guard.outputs.push == 'true'",
@@ -760,8 +785,9 @@
               "SHA": "${{ needs.plan.outputs.sha }}",
               "SSH_KEY": "${{ secrets.ssh_apply_key }}"
             },
+            "id": "apply",
             "name": "Apply on each host, then run it again to prove nothing is left to change",
-            "run-sha256": "15837801495a9caf522f5fbbebddd05bb5b0c852ae5cbf97665d284e3f4c3f14"
+            "run-sha256": "c5b78da6be8583c4a97b281b84c0d0ab46097b19901c414b2efa665b00cd33f3"
           }
         ],
         "timeout-minutes": "${{ inputs.apply-timeout-minutes }}"
@@ -776,6 +802,9 @@
           "plan",
           "apply"
         ],
+        "outputs": {
+          "settled_hosts": "${{ steps.settle.outputs.settled_hosts }}"
+        },
         "runs-on": "ubuntu-24.04",
         "steps": [
           {
@@ -795,6 +824,19 @@
             },
             "name": "Require every job to have ended as expected",
             "run-sha256": "4f0422b9a8b596f97372612e0f01a29ffb4d51ccdcb97377dfb8c656577b55db"
+          },
+          {
+            "env": {
+              "APPLIED_HOSTS": "${{ needs.apply.outputs.applied_hosts }}",
+              "CLEAN_HOSTS": "${{ needs.plan.outputs.clean_hosts }}",
+              "DELIVERY": "${{ needs.discover.outputs.delivery }}",
+              "DRY_RUN": "${{ inputs.dry-run }}",
+              "PLAN": "${{ needs.plan.result }}"
+            },
+            "id": "settle",
+            "if": "always()",
+            "name": "Name the hosts this run settled",
+            "run-sha256": "d545cb522e9bbf775a7c41f8993c7b8ccdfaba34ea93ae8313dc51c5de004b48"
           }
         ],
         "timeout-minutes": 5
@@ -832,13 +874,14 @@
               "ENVIRONMENT": "${{ inputs.environment }}",
               "EVENT_NAME": "${{ github.event_name }}",
               "IS_FORK": "${{ github.event.repository.fork }}",
+              "ONLY_HOSTS": "${{ inputs.only-hosts }}",
               "PLAN_ENVIRONMENT": "${{ inputs.plan-environment }}",
               "REF": "${{ github.ref }}",
               "WORKING_DIRECTORY": "${{ inputs.working-directory }}"
             },
             "id": "context",
             "name": "Decide whether this run may reach a host",
-            "run-sha256": "c7e2640dd9bf613506d870fa78153d02813094428fa32ae25ec29ec7254d54fb"
+            "run-sha256": "54a0db46c80c26bcd2709c938c3a1c5b6003812a1aea31dbf6fe96681b2d78e4"
           },
           {
             "env": {
@@ -850,7 +893,7 @@
               "WORKING_DIRECTORY": "${{ inputs.working-directory }}"
             },
             "id": "prepare",
-            "if": "steps.context.outputs.delivery == 'true' && inputs.prepare-command != ''",
+            "if": "steps.context.outputs.delivery == 'true' && github.event_name == 'push' && inputs.prepare-command != ''",
             "name": "Prepare the delivery",
             "run-sha256": "99c9af3126aacb80b8bc4ec1ab54cd8a5a469de2938e349d27e555a3f075e6ad"
           },
@@ -981,6 +1024,7 @@
         ],
         "outputs": {
           "apply_hosts": "${{ steps.ssh.outputs.apply-hosts }}",
+          "clean_hosts": "${{ steps.ssh.outputs.clean-hosts }}",
           "failed_hosts": "${{ steps.ssh.outputs.failed-hosts }}",
           "failed_tasks": "${{ steps.ssh.outputs.failed-tasks }}",
           "has_changes": "${{ steps.ssh.outputs.has-changes }}",
@@ -1035,7 +1079,7 @@
             },
             "id": "guard",
             "name": "Refuse outside a push to the default branch, and check the inputs",
-            "run-sha256": "093248619a78b3d6bccc919eaa87417b3395c72e500174cc5f38cbfee92f3e64"
+            "run-sha256": "3753b735774f92acec34f5eaeae2f9c76de409503ed8081e9dc0c303a3f344c3"
           },
           {
             "env": {
@@ -1067,6 +1111,7 @@
           },
           {
             "env": {
+              "DEFAULT_BRANCH": "${{ github.event.repository.default_branch }}",
               "GH_TOKEN": "${{ github.token }}",
               "REPO": "${{ github.repository }}",
               "RUN_ID": "${{ github.run_id }}",
@@ -1074,7 +1119,7 @@
             },
             "id": "previous",
             "name": "Read the task record of the caller's previous run",
-            "run-sha256": "62391fa65fb9953a64aca88067efef6732416128fa1e43230babd78e5e4b1bec"
+            "run-sha256": "63d8cc760a0b0a51f24293c823693ea2c8a06cd04ff4346c015a1bda79dc7edf"
           },
           {
             "id": "ssh",
@@ -1094,6 +1139,7 @@
               "jump2-hosts": "${{ secrets.ssh_jump2_hosts }}",
               "jump2-key": "${{ secrets.ssh_jump2_key }}",
               "known-hosts": "${{ secrets.ssh_known_hosts }}",
+              "only-hosts": "${{ inputs.only-hosts }}",
               "previous-task-record": "${{ steps.previous.outputs.path }}",
               "push-dry-run-stub": "${{ inputs.push-dry-run-stub }}",
               "push-hosts": "${{ secrets.ssh_push_hosts }}",
@@ -1218,6 +1264,12 @@
             "required": false,
             "type": "string"
           },
+          "only-hosts": {
+            "default": "",
+            "description": "Empty (the default): the apply covers every host that is clean or would change, as before. Otherwise one line of host names separated by spaces, each of lowercase letters, digits, dash and underscore (at most 32 characters, at most 64 names): the apply then covers every host that would change, and a clean host only if it is named. Every host is still planned. A host is named by the playbook its own answer gives (edge1 for ansible/playbooks/edge1.yml), never by its address, so a name that no host in the caller's list answers with selects nothing. With this set the apply may cover fewer hosts than the plan passed, and skip-failed-hosts is not needed for that.",
+            "required": false,
+            "type": "string"
+          },
           "plan-environment": {
             "description": "Name of the GitHub deployment environment the plan job runs in. It holds the check key and the host list the plan reads, so they need not be repository secrets. Give it deployment branches limited to the default branch and no required reviewer: a plan runs unattended after every push, and the branch policy is what keeps the check key from a job on any other branch. It must not be the environment input, whose approval gates the apply.",
             "required": true,
@@ -1294,6 +1346,12 @@
             "description": "The directory, relative to the repository root, that holds the Ansible directory, .ansible-lint and .yamllint.",
             "required": false,
             "type": "string"
+          }
+        },
+        "outputs": {
+          "settled_hosts": {
+            "description": "The names, separated by a space and sorted, of the hosts this run left at the commit it ran for: every host whose plan was clean, and every host whose apply and second run both changed nothing more. A name is the playbook name the host's own answer gave. Empty for a run that reaches no host, for a dry run and when the plan did not pass. The run can be red and still name hosts that did settle (one host of several failed its apply), so a caller that acts on it checks what it needs of the run's result first. No address is ever in it.",
+            "value": "${{ jobs.checks.outputs.settled_hosts }}"
           }
         },
         "secrets": {
@@ -1496,6 +1554,10 @@
             "run-sha256": "616d72aec95dde46a63a864ab7470832b153ea2b6d67769cb14a2ec601ba05c7"
           },
           {
+            "name": "Run the tests of the script that chooses which hosts an apply covers",
+            "run-sha256": "698dd685fc4261c68540fe0e48d1964fe189937ab0d97a8699a20bc705510359"
+          },
+          {
             "name": "Run the tests of the script that keeps the failed tasks and flags a repeat",
             "run-sha256": "ce3f571e533f0ac6d9af63ada86476005261f39ef0aecda4989947bf811a1a83"
           }
@@ -1518,6 +1580,7 @@
           "tools/test_ansible_gated_apply.py",
           "tools/test_host_fanout.py",
           "tools/test_host_output_scan.py",
+          "tools/test_host_select.py",
           "tools/test_ssh_task_record.py",
           "tools/sabotage.py",
           "tools/sabotage_proof/**",
@@ -1542,6 +1605,7 @@
           "tools/test_ansible_gated_apply.py",
           "tools/test_host_fanout.py",
           "tools/test_host_output_scan.py",
+          "tools/test_host_select.py",
           "tools/test_ssh_task_record.py",
           "tools/sabotage.py",
           "tools/sabotage_proof/**",

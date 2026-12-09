@@ -166,8 +166,8 @@ CASES: list[Case] = [
         [
             Edit(
                 GATED_APPLY,
-                '[ "$EVENT_NAME" = push ] || fail "The apply job runs only for a push, not for $EVENT_NAME."',
-                ":",
+                '*) fail "The apply job runs only for a push, a schedule or a manual run, not for $EVENT_NAME." ;;',
+                "*) ;;",
             ),
         ],
         [APPLY_GUARD("test_the_apply_refuses_in_a_pull_request_in_a_fork_and_in_a_dry_run")],

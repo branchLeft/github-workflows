@@ -35,6 +35,14 @@ name: Ansible gated apply
 # apply queues behind it. The drift check shares the plan group, since both ask
 # the same host lock.
 #
+# What reaches a host: a push, a schedule or a manual run (workflow_dispatch), and only
+# when the run is on the default branch of the repository itself. A manual run of a
+# branch or a tag, a fork and every other event reach no host. A schedule or a manual
+# run takes the unique group above for discover, lint and the Molecule legs, and the
+# plan and apply groups below as a push does, so plan and apply stay one at a time for
+# every event. It has no before-commit, so the caller's prepare-command is not run for
+# it, and a caller that sets one gets lint and Molecule in full on such a run.
+#
 # A host that fails its plan fails the plan, and nothing is applied, unless the
 # caller sets skip-failed-hosts: then the plan goes on without the failed hosts,
 # the apply covers only the hosts that passed (their places in the host list are
@@ -250,6 +258,29 @@ on:
         type: boolean
         required: false
         default: false
+      only-hosts:
+        description: >-
+          Empty (the default): the apply covers every host that is clean or would change, as
+          before. Otherwise one line of host names separated by spaces, each of lowercase letters,
+          digits, dash and underscore (at most 32 characters, at most 64 names): the apply then
+          covers every host that would change, and a clean host only if it is named. Every host is
+          still planned. A host is named by the playbook its own answer gives (edge1 for
+          ansible/playbooks/edge1.yml), never by its address, so a name that no host in the
+          caller's list answers with selects nothing. With this set the apply may cover fewer
+          hosts than the plan passed, and skip-failed-hosts is not needed for that.
+        type: string
+        required: false
+        default: ''
+    outputs:
+      settled_hosts:
+        description: >-
+          The names, separated by a space and sorted, of the hosts this run left at the commit it
+          ran for: every host whose plan was clean, and every host whose apply and second run both
+          changed nothing more. A name is the playbook name the host's own answer gave. Empty for a
+          run that reaches no host, for a dry run and when the plan did not pass. The run can be red
+          and still name hosts that did settle (one host of several failed its apply), so a caller
+          that acts on it checks what it needs of the run's result first. No address is ever in it.
+        value: ${{ jobs.checks.outputs.settled_hosts }}
     secrets:
       ssh_hosts:
         description: >-
@@ -372,10 +403,12 @@ jobs:
           persist-credentials: false
           fetch-depth: ${{ inputs.prepare-command != '' && '0' || '1' }}
 
-      # Delivery happens only for a push to the default branch of the
-      # repository itself. The host refuses a commit that is not on its main, so
-      # a plan on a pull request could not work either. Every other event runs
-      # the checks and nothing that reaches a host.
+      # Delivery happens only for a push, a schedule or a manual run on the default
+      # branch of the repository itself. The host refuses a commit that is not on its
+      # main, so a plan on a pull request could not work either. Every other event, a
+      # manual run of a branch or a tag included, runs the checks and nothing that
+      # reaches a host. A schedule or a manual run must also say that the repository is
+      # no fork (a push is held to "not a fork" as it always was).
       - name: Decide whether this run may reach a host
         id: context
         env:
@@ -387,6 +420,7 @@ jobs:
           PLAN_ENVIRONMENT: ${{ inputs.plan-environment }}
           WORKING_DIRECTORY: ${{ inputs.working-directory }}
           ANSIBLE_DIRECTORY: ${{ inputs.ansible-directory }}
+          ONLY_HOSTS: ${{ inputs.only-hosts }}
         run: |
           set -euo pipefail
           for value in "$WORKING_DIRECTORY" "$ANSIBLE_DIRECTORY"; do
@@ -412,15 +446,49 @@ jobs:
             echo "::error::The plan-environment input must not be the environment input: the apply's approval would then hold the plan, and its check key would sit in the approval's environment."
             exit 1
           fi
-          delivery=false
-          if [ "$EVENT_NAME" = push ] && [ "$REF" = "refs/heads/$DEFAULT_BRANCH" ] && [ "$IS_FORK" != true ]; then
-            delivery=true
+          # The list of hosts to apply is a list of names, judged here so that a malformed one stops
+          # the run before any check starts. The same rule is in host_select.py, which the plan
+          # step runs; a test holds the two equal.
+          only_host_re='^[a-z0-9][a-z0-9_-]{0,31}$'
+          case "$ONLY_HOSTS" in
+            *$'\n'* | *$'\r'*)
+              echo "::error::The only-hosts input must be one line."
+              exit 1
+              ;;
+          esac
+          if [ -n "$ONLY_HOSTS" ]; then
+            read -r -a only_hosts <<< "$ONLY_HOSTS"
+            if [ "${#only_hosts[@]}" -gt 64 ]; then
+              echo "::error::The only-hosts input names more than 64 hosts."
+              exit 1
+            fi
+            for only_host in ${only_hosts[@]+"${only_hosts[@]}"}; do
+              if ! [[ "$only_host" =~ $only_host_re ]]; then
+                echo "::error::Each name in the only-hosts input must be lowercase letters, digits, dash and underscore, at most 32 characters."
+                exit 1
+              fi
+            done
           fi
+          delivery=false
+          case "$EVENT_NAME" in
+            push)
+              if [ "$REF" = "refs/heads/$DEFAULT_BRANCH" ] && [ "$IS_FORK" != true ]; then
+                delivery=true
+              fi
+              ;;
+            schedule | workflow_dispatch)
+              if [ -n "$DEFAULT_BRANCH" ] && [ "$REF" = "refs/heads/$DEFAULT_BRANCH" ] && [ "$IS_FORK" = false ]; then
+                delivery=true
+              fi
+              ;;
+          esac
           echo "delivery=$delivery" >> "$GITHUB_OUTPUT"
           echo "This run reaches a host: $delivery"
 
-      # The caller's one preparation, run on a delivery in this job so that it costs no runner of
-      # its own: what the caller used to find out in jobs before this workflow. The command is a
+      # The caller's one preparation, run on a push delivery in this job so that it costs no runner
+      # of its own (a schedule or a manual run has no commit before it, gets no preparation, and
+      # with a prepare-command set runs lint and Molecule in full): what the caller used to find
+      # out in jobs before this workflow. The command is a
       # Python file of the caller's repository, run from working-directory as
       #   python3 <command> --before <the commit before the push> --sha <the pushed commit>
       # and it prints `name=value` lines in the form of $GITHUB_OUTPUT:
@@ -432,7 +500,7 @@ jobs:
       # that is not a .py path fails the job.
       - name: Prepare the delivery
         id: prepare
-        if: steps.context.outputs.delivery == 'true' && inputs.prepare-command != ''
+        if: steps.context.outputs.delivery == 'true' && github.event_name == 'push' && inputs.prepare-command != ''
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
@@ -829,7 +897,8 @@ jobs:
             "$RUNNER_TEMP/ansible-venv/bin/molecule" check
           fi
 
-  # The plan job. It runs only for a push to the default branch, in the plan
+  # The plan job. It runs only for a push, a schedule or a manual run on the default
+  # branch, in the plan
   # environment (the plan-environment input), which holds the check key and the
   # host list and has no reviewer. It holds the check key, which the host
   # restricts to the forced command in check mode, and no other credential. The commit it plans is the commit this run is for. The
@@ -874,6 +943,7 @@ jobs:
       push_hosts_digest: ${{ steps.ssh.outputs.push-hosts-digest }}
       jump2_hosts_digest: ${{ steps.ssh.outputs.jump2-hosts-digest }}
       apply_hosts: ${{ steps.ssh.outputs.apply-hosts }}
+      clean_hosts: ${{ steps.ssh.outputs.clean-hosts }}
       failed_hosts: ${{ steps.ssh.outputs.failed-hosts }}
       failed_tasks: ${{ steps.ssh.outputs.failed-tasks }}
     steps:
@@ -929,9 +999,16 @@ jobs:
             echo "::error::$1"
             exit 1
           }
-          [ "$EVENT_NAME" = push ] || fail "The plan job runs only for a push, not for $EVENT_NAME."
+          case "$EVENT_NAME" in
+            push | schedule | workflow_dispatch) ;;
+            *) fail "The plan job runs only for a push, a schedule or a manual run, not for $EVENT_NAME." ;;
+          esac
+          [ -n "$DEFAULT_BRANCH" ] || fail "The event does not name the default branch of the repository."
           [ "$REF" = "refs/heads/$DEFAULT_BRANCH" ] || fail "The plan job runs only for the default branch."
           [ "$IS_FORK" != true ] || fail "The plan job never runs in a fork."
+          # A schedule or a manual run must say the repository is no fork: a payload that says
+          # nothing is no proof (a push keeps the rule it always had).
+          [ "$EVENT_NAME" = push ] || [ "$IS_FORK" = false ] || fail "The plan job runs for a schedule or a manual run only when the event says the repository is not a fork."
           printf '%s' "$SHA" | grep -Eq '^[0-9a-f]{40}$' || fail "The commit is not 40 lowercase hex digits."
           [ -n "$ENVIRONMENT" ] || fail "The environment input is empty, so the apply would have no approval."
           [ -n "$PLAN_ENVIRONMENT" ] || fail "The plan-environment input is empty, so the plan would hold no environment secrets."
@@ -1034,8 +1111,9 @@ jobs:
 
       # The task record of the caller's previous run of this workflow, for the repeat flag: a host
       # that fails on the same task as before is flagged in the plan and in the apply summary. The
-      # run record names this run's workflow, and the script reads the latest earlier push run of it
-      # that kept a record. Nothing here can fail the job: a record that is missing or unreadable
+      # run record names this run's workflow, and the script reads the latest earlier run of it, on the
+      # default branch and from whatever event (a push, a schedule or a manual run), that kept a
+      # record. Nothing here can fail the job: a record that is missing or unreadable
       # means no flag. Needs actions: read.
       - name: Read the task record of the caller's previous run
         id: previous
@@ -1044,12 +1122,13 @@ jobs:
           REPO: ${{ github.repository }}
           RUN_ID: ${{ github.run_id }}
           TASK_RECORD_NAME: ansible-plan-task-record
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
         run: |
           set -uo pipefail
           out="$RUNNER_TEMP/previous-task-record.json"
           echo "path=$out" >> "$GITHUB_OUTPUT"
           python3 "$GITHUB_WORKSPACE/.gw/.github/actions/ssh-check-hosts/ssh_task_record.py" previous \
-            --repo "$REPO" --run-id "$RUN_ID" --name "$TASK_RECORD_NAME" --out "$out" \
+            --repo "$REPO" --run-id "$RUN_ID" --name "$TASK_RECORD_NAME" --branch "$DEFAULT_BRANCH" --out "$out" \
             || echo "No task record was read, so no host is flagged as a repeat."
 
       - name: Check every host in check mode and write the plan
@@ -1076,6 +1155,7 @@ jobs:
           host-timeout: ${{ inputs.host-timeout-minutes }}
           environment: ${{ inputs.environment }}
           skip-failed-hosts: ${{ inputs.skip-failed-hosts }}
+          only-hosts: ${{ inputs.only-hosts }}
           previous-task-record: ${{ steps.previous.outputs.path }}
           task-record-name: ansible-plan-task-record
 
@@ -1110,6 +1190,8 @@ jobs:
     concurrency:
       group: ansible-apply-${{ github.repository }}-${{ inputs.environment }}
       cancel-in-progress: false
+    outputs:
+      applied_hosts: ${{ steps.apply.outputs.applied_hosts }}
     steps:
       - name: Refuse unless this is the approved, planned push
         id: guard
@@ -1124,6 +1206,7 @@ jobs:
           PLANNED_DIGEST: ${{ needs.plan.outputs.hosts_digest }}
           PLANNED_APPLY_HOSTS: ${{ needs.plan.outputs.apply_hosts }}
           SKIP_FAILED_HOSTS: ${{ inputs.skip-failed-hosts }}
+          ONLY_HOSTS: ${{ inputs.only-hosts }}
           HOSTS: ${{ secrets.ssh_hosts }}
           PLANNED_PUSH_DIGEST: ${{ needs.plan.outputs.push_hosts_digest }}
           PUSH_HOSTS: ${{ secrets.ssh_push_hosts }}
@@ -1139,9 +1222,14 @@ jobs:
             echo "::error::$1"
             exit 1
           }
-          [ "$EVENT_NAME" = push ] || fail "The apply job runs only for a push, not for $EVENT_NAME."
+          case "$EVENT_NAME" in
+            push | schedule | workflow_dispatch) ;;
+            *) fail "The apply job runs only for a push, a schedule or a manual run, not for $EVENT_NAME." ;;
+          esac
+          [ -n "$DEFAULT_BRANCH" ] || fail "The event does not name the default branch of the repository."
           [ "$REF" = "refs/heads/$DEFAULT_BRANCH" ] || fail "The apply job runs only for the default branch."
           [ "$IS_FORK" != true ] || fail "The apply job never runs in a fork."
+          [ "$EVENT_NAME" = push ] || [ "$IS_FORK" = false ] || fail "The apply job runs for a schedule or a manual run only when the event says the repository is not a fork."
           [ "$DRY_RUN" != true ] || fail "The apply job never runs in a dry run."
           [ -n "$ENVIRONMENT" ] || fail "The environment input is empty, so there is no approval."
           [ "$HAS_CHANGES" != false ] || fail "The plan found nothing to change."
@@ -1161,8 +1249,8 @@ jobs:
           # clean or changing (the digest above proves the list is the planned one, so
           # a number means the same host as at plan time). The list is held to digits,
           # strictly ascending (so no repeat), none above the host count and not empty.
-          # Unless the caller opted in to skip-failed-hosts, it must be every host, so a
-          # plan that was not opted in can never produce a partial apply.
+          # Unless the caller opted in to skip-failed-hosts or named hosts in only-hosts, it
+          # must be every host, so a plan that was not opted in can never produce a partial apply.
           case "$SKIP_FAILED_HOSTS" in true | false) ;; *) fail "skip-failed-hosts must be true or false." ;; esac
           # The pattern needs at least one number, so an empty list is refused here too.
           numbers_re='^[1-9][0-9]*( [1-9][0-9]*)*$'
@@ -1175,7 +1263,7 @@ jobs:
             previous="$number"
             apply_hosts="${apply_hosts:+$apply_hosts }$number"
           done
-          if [ "$SKIP_FAILED_HOSTS" != true ]; then
+          if [ "$SKIP_FAILED_HOSTS" != true ] && [ -z "$ONLY_HOSTS" ]; then
             every=""
             for ((number = 1; number <= host_count; number++)); do
               every="${every:+$every }$number"
@@ -1283,6 +1371,7 @@ jobs:
           echo "The shared actions are at $head."
 
       - name: Apply on each host, then run it again to prove nothing is left to change
+        id: apply
         env:
           HOSTS: ${{ secrets.ssh_hosts }}
           APPLY_HOSTS: ${{ steps.guard.outputs.apply_hosts }}
@@ -1592,6 +1681,7 @@ jobs:
 
           scan_script="$GITHUB_WORKSPACE/.gw/.github/actions/ssh-check-hosts/host_output_scan.py"
           task_script="$GITHUB_WORKSPACE/.gw/.github/actions/ssh-check-hosts/ssh_task_record.py"
+          select_script="$GITHUB_WORKSPACE/.gw/.github/actions/ssh-check-hosts/host_select.py"
           # Only letters, digits, space and _ . / : ; , ( ) = - reach the log; any other
           # character becomes a question mark, as in the ssh-check-hosts action.
           plain() {
@@ -1719,6 +1809,9 @@ jobs:
             fi
             : > "$errfile"
             REPLY_VERDICT="$f_verdict"
+            # The playbook the one accepted summary line holds, which its pattern bounds to a path.
+            REPLY_PLAYBOOK="${line##* playbook=}"
+            REPLY_PLAYBOOK="${REPLY_PLAYBOOK%% *}"
           }
 
           # A host listed for the second hop is never called without it. The block
@@ -1736,6 +1829,9 @@ jobs:
             first="$REPLY_VERDICT"
             ask "$1" "$2" "the second run, which must change nothing" "0:unchanged"
             printf 'Host %s: %s, then a second run that changed nothing.\n' "$1" "$first" >> "$GITHUB_STEP_SUMMARY"
+            # Only a host whose apply and second run both passed leaves its playbook here; the names
+            # of the settled hosts are made from these files and never from the host list.
+            printf '%s\n' "$REPLY_PLAYBOOK" > "$fanout/$(printf '%05d' "$1").fanout.playbook"
           }
           # One host's job, in a subshell of this step: its lines go to its own log, and the
           # times of its .start and .exit files and its exit status are what host_fanout.py
@@ -1823,6 +1919,11 @@ jobs:
           fanout_rc=0
           python3 "$fanout_script" "${report_args[@]}" || fanout_rc=$?
           [ -s "$fanout/fanout.json" ] || fail "The report of the hosts could not be made (exit $fanout_rc)."
+          # The names of the hosts whose apply and second run both passed, for the caller of this
+          # workflow, written before any way out below so that a red run still names the hosts that
+          # did settle. Names only, from the playbook each host answered with.
+          applied_hosts=$(python3 "$select_script" names --dir "$fanout") || applied_hosts=""
+          echo "applied_hosts=$applied_hosts" >> "$GITHUB_OUTPUT"
           failed=$(jq -r '.failed | length' "$fanout/fanout.json")
           failed_hosts=$(jq -r '.failed | map(tostring) | join(", ")' "$fanout/fanout.json")
           if [ "$fanout_rc" -ne 0 ] && [ "$failed" -eq 0 ]; then
@@ -1864,6 +1965,8 @@ jobs:
     if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 5
+    outputs:
+      settled_hosts: ${{ steps.settle.outputs.settled_hosts }}
     steps:
       - name: Require every job to have ended as expected
         env:
@@ -1962,3 +2065,35 @@ jobs:
             exit 1
           fi
           echo "Every job ended as expected."
+
+      # The names of the hosts this run left settled, for a caller to act on. It runs on every way
+      # out and never fails the job: any doubt gives an empty list. A host is settled when its plan
+      # was clean, or when its apply and its second run both changed nothing more. Nothing is named
+      # for a run that reaches no host, for a dry run or when the plan did not pass. The names are
+      # the playbook names the hosts' own answers gave, so no address is ever in them.
+      - name: Name the hosts this run settled
+        id: settle
+        if: always()
+        env:
+          DELIVERY: ${{ needs.discover.outputs.delivery }}
+          DRY_RUN: ${{ inputs.dry-run }}
+          PLAN: ${{ needs.plan.result }}
+          CLEAN_HOSTS: ${{ needs.plan.outputs.clean_hosts }}
+          APPLIED_HOSTS: ${{ needs.apply.outputs.applied_hosts }}
+        run: |
+          set -uo pipefail
+          set -f
+          export LC_ALL=C
+          settled=""
+          name_re='^[a-z0-9][a-z0-9_-]{0,31}$'
+          if [ "$DELIVERY" = true ] && [ "$DRY_RUN" != true ] && [ "$PLAN" = success ]; then
+            for name in $CLEAN_HOSTS $APPLIED_HOSTS; do
+              if [[ "$name" =~ $name_re ]]; then
+                settled="$settled$name"$'\n'
+              fi
+            done
+            settled=$(printf '%s' "$settled" | sort -u | tr '\n' ' ')
+            settled="${settled% }"
+          fi
+          echo "settled_hosts=$settled" >> "$GITHUB_OUTPUT"
+          echo "This run settled $(printf '%s' "$settled" | wc -w | tr -d ' ') host(s)."

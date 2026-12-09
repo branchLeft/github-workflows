@@ -268,7 +268,7 @@ CASES: list[Case] = [
         [
             Edit(
                 GATED_APPLY,
-                """if: steps.context.outputs.delivery == 'true' && inputs.prepare-command != ''""",
+                """if: steps.context.outputs.delivery == 'true' && github.event_name == 'push' && inputs.prepare-command != ''""",
                 """if: inputs.prepare-command != ''""",
             ),
         ],

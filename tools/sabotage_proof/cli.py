@@ -37,6 +37,11 @@ def main(description: str | None = None) -> int:
     if code != 0:
         print("The unedited tree is not green, so no red can be trusted:\n" + log[-3000:])
         return 1
+    for module in sorted({c.tests for c in cases if c.tests}):
+        code, _, log = run_tests(REPO, [], module)
+        if code != 0:
+            print(f"The unedited tree is not green in {module}, so no red can be trusted:\n" + log[-3000:])
+            return 1
     print(f"GREEN  the unedited tree passes the whole suite; {len(cases)} case(s) follow", flush=True)
 
     failed = 0
