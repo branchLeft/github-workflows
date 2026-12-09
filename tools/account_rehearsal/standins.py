@@ -256,7 +256,8 @@ ls -la "$HOME" "$HOME/Library/Keychains"
                 f"{PG_BIN}/initdb -D {data} -U {user} -A trust >/dev/null && "
                 f"{PG_BIN}/pg_ctl -D {data} -l {data}/log -o '-p {port} -c "
                 f"listen_addresses=127.0.0.1 -c unix_socket_directories=/tmp' -w start && "
-                f"{PG_BIN}/psql -w -h 127.0.0.1 -p {port} -U {user} -d postgres -Atc 'select 1'",
+                f"{PG_BIN}/psql -w -h 127.0.0.1 -p {port} -U {user} -d postgres -Atc 'select 1' "
+                f"|| {{ cat {data}/log; false; }}",
                 user=user)
 
     def services_present(self) -> None:
