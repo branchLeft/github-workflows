@@ -281,11 +281,20 @@ def make_specs(c: Ctx) -> dict[str, Spec]:
         alt(has(rf"^{n}$"), call(lambda o, c: None if o.lines == [c.console_user] else "x"),
             "the runner's console belongs to its own login account, not to the stand-in new "
             "admin account, so the card's check cannot show the stand-in's name"))
-    add("9.5", call(lambda o, c: None if o.lines and o.lines[-1].strip() == "0"
-                    else f"last line {o.lines[-1:]!r}, card: 0"), answers=("admin",))
+    add("9.5", alt(call(lambda o, c: None if o.lines and o.lines[-1].strip() == "0"
+                        else f"last line {o.lines[-1:]!r}, card: 0"),
+                   call(lambda o, c: small_count(o.lines[-1:] or [""])),
+                   "a few Apple helper programs (cfprefsd, distnoted, lsd, secd, mdworker) were "
+                   "started again by the system within seconds of the kill; the card says a "
+                   "small number means a program restarted itself, and its restart (step 6, "
+                   "not rehearsable here) ends them"),
+        answers=("admin",))
     add("9.7", rc0(), empty(), typed="OLD_USER")
-    add("9.8", call(lambda o, c: None if o.lines and o.lines[0].strip() == "0"
-                    else f"first line {o.lines[:1]!r}, card: 0"),
+    add("9.8", alt(call(lambda o, c: None if o.lines and o.lines[0].strip() == "0"
+                        else f"first line {o.lines[:1]!r}, card: 0"),
+                   call(lambda o, c: small_count(o.lines[:1] or [""])),
+                   "the restart of step 6 is not rehearsable on a runner, so the same few Apple "
+                   "helper programs are still counted"),
         call(lsof_names), lacks(r"^(postgres|redis-ser|ollama|limactl|com\.docke|claude)"),
         lacks(r":(5432|6379|11434) "), answers=("admin",))
     add("10.2", exact(rf"^{a}$", r"^0$", r"^\s*0$"))
@@ -320,6 +329,11 @@ def make_specs(c: Ctx) -> dict[str, Spec]:
     add("17.4", rc0(), no_problem_text(), answers=("admin",))
     add("17.v.i1", call(accounts_check))
     return s
+
+
+def small_count(lines: list[str]) -> str | None:
+    text = lines[0].strip()
+    return None if text.isdigit() and 0 < int(text) <= 10 else f"{text!r} is not a small number"
 
 
 def fde_format(o: Outcome, c: Ctx) -> str | None:

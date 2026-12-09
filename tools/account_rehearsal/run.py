@@ -231,7 +231,9 @@ def scenario(r: Runner) -> None:
     # ---- the rules block and card 1
     present = r.terminal("present")
     shown = visible_prompt(present.run_nested(r.fixture.blocks["0.shell"].text))
-    ok = shown == ["%"]
+    bare = "bare `%`" in r.fixture.blocks["0.shell"].good
+    ok = shown == ["%"] if bare else (
+        len(shown) == 1 and re.fullmatch(r"\S+%", shown[0]) is not None)
     r.record("0.shell", "0", "PASS" if ok else "FAIL", "present",
              "" if ok else f"the clean shell printed {shown!r}, the card says a bare % prompt")
     print(f"[0.shell] clean shell printed {shown!r}", flush=True)
@@ -240,7 +242,8 @@ def scenario(r: Runner) -> None:
     r.not_rehearsable("1.3")
     m.add_account(c.admin, "rehearsal admin", "admin", admin=True)
     m.admin_home()
-    r.record("1.4", "1", "PASS", "present", "the clean shell block of the rules, as 0.shell")
+    r.record("1.4", "1", "PASS" if ok else "FAIL", "present",
+             "the clean shell block of the rules, as 0.shell")
     r.block("1.5", "present")
     r.block("1.6", "present")
     m.add_account("rehearsal-scratch1", "scratch one", "scratch1", admin=True)
@@ -406,7 +409,7 @@ def scenario(r: Runner) -> None:
     for step in ("17.1", "17.2", "17.3", "17.4"):
         r.block(step)
     _, listing = m.sh("what arrived in the new admin's Documents",
-                      f"ls -lR {home(c.admin)}/Documents", check=False)
+                      f"sudo ls -lR {home(c.admin)}/Documents", check=False)
     r.side("17.x1", "17", "notes.txt" in listing, f"the copied folder holds: {listing!r}")
     r.gone("17.x2", "17", c.present, "card 17: deletes the present account and its home")
     r.block("17.v.i1")

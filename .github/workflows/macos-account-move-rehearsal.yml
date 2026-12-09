@@ -19,7 +19,7 @@ permissions:
   contents: read
 
 env:
-  FIXTURE: tools/account_rehearsal/fixtures/cards-v2.json
+  FIXTURE: tools/account_rehearsal/fixtures/cards-v3.json
 
 jobs:
   rehearse:
