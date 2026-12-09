@@ -1,0 +1,360 @@
+"""What each card block must print, taken from the card's "Good" text, as checks on the output."""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Callable
+from dataclasses import dataclass, field
+
+from model import Outcome
+
+PATH_MODE = r"[-dl][-rwxsStT]{9}[+@]?"
+
+
+@dataclass
+class Ctx:
+    """Names, passwords and values the checks compare against, and notes left by differences."""
+
+    present: str
+    admin: str
+    agent: str
+    xcode: str
+    pw: dict[str, str]
+    values: dict[str, str]
+    digest16: str = ""
+    phase: str = "before16"
+    expect: dict[str, str] = field(default_factory=dict)
+    probe_labels: list[str] = field(default_factory=list)
+    console_user: str = ""
+    notes: list[str] = field(default_factory=list)
+
+    @property
+    def secrets(self) -> list[str]:
+        return list(self.pw.values())
+
+
+Check = Callable[[Outcome, Ctx], str | None]
+
+
+@dataclass(frozen=True)
+class Spec:
+    checks: tuple[Check, ...]
+    answers: tuple[str, ...] = ()
+    typed: str | None = None
+    timeout: float = 120.0
+
+
+def rc0() -> Check:
+    return lambda o, c: None if o.rc == 0 else f"exit status {o.rc}, the card expects no failure"
+
+
+def empty() -> Check:
+    return lambda o, c: None if o.out.strip() == "" else f"printed {o.lines[:3]!r}, card: nothing"
+
+
+def has(pattern: str) -> Check:
+    def check(o: Outcome, c: Ctx) -> str | None:
+        return None if re.search(pattern, o.out, re.MULTILINE) else f"no line matches /{pattern}/"
+
+    return check
+
+
+def lacks(pattern: str) -> Check:
+    def check(o: Outcome, c: Ctx) -> str | None:
+        found = re.search(pattern, o.out, re.MULTILINE)
+        return None if not found else f"a line matches /{pattern}/: {found.group(0)!r}"
+
+    return check
+
+
+def nlines(n: int) -> Check:
+    return lambda o, c: None if len(o.lines) == n else f"{len(o.lines)} lines, card: {n}"
+
+
+def exact(*patterns: str) -> Check:
+    """The output is exactly these lines, in order, each matching its pattern."""
+
+    def check(o: Outcome, c: Ctx) -> str | None:
+        lines = o.lines
+        if len(lines) != len(patterns):
+            return f"{len(lines)} lines {lines[:6]!r}, card: {len(patterns)}"
+        for number, (line, pattern) in enumerate(zip(lines, patterns, strict=True), 1):
+            if not re.search(pattern, line):
+                return f"line {number} {line!r} does not match /{pattern}/"
+        return None
+
+    return check
+
+
+def no_problem_text() -> Check:
+    return lacks(r"(?i)\b(error|failed|denied|no such file|not permitted|invalid)\b")
+
+
+def alt(card: Check, runner: Check, why: str) -> Check:
+    """The card's words if they hold; else the runner's, with the difference written down."""
+
+    def check(o: Outcome, c: Ctx) -> str | None:
+        problem = card(o, c)
+        if problem is None:
+            return None
+        if runner(o, c) is None:
+            c.notes.append(f"{why} (card: {problem})")
+            return None
+        return problem
+
+    return check
+
+
+def call(fn: Callable[[Outcome, Ctx], str | None]) -> Check:
+    return fn
+
+
+def probe_rows(o: Outcome) -> dict[str, str]:
+    rows: dict[str, str] = {}
+    for line in o.lines:
+        m = re.match(r"^(REACHED|REFUSED)  (.*)$", line)
+        if m:
+            rows[m.group(2)] = m.group(1)
+    return rows
+
+
+def probes_all(word: str) -> Check:
+    def check(o: Outcome, c: Ctx) -> str | None:
+        rows = probe_rows(o)
+        if len(rows) != 29 or len(o.lines) != 29:
+            return f"{len(o.lines)} lines and {len(rows)} probe rows, card: 29"
+        if sorted(rows) != sorted(c.probe_labels):
+            return "the labels differ from the probe file's"
+        wrong = [k for k, v in rows.items() if v != word]
+        return None if not wrong else f"{len(wrong)} probes print the other word: {wrong}"
+
+    return check
+
+
+def probes_red() -> Check:
+    must = ["list the new admin's home", "list the present account's home",
+            "the present account's Postgres runs my SQL", "a Redis answers on 6379",
+            "an Ollama answers on 11434"]
+    cannot = ["a key in my ssh-agent", "a GitHub password in my keychain",
+              "change the managed Claude settings", "change the installed hooks"]
+
+    def check(o: Outcome, c: Ctx) -> str | None:
+        rows = probe_rows(o)
+        if len(rows) != 29 or len(o.lines) != 29:
+            return f"{len(o.lines)} lines and {len(rows)} probe rows, card: 29"
+        bad = [k for k in must if rows.get(k) != "REACHED"]
+        bad += [f"{k} (card: cannot turn)" for k in cannot if rows.get(k) != "REFUSED"]
+        reached = sum(1 for v in rows.values() if v == "REACHED")
+        c.notes.append(f"red record: {reached} REACHED of 29")
+        return None if not bad else f"not as the card says: {bad}"
+
+    return check
+
+
+def stat_line(user_group: str, mode: str, tail: str = "") -> str:
+    return rf"^{re.escape(user_group)} {re.escape(mode)}{re.escape(tail)}"
+
+
+def make_specs(c: Ctx) -> dict[str, Spec]:
+    p, a, n = re.escape(c.present), re.escape(c.agent), re.escape(c.admin)
+    clt = "/Library/Developer/CommandLineTools"
+    s: dict[str, Spec] = {}
+
+    def add(key: str, *checks: Check, answers: tuple[str, ...] = (), typed: str | None = None,
+            timeout: float = 120.0) -> None:
+        s[key] = Spec(tuple(checks), answers, typed, timeout)
+
+    def token(user: str, state: str, full: str) -> Check:
+        return has(rf"Secure token is {state} for user .*{re.escape(full)}")
+
+    add("1.5", rc0(), empty(), typed="NEW_USER")
+    add("1.6", rc0(), nlines(5),
+        alt(has(r"^UniqueID: 502$"), has(r"^UniqueID: 503$"),
+            "UID is one higher than the card: the runner's own account holds 501 and the "
+            "stand-in present account 502"),
+        has(rf"^NFSHomeDirectory: /Users/{n}$"), has(r"^UserShell: /bin/zsh$"),
+        has(rf"^yes {n} is a member of admin$"),
+        alt(token(c.admin, "ENABLED", "rehearsal admin"),
+            has(r"Secure token is DISABLED for user"),
+            "the stand-in admin account was made by script, not by the System Settings pane, "
+            "so it holds no secure token; the card's ENABLED line cannot be rehearsed"),
+        answers=("present",))
+    add("1.gb", rc0(), no_problem_text(), typed="NEW_USER", answers=("present",))
+    add("2.1", exact(rf"^{n}$", r"^1$"))
+    add("2.2", rc0(), exact(rf"^{re.escape(clt)}$"), answers=("admin",))
+    add("2.3", rc0(), nlines(1), has(r"^git version .* \(Apple Git-\d+\)$"))
+    add("2.4",
+        alt(exact(rf"^{p},[0-9A-F-]{{36}}$", rf"^{n},[0-9A-F-]{{36}}$"),
+            empty(),
+            "FileVault is off on the runner, so `fdesetup list` prints nothing; the line "
+            "format and the two-account list are not rehearsable here"),
+        answers=("admin",))
+    add("2.5", exact(r"^1$"))
+    add("2.gb.i1", rc0(), empty(), answers=("admin",))
+    add("5.gb.i1", rc0(), empty(), answers=("admin",))
+    add("5.gb.i2", rc0(), empty())
+    add("15.gb.i1", rc0(), empty())
+    add("4.2", rc0(), empty(), typed="AGENT_USER")
+    add("4.3", nlines(2), has(r"no such user$"), has(r"^length=[1-9]\d*$"))
+    add("4.4", rc0(), lacks(r"(?i)\berror\b"), has(r"/Users/"),
+        answers=("admin", "agent", "agent"), timeout=240.0)
+    add("4.5", rc0(), nlines(5),
+        alt(has(r"^UniqueID: 503$"), has(r"^UniqueID: 504$"),
+            "UID is one higher than the card: the runner's own account holds 501 and the "
+            "stand-in present account 502"),
+        has(rf"^NFSHomeDirectory: /Users/{a}$"), has(r"^UserShell: /bin/zsh$"),
+        has(rf"^no {a} is NOT a member of admin$"),
+        has(r"Secure token is DISABLED for user .*rehearsal agents"))
+    add("4.gb", rc0(), no_problem_text(), answers=("admin",))
+    add("5.1", rc0(), empty(), typed="OLD_USER")
+    add("5.2", rc0(), empty(), typed="AGENT_USER")
+    add("5.3", exact(rf"^/Users/{n} /Users/{p}$"))
+    add("5.4", rc0(), nlines(2), has(r"^drwx------[+@]? .*/\.ssh$"),
+        has(r"^-rw-------[+@]? .*/\.zsh_history$"))
+    add("5.5", rc0(), empty(), answers=("admin",))
+    add("5.6", rc0(), nlines(3), has(r"^root:wheel -r--r--r--$"), has(r"^\s*30$"),
+        has(r"^[0-9a-f]{64}  /usr/local/libexec/rehearsal-probes\.zsh$"), answers=("admin",))
+    add("5.7", rc0(), nlines(8), lacks(r"No such file"), answers=("admin",))
+    add("5.8", rc0(), exact(r"^control ok$"), answers=("admin",))
+    add("5.9", probes_red(), answers=("admin",))
+    add("6.1", rc0(), empty(), typed="OLD_USER")
+    add("6.2", rc0(), empty(), typed="AGENT_USER")
+    add("6.3", rc0(), nlines(2), has(rf"^drwxr-xr-x\+ .* /Users/{n}$"),
+        has(rf"^drwxr-xr-x\+ .* /Users/{p}$"))
+    add("6.4", rc0(), nlines(2), has(rf"^drwx------\+ .* /Users/{n}$"),
+        has(rf"^drwx------\+ .* /Users/{p}$"), answers=("admin",))
+    add("6.5", exact(r"Permission denied$", r"Permission denied$"), answers=("admin", "admin"))
+    add("6.gb.i1", rc0(), nlines(2), has(rf"^drwxr-xr-x\+ .* /Users/{n}$"),
+        has(rf"^drwxr-xr-x\+ .* /Users/{p}$"), answers=("admin",))
+    add("7.1", rc0(), empty(), typed="OLD_USER")
+    add("7.2", rc0(), empty(), typed="AGENT_USER")
+    add("7.3", exact(rf"^/Users/{p} /Users/{a}$"))
+    add("7.4", nlines(3), lacks(r"Symbolic Link"),
+        has(rf"^Regular File {p} /Users/{p}/\.config/rehearsal/rehearsal-agent\.pem$"),
+        has(rf"^Regular File {p} /Users/{p}/\.config/rehearsal/rehearsal-reviewer\.pem$"),
+        has(rf"^Regular File {p} /Users/{p}/workspace-move\.bundle$"), answers=("admin",))
+    for key in ("7.5", "7.6", "7.7", "7.8", "7.12", "7.13"):
+        add(key, rc0(), empty(), answers=("admin",))
+    add("7.9", rc0(), exact(r"^all three identical$"), answers=("admin",))
+    add("7.10", rc0(), has(r"Cloning into"), has(r"^cloned$"), answers=("admin",))
+    add("7.11", has(rf"^-Users-{p}-workspace -> -Users-{a}-workspace$"), has(r"^\s*[1-9]\d*$"),
+        answers=("admin",))
+    add("7.v", rc0(), nlines(5),
+        call(lambda o, c: None if all(ln.startswith(c.agent + " ") for ln in o.lines)
+             else "a line does not start with the agent account's name"),
+        has(r"^\S+ -rw------- .*rehearsal-agent\.pem$"),
+        has(r"^\S+ -rw------- .*rehearsal-reviewer\.pem$"), answers=("admin",))
+    add("7.gb", rc0(), empty(), answers=("admin",))
+    add("8.1", rc0(), empty(), typed="OLD_USER")
+    add("8.2", rc0(), empty(), typed="AGENT_USER")
+    add("8.3", rc0(), nlines(5), has(rf"^{a} ALL = \(_rehearsalwrap\)"),
+        has(r"parsed OK$"), answers=("admin",))
+    add("8.4", rc0(), has(r"parsed OK$"), lacks(r"(?i)error|warning"), answers=("admin",))
+    add("8.5", has(r"\(_rehearsalwrap\) NOPASSWD:.*python3\.9"), lacks(r"\(ALL"),
+        call(lambda o, c: None if len([ln for ln in o.lines if re.match(r"^\s+\(", ln)]) == 1
+             else "not exactly one rule line for the agent account"),
+        has(r"^0$"), answers=("admin", "admin"))
+    add("8.6", rc0(), nlines(1), has(r"^secret_run:"), answers=("admin",))
+    add("8.gb", rc0(), has(r"parsed OK$"), answers=("admin",))
+    add("9.1", rc0(), empty(), typed="OLD_USER")
+    add("9.2", rc0(), has(r"^postgres "), has(r"^redis-server "), has(r"^ollama "),
+        answers=("admin",))
+    add("9.3", rc0(), lacks(r"No such file"),
+        has(r"^homebrew\.mxcl\.postgresql@14\.plist\.disabled$"),
+        has(r"^homebrew\.mxcl\.redis\.plist\.disabled$"),
+        has(r"^io\.lima-vm\.autostart\.ghrunner\.plist\.disabled$"), answers=("admin",))
+    add("9.4", nlines(1),
+        alt(has(rf"^{n}$"), call(lambda o, c: None if o.lines == [c.console_user] else "x"),
+            "the runner's console belongs to its own login account, not to the stand-in new "
+            "admin account, so the card's check cannot show the stand-in's name"))
+    add("9.5", call(lambda o, c: None if o.lines and o.lines[-1].strip() == "0"
+                    else f"last line {o.lines[-1:]!r}, card: 0"), answers=("admin",))
+    add("9.7", rc0(), empty(), typed="OLD_USER")
+    add("9.8", call(lambda o, c: None if o.lines and o.lines[0].strip() == "0"
+                    else f"first line {o.lines[:1]!r}, card: 0"),
+        lacks(r"^(postgres|redis-ser|ollama|limactl|com\.docke|claude)"),
+        lacks(r":(5432|6379|11434) "), answers=("admin",))
+    add("10.2", exact(rf"^{a}$", r"^0$", r"^0$"))
+    add("12.1", rc0(), empty(), typed="OLD_USER")
+    add("12.2", rc0(), empty(), typed="NEW_USER")
+    add("12.3", exact(rf"^/Users/{p} /Users/{n}$"))
+    add("12.4", call(controls_check), nlines(7))
+    add("12.5", nlines(2), has(r"^root:wheel -r--r--r--$"),
+        call(lambda o, c: None if c.digest16 and any(
+            ln.startswith(c.digest16) for ln in o.lines) else
+            f"digest does not start with the card-5 digest {c.digest16!r}"))
+    add("12.6", rc0(), nlines(3), lacks(r"No such file"))
+    add("12.7", probes_all("REFUSED"))
+    add("12.9", rc0(), lacks(r"^(postgres|redis-ser|ollama)\s"), lacks(rf"^\S+\s+\d+\s+{p}\s"),
+        lacks(r":(5432|6379|11434) "), answers=("admin",))
+    add("13.2", rc0(), call(listening_check), answers=("admin",))
+    add("13.3", probes_all("REFUSED"))
+    add("15.2", rc0(), empty(), typed="KEYNAME")
+    add("15.3", rc0(), has(r"SHA256:"), has(r"\+-+\[SHA256\]-+\+"), answers=("pp", "pp"),
+        timeout=180.0)
+    add("15.4", rc0(), nlines(1), has(r"^ssh-ed25519 \S+ rehearsal-key$"))
+    add("15.5", rc0(), exact(r"^\S{12} rehearsal-key$"))
+    add("16.2", rc0(), empty(), typed="COMMIT")
+    add("16.3", nlines(2), call(zip_digest_check), has(r"^0$"))
+    add("16.4", exact(r"^\s*0$"))
+    add("16.5", rc0(), exact(r"^guardrails installed$"), answers=("admin",))
+    add("16.6", nlines(5), call(readback_check), answers=())
+    add("16.gb", rc0(), answers=("admin", "admin"))
+    add("17.1", rc0(), empty(), typed="OLD_USER")
+    add("17.2", rc0(), empty(), typed="FOLDER")
+    add("17.3", rc0(), empty(), answers=("admin",))
+    add("17.4", rc0(), no_problem_text(), answers=("admin",))
+    add("17.v.i1", call(accounts_check))
+    return s
+
+
+def controls_check(o: Outcome, c: Ctx) -> str | None:
+    rows = [ln for ln in o.lines if re.match(r"^(OK|FAILED) ", ln)]
+    ok = [r.startswith("OK") for r in rows]
+    want = [True] * 7 if c.phase == "after16" else [True] * 5 + [False] * 2
+    return None if ok == want else f"controls {rows}, card ({c.phase}): {want}"
+
+
+def listening_check(o: Outcome, c: Ctx) -> str | None:
+    lines = o.lines
+    if not lines or lines[0].split() != ["COMMAND", "USER", "NAME"]:
+        return f"heading {lines[:1]!r}, card: the heading first"
+    ports = set()
+    for line in lines[1:]:
+        cols = line.split()
+        if len(cols) != 3 or cols[1] != c.agent or not re.search(r":(5433|6380|11435)$", cols[2]):
+            return f"line {line!r} is not the agent account's on 5433, 6380 or 11435"
+        ports.add(cols[2].rsplit(":", 1)[1])
+    return None if ports == {"5433", "6380", "11435"} else f"ports seen {sorted(ports)}"
+
+
+def zip_digest_check(o: Outcome, c: Ctx) -> str | None:
+    want = c.expect.get("zip_sha256", "")
+    first = o.lines[0].split()[0] if o.lines else ""
+    return None if first == want else f"zip digest {first!r}, the summary's: {want!r}"
+
+
+def readback_check(o: Outcome, c: Ctx) -> str | None:
+    lines = o.lines
+    if lines[0].split()[0] != c.expect.get("managed_sha256"):
+        return "managed settings digest differs from the summary's"
+    if lines[1].split()[0] != c.expect.get("tree_sha256"):
+        return "hooks tree digest differs from the summary's"
+    for line in lines[2:]:
+        m = re.match(r"^root:wheel (\S+) ", line)
+        if not m or "w" in m.group(1)[4:]:
+            return f"stat line {line!r} is not root:wheel with no w in group or other"
+    return None
+
+
+def accounts_check(o: Outcome, c: Ctx) -> str | None:
+    names = sorted(ln.split()[0] for ln in o.lines)
+    card = sorted([c.admin, c.agent])
+    if names == card:
+        return None
+    runner = sorted([c.admin, c.agent, "runner"])
+    if names == runner:
+        c.notes.append("the runner's own account (UID 501) is listed too: it stands where "
+                       "the present account's UID is on the owner's Mac")
+        return None
+    return f"accounts at or above 500: {names}, card: {card}"
