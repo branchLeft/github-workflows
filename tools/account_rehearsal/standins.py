@@ -52,7 +52,8 @@ class Machine:
         argv = ["/bin/zsh", "-f", "-c", script]
         if user is not None:
             argv = ["sudo", "-n", "-H", "-u", user, "/usr/bin/env", "-i", f"HOME={home(user)}",
-                    f"USER={user}", f"PATH={WORK_PATH}", "TERM=dumb", *argv]
+                    f"USER={user}", f"PATH={WORK_PATH}", "TERM=dumb", "LANG=en_US.UTF-8",
+                    "LC_ALL=en_US.UTF-8", *argv]
         proc = subprocess.run(argv, stdin=subprocess.DEVNULL, capture_output=True, text=True,
                               cwd="/", check=False)
         out = (proc.stdout + proc.stderr).rstrip()
