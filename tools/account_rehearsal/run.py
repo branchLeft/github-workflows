@@ -211,6 +211,9 @@ def scenario(r: Runner) -> None:
     m.developer_modes()
     m.sudo_rules()
     m.add_account(c.present, "rehearsal present", "present", admin=True)
+    _, uid = m.sh("the present account's UID", f"dscl . -read /Users/{c.present} UniqueID",
+                  check=False)
+    c.uid_delta = int(uid.split()[-1]) - 501 if uid.split()[-1].isdigit() else 1
     m.xcode()
     m.wrapper()
     m.present_home()

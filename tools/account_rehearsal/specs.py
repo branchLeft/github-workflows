@@ -26,6 +26,7 @@ class Ctx:
     expect: dict[str, str] = field(default_factory=dict)
     probe_labels: list[str] = field(default_factory=list)
     console_user: str = ""
+    uid_delta: int = 1
     notes: list[str] = field(default_factory=list)
 
     @property
@@ -155,6 +156,13 @@ def stat_line(user_group: str, mode: str, tail: str = "") -> str:
     return rf"^{re.escape(user_group)} {re.escape(mode)}{re.escape(tail)}"
 
 
+def shifted(card_uid: int) -> Check:
+    def check(o: Outcome, c: Ctx) -> str | None:
+        return has(rf"^UniqueID: {card_uid + c.uid_delta}$")(o, c)
+
+    return check
+
+
 def make_specs(c: Ctx) -> dict[str, Spec]:
     p, a, n = re.escape(c.present), re.escape(c.agent), re.escape(c.admin)
     clt = "/Library/Developer/CommandLineTools"
@@ -169,9 +177,9 @@ def make_specs(c: Ctx) -> dict[str, Spec]:
 
     add("1.5", rc0(), empty(), typed="NEW_USER")
     add("1.6", rc0(), nlines(5),
-        alt(has(r"^UniqueID: 502$"), has(r"^UniqueID: 503$"),
-            "UID is one higher than the card: the runner's own account holds 501 and the "
-            "stand-in present account 502"),
+        alt(has(r"^UniqueID: 502$"), shifted(502),
+            "UID is higher than the card's: the runner's own accounts take the numbers the "
+            "owner's Mac gives the present account"),
         has(rf"^NFSHomeDirectory: /Users/{n}$"), has(r"^UserShell: /bin/zsh$"),
         has(rf"^yes {n} is a member of admin$"),
         alt(token(c.admin, "ENABLED", "rehearsal admin"),
@@ -199,9 +207,9 @@ def make_specs(c: Ctx) -> dict[str, Spec]:
     add("4.4", rc0(), lacks(r"(?i)\berror\b"), has(r"/Users/"),
         answers=("admin", "agent", "agent"), timeout=240.0)
     add("4.5", rc0(), nlines(5),
-        alt(has(r"^UniqueID: 503$"), has(r"^UniqueID: 504$"),
-            "UID is one higher than the card: the runner's own account holds 501 and the "
-            "stand-in present account 502"),
+        alt(has(r"^UniqueID: 503$"), shifted(503),
+            "UID is higher than the card's: the runner's own accounts take the numbers the "
+            "owner's Mac gives the present account"),
         has(rf"^NFSHomeDirectory: /Users/{a}$"), has(r"^UserShell: /bin/zsh$"),
         has(rf"^no {a} is NOT a member of admin$"),
         has(r"Secure token is DISABLED for user .*rehearsal agents"))

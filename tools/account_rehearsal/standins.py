@@ -232,10 +232,24 @@ ls -la "$HOME" "$HOME/Library/Keychains"
                                 stderr=subprocess.DEVNULL, start_new_session=True)
         self.background.append(proc)
 
+    def ensure_postgres(self) -> None:
+        """The card names Postgres 14, which Homebrew no longer offers: link the path to a newer one."""
+        if Path(f"{PG_BIN}/initdb").exists():
+            return
+        _, found = self.sh("any Postgres on the image",
+                           "ls -d /opt/homebrew/opt/postgresql@*/bin 2>&1; "
+                           "ls /opt/homebrew/Cellar 2>&1 | grep -i postgres", check=False)
+        bins = sorted(ln for ln in found.splitlines() if ln.endswith("/bin")
+                      and "No such" not in ln)
+        if not bins:
+            self.sh("install a supported Postgres", "brew install postgresql@17")
+            bins = ["/opt/homebrew/opt/postgresql@17/bin"]
+        target = bins[-1].removesuffix("/bin")
+        self.sh("stand-in path the probes name, linked to the Postgres this image has",
+                f"ln -s {target} /opt/homebrew/opt/postgresql@14 && {PG_BIN}/postgres --version")
+
     def postgres(self, user: str, port: int) -> None:
-        if not Path(f"{PG_BIN}/initdb").exists():
-            self.sh("Postgres 14 is not on this image: install it", "brew install postgresql@14",
-                    check=False)
+        self.ensure_postgres()
         data = f"{home(user)}/pgdata"
         self.sh(f"Postgres for {user} on {port}",
                 f"{PG_BIN}/initdb -D {data} -U {user} -A trust >/dev/null && "
