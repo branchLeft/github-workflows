@@ -108,7 +108,7 @@ class Machine:
 
     def developer_modes(self) -> None:
         self.sh("modes before",
-                f"ls -ldO /Library/Developer {CLT} /usr/local /usr/local/libexec 2>&1")
+                f"ls -ldO /Library/Developer {CLT} /usr/local /usr/local/libexec 2>&1", check=False)
         self.sh("make /Library/Developer and the Command Line Tools root:wheel 775, as on the "
                 "owner's Mac, before anything runs",
                 f"sudo /usr/sbin/chown root:wheel /Library/Developer {CLT} && "

@@ -25,7 +25,8 @@ jobs:
   rehearse:
     if: ${{ github.head_ref == 'agent/4874-account-move-rehearsal' }}
     # The owner's Mac is macOS 14.3.1. The hosted macos-14 image is not available to this
-    # organisation (see the probe job below), so this is the next major, the oldest on offer.
+    # organisation (a probe run said "macos-14-arm64-us-default is not supported"), so this is the
+    # next major, the oldest on offer.
     runs-on: macos-15
     timeout-minutes: 60
     steps:
@@ -46,12 +47,3 @@ jobs:
 
       - name: Rehearse the cards in order
         run: python3 -B tools/account_rehearsal/run.py rehearse "$FIXTURE"
-
-  macos14-probe:
-    if: ${{ github.head_ref == 'agent/4874-account-move-rehearsal' }}
-    runs-on: macos-14
-    continue-on-error: true
-    timeout-minutes: 5
-    steps:
-      - name: Is the hosted macOS 14 image available to this organisation
-        run: sw_vers
