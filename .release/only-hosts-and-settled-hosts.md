@@ -1,4 +1,0 @@
----
-bump: minor
----
-ansible-gated-apply.yml delivers on a schedule or a manual run of the default branch as it does on a push, takes an optional only-hosts input that limits the apply to the named hosts (a host that would change and is not named is held back and listed in the unnamed_changing_hosts output), and returns settled_hosts, the names of the hosts that individually passed and need nothing more at the run's commit (never a host whose apply failed); ansible-drift-check.yml takes an optional ref input, a commit that must be on the default branch, for the hosts to be asked about; and the record of the previous run is read from any run of the default branch that had a plan. A schedule or manual run is a delivery, so run-shards-on-delivery: false keeps its cost down as on a push. Without those inputs and triggers a caller sees no change.
