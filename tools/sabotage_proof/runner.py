@@ -27,10 +27,10 @@ def apply_edits(root: Path, edits: list[Edit]) -> str | None:
     return None
 
 
-def run_tests(root: Path, names: list[str]) -> tuple[int, set[str], str]:
+def run_tests(root: Path, names: list[str], module: str = "") -> tuple[int, set[str], str]:
     """Run the test module in root (all of it, or only names). Returns code, red tests as Class.method, log."""
     proc = subprocess.run(
-        [sys.executable, str(root / TESTS), *names],
+        [sys.executable, str(root / (module or TESTS)), *names],
         cwd=root,
         capture_output=True,
         text=True,
@@ -54,9 +54,9 @@ def run_case(case: Case, discover: bool) -> tuple[Case, bool, str]:
             return case, False, f"CANNOT BREAK  {problem}"
         subprocess.run([sys.executable, str(root / TESTS), "--write-snapshot"], cwd=root, check=True)
         if discover:
-            _, red, _ = run_tests(root, [])
+            _, red, _ = run_tests(root, [], case.tests)
             return case, True, "red: " + ", ".join(sorted(red)) if red else "NOT RED"
-        code, red, log = run_tests(root, case.red)
+        code, red, log = run_tests(root, case.red, case.tests)
         missing = [name for name in case.red if name not in red]
         if code == 0 or missing:
             return case, False, f"NOT RED  expected red: {missing or case.red}\n{log[-1500:]}"

@@ -166,6 +166,19 @@ inputs:
       is true, which is the drift check and judges every host as before.
     required: false
     default: 'false'
+  only-hosts:
+    description: >-
+      Empty (the default): every host that is clean or would change is named in
+      apply-hosts, as a push always did. Otherwise one line of host names, separated by
+      spaces, each of lowercase letters, digits, dash and underscore (at most 32
+      characters, at most 64 names): apply-hosts then holds only the named hosts whose
+      answer is clean or would change. A host that would change and is not named is held
+      back, never applied, and is listed in unnamed-changing-hosts. A host is named by the
+      playbook it answers with (ansible/playbooks/alpha.yml is alpha), never by its address,
+      so a name that no listed host answers with selects nothing, and two hosts that answer
+      with one name refuse the plan. A plan setting: refused with fail-on-changes.
+    required: false
+    default: ''
   previous-task-record:
     description: >-
       The path of the task record of the caller's previous run, a file that
@@ -194,9 +207,27 @@ outputs:
       The places in the hosts list, as numbers from 1 and separated by a space,
       of the hosts whose answer was clean or would change, in ascending order.
       Numbers and not names, because a host name is a secret and a job output
-      that holds one is dropped. Without skip-failed-hosts it is every host
-      whenever the step succeeds.
+      that holds one is dropped. Without skip-failed-hosts and only-hosts it is
+      every host whenever the step succeeds.
     value: ${{ steps.report.outputs.apply_hosts }}
+  clean-hosts:
+    description: >-
+      The names, separated by a space and sorted, of the hosts whose answer was clean,
+      each the playbook name its own answer gave (see only-hosts). Empty when none is
+      clean. No address, and nothing a host did not answer.
+    value: ${{ steps.report.outputs.clean_hosts }}
+  apply-names:
+    description: >-
+      The names, separated by a space and sorted, of the hosts in apply-hosts, each the
+      playbook name its own answer gave. A name two hosts answered with is left out.
+      Names only.
+    value: ${{ steps.report.outputs.apply_names }}
+  unnamed-changing-hosts:
+    description: >-
+      The names, separated by a space and sorted, of the hosts that would change and that
+      only-hosts held back, so the caller can see the drift it left alone. Empty without
+      only-hosts. Names only.
+    value: ${{ steps.report.outputs.unnamed_changing_hosts }}
   failed-hosts:
     description: >-
       The number of hosts whose answer was a failure of any kind. With
@@ -259,6 +290,7 @@ runs:
         DRY_RUN_STUB: ${{ inputs.dry-run-stub }}
         FAIL_ON_CHANGES: ${{ inputs.fail-on-changes }}
         SKIP_FAILED_HOSTS: ${{ inputs.skip-failed-hosts }}
+        ONLY_HOSTS: ${{ inputs.only-hosts }}
         HOST_TIMEOUT_MINUTES: ${{ inputs.host-timeout }}
         TOTAL_TIMEOUT_MINUTES: ${{ inputs.total-timeout }}
         SSH_KEY: ${{ inputs.check-key }}
@@ -285,6 +317,13 @@ runs:
         case "$DRY_RUN" in true | false) ;; *) fail "dry-run must be true or false." ;; esac
         case "$FAIL_ON_CHANGES" in true | false) ;; *) fail "fail-on-changes must be true or false." ;; esac
         case "$SKIP_FAILED_HOSTS" in true | false) ;; *) fail "skip-failed-hosts must be true or false." ;; esac
+        # The names of only-hosts are judged before any host is asked. The drift check judges every
+        # host as it is, so it takes no list.
+        if [ -n "$ONLY_HOSTS" ]; then
+          [ "$FAIL_ON_CHANGES" != true ] || fail "only-hosts is a setting of the plan and is refused with fail-on-changes."
+          python3 "$GITHUB_ACTION_PATH/host_select.py" check --only="$ONLY_HOSTS" > /dev/null \
+            || fail "only-hosts must be one line of at most 64 names, each of lowercase letters, digits, dash and underscore, at most 32 characters."
+        fi
         [[ "$HOST_TIMEOUT_MINUTES" =~ $minutes_re ]] || fail "host-timeout must be a whole number of minutes, at least 1."
         if [ -n "$TOTAL_TIMEOUT_MINUTES" ]; then
           [[ "$TOTAL_TIMEOUT_MINUTES" =~ $minutes_re ]] || fail "total-timeout must be empty or a whole number of minutes, at least 1."
@@ -772,6 +811,7 @@ runs:
         DRY_RUN: ${{ inputs.dry-run }}
         FAIL_ON_CHANGES: ${{ inputs.fail-on-changes }}
         SKIP_FAILED_HOSTS: ${{ inputs.skip-failed-hosts }}
+        ONLY_HOSTS: ${{ inputs.only-hosts }}
         SSH_KEY: ${{ inputs.check-key }}
         HOST_KEYS: ${{ inputs.host-check-keys }}
         JUMP_HOST: ${{ inputs.jump-host }}
@@ -868,6 +908,10 @@ runs:
         # changes. A name is a secret and a job output that holds one is dropped, so
         # the apply job is told numbers, and checks them against the host count.
         apply_hosts=""
+        # One row for each host: its place in the list, its verdict and the playbook its own answer
+        # named, for host_select.py below. A row holds no address.
+        selection="$plan_dir/selection.txt"
+        : > "$selection"
 
         for destfile in "$plan_dir"/*.dest; do
           base="${destfile%.dest}"
@@ -1068,6 +1112,7 @@ runs:
             playbook="${line##* playbook=}"
             playbook="${playbook%% *}"
           fi
+          printf '%s %s %s\n' "$((10#$n))" "$verdict" "$playbook" >> "$selection"
           playbook=$(redact_jumps "$playbook")
           level=error
           if [ "$kind" = ok ]; then
@@ -1114,6 +1159,26 @@ runs:
             tr -d '\r' < "$cleaned" | grep -E "$look_re" | sed "s/^/$label: /" >> "$looklog" || true
           fi
         done
+
+        # The names of the clean hosts, for the caller to tell which hosts need nothing. A host is
+        # named by the playbook of its own answer, so no listed address is ever in them. With
+        # only-hosts the apply set is chosen here too: only the hosts that are named and are clean or
+        # would change. A host that would change and is not named is held back, never applied, and
+        # its name is listed. A name no host answered with selects nothing, and two hosts that answer
+        # with one name refuse the selection; only counts of either are logged.
+        selected=$(python3 "$GITHUB_ACTION_PATH/host_select.py" select --only="$ONLY_HOSTS" --rows "$selection") \
+          || { echo "::error::The hosts to apply could not be chosen from the answers."; exit 1; }
+        clean_hosts=$(printf '%s\n' "$selected" | sed -n 's/^clean_hosts=//p')
+        apply_names=$(printf '%s\n' "$selected" | sed -n 's/^apply_names=//p')
+        held_hosts=$(printf '%s\n' "$selected" | sed -n 's/^held_hosts=//p')
+        changing_applied=$(printf '%s\n' "$selected" | sed -n 's/^changing_applied=//p')
+        held_count=0
+        if [ -n "$ONLY_HOSTS" ]; then
+          apply_hosts=$(printf '%s\n' "$selected" | sed -n 's/^apply_hosts=//p')
+          unmatched=$(printf '%s\n' "$selected" | sed -n 's/^unmatched=//p')
+          held_count=$(printf '%s\n' "$selected" | sed -n 's/^held_count=//p')
+          echo "::notice::only-hosts applies the named hosts only: $(printf '%s' "$apply_hosts" | wc -w | tr -d ' ') host(s) are to be applied, $held_count host(s) that would change are held back, and $unmatched name(s) matched no host that answered."
+        fi
 
         # The outcome names the kind of each answer that was not clean, with a
         # count and never a host name, for the summary and for an alert.
@@ -1171,6 +1236,13 @@ runs:
         else
           first="Changes: $changed of $total host(s) would change for commit $SHA, so the apply waits for the approval of environment $ENVIRONMENT."
         fi
+        if [ -n "$ONLY_HOSTS" ]; then
+          if [ "$changing_applied" -eq 0 ] && [ "$changed" -gt 0 ] && [ "$failed" -eq 0 ] && [ "$FAIL_ON_CHANGES" != true ]; then
+            first="Held back: $changed of $total host(s) would change for commit $SHA, and only-hosts holds all of them back, so the apply is skipped and no approval is requested."
+          else
+            first="$first only-hosts limits the apply to the named hosts: $held_count host(s) that would change are held back and not applied."
+          fi
+        fi
         if [ "$DRY_RUN" = true ]; then
           first="DRY RUN, the host call is a stub and nothing is applied. $first"
         fi
@@ -1184,6 +1256,9 @@ runs:
         echo "outcome=$outcome" >> "$GITHUB_OUTPUT"
         echo "detail=${detail:-none}" >> "$GITHUB_OUTPUT"
         echo "apply_hosts=$apply_hosts" >> "$GITHUB_OUTPUT"
+        echo "clean_hosts=$clean_hosts" >> "$GITHUB_OUTPUT"
+        echo "apply_names=$apply_names" >> "$GITHUB_OUTPUT"
+        echo "unnamed_changing_hosts=$held_hosts" >> "$GITHUB_OUTPUT"
         echo "failed_hosts=$failed" >> "$GITHUB_OUTPUT"
         failed_tasks=$(python3 "$tasks_script" summary --previous "$PREVIOUS_TASK_RECORD" --record "$task_record" 2> /dev/null) || failed_tasks=""
         echo "failed_tasks=${failed_tasks:-"{}"}" >> "$GITHUB_OUTPUT"
@@ -1209,6 +1284,11 @@ runs:
         # Nothing to change on any host that passed: every host clean, or, in a
         # partial plan, every host that passed clean.
         if [ "$changed" -eq 0 ] && { [ "$clean" -eq "$total" ] || [ "$partial" = true ]; } && [ "$total" -ge 1 ]; then
+          echo "has_changes=false" >> "$GITHUB_OUTPUT"
+        fi
+        # With only-hosts, an approval is asked only for an apply that covers a host that would
+        # change: when every such host is held back, nothing the apply covers would change.
+        if [ -n "$ONLY_HOSTS" ] && [ "$changing_applied" -eq 0 ]; then
           echo "has_changes=false" >> "$GITHUB_OUTPUT"
         fi
         if [ "$partial" = true ]; then

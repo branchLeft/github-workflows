@@ -1054,15 +1054,14 @@ class ApplyWorkflowUntouchedTests(unittest.TestCase):
     def test_the_apply_answer_pattern_still_pins_apply_mode(self) -> None:
         self.assertIn("mode=apply commit=([0-9a-f]{40})", self.text)
 
-    def test_the_plan_and_apply_jobs_still_run_only_for_a_push(self) -> None:
-        self.assertIn(
-            '[ "$EVENT_NAME" = push ] || fail "The plan job runs only for a push, not for $EVENT_NAME."',
-            self.text,
-        )
-        self.assertIn(
-            '[ "$EVENT_NAME" = push ] || fail "The apply job runs only for a push, not for $EVENT_NAME."',
-            self.text,
-        )
+    def test_the_plan_and_apply_jobs_still_refuse_every_event_but_a_push_a_schedule_and_a_manual_run_on_the_default_branch(self) -> None:
+        for job in ("plan", "apply"):
+            self.assertIn(
+                f'*) fail "The {job} job runs only for a push, a schedule or a manual run, not for $EVENT_NAME." ;;',
+                self.text,
+            )
+            self.assertIn(f'[ "$REF" = "refs/heads/$DEFAULT_BRANCH" ] || fail "The {job} job runs only for the default branch."', self.text)
+            self.assertIn(f'[ "$IS_FORK" != true ] || fail "The {job} job never runs in a fork."', self.text)
 
     def test_the_apply_still_waits_for_a_plan_that_found_a_change(self) -> None:
         self.assertIn("needs.plan.outputs.has_changes != 'false'", self.text)
@@ -1071,12 +1070,13 @@ class ApplyWorkflowUntouchedTests(unittest.TestCase):
         for word in (
             "mode=step",
             "control-plane-step",
-            "workflow_dispatch",
             "ssh_step_key",
             "inputs.confirm",
             "owner-login",
         ):
             self.assertNotIn(word, self.text)
+        # It takes a manual run only as an event of a caller's own workflow, never as a trigger of its own.
+        self.assertNotIn("\n  workflow_dispatch:", self.text)
 
 
 class DocumentationTests(unittest.TestCase):

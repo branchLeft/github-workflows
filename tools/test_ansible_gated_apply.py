@@ -336,6 +336,7 @@ def composite_validate_env(**changes: str) -> dict[str, str]:
         "DRY_RUN_STUB": "",
         "FAIL_ON_CHANGES": "false",
         "SKIP_FAILED_HOSTS": "false",
+        "ONLY_HOSTS": "",
         "HOST_TIMEOUT_MINUTES": "65",
         "TOTAL_TIMEOUT_MINUTES": "",
         "JUMP_HOST": "",
@@ -539,6 +540,7 @@ class StructureTests(unittest.TestCase):
                 "host-timeout": "${{ inputs.host-timeout-minutes }}",
                 "environment": "${{ inputs.environment }}",
                 "skip-failed-hosts": "${{ inputs.skip-failed-hosts }}",
+                "only-hosts": "${{ inputs.only-hosts }}",
                 "previous-task-record": "${{ steps.previous.outputs.path }}",
                 "task-record-name": "ansible-plan-task-record",
             },
@@ -563,6 +565,9 @@ class StructureTests(unittest.TestCase):
                 "push_hosts_digest": "${{ steps.ssh.outputs.push-hosts-digest }}",
                 "jump2_hosts_digest": "${{ steps.ssh.outputs.jump2-hosts-digest }}",
                 "apply_hosts": "${{ steps.ssh.outputs.apply-hosts }}",
+                "clean_hosts": "${{ steps.ssh.outputs.clean-hosts }}",
+                "apply_names": "${{ steps.ssh.outputs.apply-names }}",
+                "unnamed_changing_hosts": "${{ steps.ssh.outputs.unnamed-changing-hosts }}",
                 "failed_hosts": "${{ steps.ssh.outputs.failed-hosts }}",
                 "failed_tasks": "${{ steps.ssh.outputs.failed-tasks }}",
             },
@@ -788,6 +793,7 @@ class StructureTests(unittest.TestCase):
                 "PLAN_ENVIRONMENT": "${{ inputs.plan-environment }}",
                 "WORKING_DIRECTORY": "${{ inputs.working-directory }}",
                 "ANSIBLE_DIRECTORY": "${{ inputs.ansible-directory }}",
+                "ONLY_HOSTS": "${{ inputs.only-hosts }}",
             }),
             ("discover", "Prepare the delivery", {
                 "GH_TOKEN": "${{ github.token }}",
@@ -842,6 +848,7 @@ class StructureTests(unittest.TestCase):
                 "PLANNED_DIGEST": "${{ needs.plan.outputs.hosts_digest }}",
                 "PLANNED_APPLY_HOSTS": "${{ needs.plan.outputs.apply_hosts }}",
                 "SKIP_FAILED_HOSTS": "${{ inputs.skip-failed-hosts }}",
+                "ONLY_HOSTS": "${{ inputs.only-hosts }}",
                 "HOSTS": "${{ secrets.ssh_hosts }}",
                 "PLANNED_PUSH_DIGEST": "${{ needs.plan.outputs.push_hosts_digest }}",
                 "PUSH_HOSTS": "${{ secrets.ssh_push_hosts }}",
@@ -871,15 +878,28 @@ class StructureTests(unittest.TestCase):
                 "PUSH_DELIVERY_NAME": "${{ inputs.push-delivery-name }}",
                 "CONTINUE_PAST_FAILED_APPLY": "${{ inputs.continue-past-failed-apply }}",
                 "FAILED_TASKS": "${{ needs.plan.outputs.failed_tasks }}",
+                "ONLY_HOSTS": "${{ inputs.only-hosts }}",
+                "APPLY_NAMES": "${{ needs.plan.outputs.apply_names }}",
             }),
             ("plan", "Read the task record of the caller's previous run", {
                 "GH_TOKEN": "${{ github.token }}",
                 "REPO": "${{ github.repository }}",
                 "RUN_ID": "${{ github.run_id }}",
                 "TASK_RECORD_NAME": "ansible-plan-task-record",
+                "DEFAULT_BRANCH": "${{ github.event.repository.default_branch }}",
             }),
             ("plan", "Decide whether any host is pushed to", {
                 "PUSH_HOSTS": "${{ secrets.ssh_push_hosts }}",
+            }),
+            ("checks", "Name the hosts this run settled", {
+                "DELIVERY": "${{ needs.discover.outputs.delivery }}",
+                "DRY_RUN": "${{ inputs.dry-run }}",
+                "PLAN": "${{ needs.plan.result }}",
+                "APPLY": "${{ needs.apply.result }}",
+                "CLEAN_HOSTS": "${{ needs.plan.outputs.clean_hosts }}",
+                "APPLY_NAMES": "${{ needs.plan.outputs.apply_names }}",
+                "APPLIED_HOSTS": "${{ needs.apply.outputs.applied_hosts }}",
+                "UNNAMED_CHANGING_HOSTS": "${{ needs.plan.outputs.unnamed_changing_hosts }}",
             }),
         ]
         for job, fragment, expected in cases:
@@ -927,6 +947,7 @@ class StructureTests(unittest.TestCase):
                 "DRY_RUN_STUB": "${{ inputs.dry-run-stub }}",
                 "FAIL_ON_CHANGES": "${{ inputs.fail-on-changes }}",
                 "SKIP_FAILED_HOSTS": "${{ inputs.skip-failed-hosts }}",
+                "ONLY_HOSTS": "${{ inputs.only-hosts }}",
                 "HOST_TIMEOUT_MINUTES": "${{ inputs.host-timeout }}",
                 "TOTAL_TIMEOUT_MINUTES": "${{ inputs.total-timeout }}",
                 "JUMP_HOST": "${{ inputs.jump-host }}",
@@ -965,6 +986,7 @@ class StructureTests(unittest.TestCase):
                 "DRY_RUN": "${{ inputs.dry-run }}",
                 "FAIL_ON_CHANGES": "${{ inputs.fail-on-changes }}",
                 "SKIP_FAILED_HOSTS": "${{ inputs.skip-failed-hosts }}",
+                "ONLY_HOSTS": "${{ inputs.only-hosts }}",
                 "SSH_KEY": "${{ inputs.check-key }}",
                 "HOST_KEYS": "${{ inputs.host-check-keys }}",
                 "JUMP_HOST": "${{ inputs.jump-host }}",
@@ -988,6 +1010,9 @@ class StructureTests(unittest.TestCase):
                 "HOST_LABEL": "${{ inputs.host-label }}",
                 "HOST_TIMEOUT": "${{ inputs.host-timeout-minutes }}",
                 "CHECK_TIMEOUT": "${{ inputs.check-timeout-minutes }}",
+                "CHECK_REF": "${{ inputs.ref }}",
+                "GH_TOKEN": "${{ github.token }}",
+                "REPO": "${{ github.repository }}",
             }),
             ("drift", "Resolve the commit", {
                 "GH_TOKEN": "${{ github.token }}",
@@ -1038,8 +1063,10 @@ class StructureTests(unittest.TestCase):
         self.assertEqual([s.get("if") for s in caller], ["inputs.dry-run == true", "steps.push.outputs.push == 'true'"])
         # The push checkout takes the whole history (a shallow one cannot be bundled
         # for the host's order and main rules) and keeps no credential.
-        for step in (other[0], caller[1], find_step_named("apply", "Check out the repository with its whole history")):
+        for step in (caller[1], find_step_named("apply", "Check out the repository with its whole history")):
             self.assertEqual(step["with"], {"fetch-depth": 0, "persist-credentials": False})
+        # The drift check's checkout is of the commit its guard chose, which is the run's own unless a ref was given.
+        self.assertEqual(other[0]["with"], {"ref": "${{ steps.guard.outputs.sha }}", "fetch-depth": 0, "persist-credentials": False})
 
     def test_the_pin_and_verify_steps_are_the_same_text_in_both_workflows(self) -> None:
         self.assertEqual(find_step("plan", "pin")["run"], drift_step("drift", "pin")["run"])
@@ -1083,21 +1110,21 @@ class StructureTests(unittest.TestCase):
         inputs = ACTION_DOC["inputs"]
         self.assertEqual(
             set(inputs),
-            {"hosts", "known-hosts", "check-key", "host-check-keys", "jump-host", "jump-key", "jump2-host", "jump2-key", "jump2-hosts", "push-hosts", "push-playbook", "push-dry-run-stub", "push-repo-private", "sha", "dry-run", "dry-run-stub", "working-directory", "host-timeout", "total-timeout", "environment", "fail-on-changes", "skip-failed-hosts", "previous-task-record", "task-record-name"},
+            {"hosts", "known-hosts", "check-key", "host-check-keys", "jump-host", "jump-key", "jump2-host", "jump2-key", "jump2-hosts", "push-hosts", "push-playbook", "push-dry-run-stub", "push-repo-private", "sha", "dry-run", "dry-run-stub", "working-directory", "host-timeout", "total-timeout", "environment", "fail-on-changes", "skip-failed-hosts", "only-hosts", "previous-task-record", "task-record-name"},
         )
         self.assertEqual(inputs["fail-on-changes"]["default"], "false")
         self.assertEqual(inputs["skip-failed-hosts"]["default"], "false")
         self.assertIs(inputs["skip-failed-hosts"]["required"], False)
         self.assertEqual(inputs["total-timeout"]["default"], "")
         self.assertEqual(inputs["dry-run"]["default"], "false")
-        self.assertEqual(set(ACTION_DOC["outputs"]), {"has-changes", "hosts-digest", "push-hosts-digest", "jump2-hosts-digest", "outcome", "detail", "apply-hosts", "failed-hosts", "failed-tasks", "failed-output-artifact-id", "failed-output-name"})
+        self.assertEqual(set(ACTION_DOC["outputs"]), {"has-changes", "hosts-digest", "push-hosts-digest", "jump2-hosts-digest", "outcome", "detail", "apply-hosts", "clean-hosts", "apply-names", "unnamed-changing-hosts", "failed-hosts", "failed-tasks", "failed-output-artifact-id", "failed-output-name"})
         for name in ("push-hosts", "push-playbook", "push-dry-run-stub", "push-repo-private", "jump2-host", "jump2-key", "jump2-hosts", "host-check-keys"):
             self.assertEqual(inputs[name]["default"], "", name)
             self.assertIs(inputs[name]["required"], False, name)
 
     def test_the_drift_workflow_takes_the_declared_inputs_and_three_required_secrets_and_no_apply_key(self) -> None:
         call = DRIFT_DOC[True]["workflow_call"]
-        self.assertEqual(set(call["inputs"]), {"environment", "host-label", "host-timeout-minutes", "check-timeout-minutes", "push-playbook"})
+        self.assertEqual(set(call["inputs"]), {"environment", "host-label", "host-timeout-minutes", "check-timeout-minutes", "push-playbook", "ref"})
         self.assertTrue(call["inputs"]["host-label"]["required"])
         self.assertTrue(call["inputs"]["environment"]["required"])
         self.assertEqual(set(call["secrets"]), {"ssh_hosts", "ssh_check_key", "ssh_host_check_keys", "ssh_known_hosts", "ssh_jump_host", "ssh_jump_key", "ssh_jump2_host", "ssh_jump2_key", "ssh_jump2_hosts", "ssh_push_hosts"})
@@ -1130,7 +1157,7 @@ class StructureTests(unittest.TestCase):
                 "push-hosts": "${{ secrets.ssh_push_hosts }}",
                 "push-playbook": "${{ inputs.push-playbook }}",
                 "push-repo-private": "${{ github.event.repository.private }}",
-                "sha": "${{ github.sha }}",
+                "sha": "${{ steps.guard.outputs.sha }}",
                 "host-timeout": "${{ inputs.host-timeout-minutes }}",
                 "total-timeout": "${{ steps.guard.outputs.budget }}",
                 "fail-on-changes": "true",
@@ -1145,7 +1172,10 @@ class StructureTests(unittest.TestCase):
         drift_text = json.dumps(DRIFT_JOBS["drift"])
         pin_text = json.dumps(drift_step("drift", "pin"))
         self.assertEqual(pin_text.count("github.token"), 1)
-        self.assertEqual(drift_text.count("github.token"), 1)
+        # The guard reads it once more, to ask GitHub whether the ref input is an ancestor of the head, and
+        # no other step reads it.
+        self.assertEqual(json.dumps(drift_step("drift", "guard")).count("github.token"), 1)
+        self.assertEqual(drift_text.count("github.token"), 2)
 
     def test_no_permission_to_write_is_granted_and_no_step_opens_an_issue(self) -> None:
         # CI-15: a workflow never holds `issues: write` and never runs a step that opens an issue.
@@ -1167,6 +1197,7 @@ def discover_env(**changes: str) -> dict[str, str]:
         "PLAN_ENVIRONMENT": "ansible-plan",
         "WORKING_DIRECTORY": ".",
         "ANSIBLE_DIRECTORY": "ansible",
+        "ONLY_HOSTS": "",
     }
     values.update(changes)
     return values
@@ -1184,8 +1215,8 @@ class DiscoverTests(unittest.TestCase):
     def test_every_other_event_branch_or_fork_does_not_deliver(self) -> None:
         cases = {
             "pull request": {"EVENT_NAME": "pull_request", "REF": "refs/pull/40/merge"},
-            "manual run": {"EVENT_NAME": "workflow_dispatch"},
-            "schedule": {"EVENT_NAME": "schedule"},
+            "merge queue": {"EVENT_NAME": "merge_group", "REF": "refs/heads/gh-readonly-queue/main/pr-1-abc"},
+            "workflow run": {"EVENT_NAME": "workflow_run"},
             "push to another branch": {"REF": "refs/heads/feature"},
             "push to a tag": {"REF": "refs/tags/v1.0.0"},
             "push to a default branch that is not main": {"DEFAULT_BRANCH": "trunk", "REF": "refs/heads/trunk-x"},
@@ -1194,6 +1225,120 @@ class DiscoverTests(unittest.TestCase):
         for label, changes in cases.items():
             with self.subTest(case=label):
                 self.assertEqual(self.decide(**changes), "false")
+
+
+class TriggerEventTests(unittest.TestCase):
+    """A schedule and a manual run reach a host only on the default branch of the repository itself."""
+
+    EVENTS = ("schedule", "workflow_dispatch")
+
+    def decide(self, **changes: str) -> str:
+        result = Sandbox(self).run(find_step("discover", "context"), discover_env(**changes))
+        self.assertEqual(result.code, 0, result.log)
+        return result.outputs.get("delivery", "<missing>")
+
+    def test_a_schedule_and_a_manual_run_on_the_default_branch_of_the_repository_itself_deliver(self) -> None:
+        for event in self.EVENTS:
+            for branch in ("main", "trunk"):
+                with self.subTest(event=event, branch=branch):
+                    self.assertEqual(self.decide(EVENT_NAME=event, DEFAULT_BRANCH=branch, REF=f"refs/heads/{branch}"), "true")
+
+    def test_a_schedule_or_a_manual_run_of_any_other_ref_does_not_deliver(self) -> None:
+        refs = {
+            "a branch": "refs/heads/feature",
+            "a branch that starts with the default branch name": "refs/heads/main-x",
+            "a tag": "refs/tags/v1.0.0",
+            "a tag named for the default branch": "refs/tags/main",
+            "a pull request": "refs/pull/40/merge",
+            "no ref": "",
+        }
+        for event in self.EVENTS:
+            for label, ref in refs.items():
+                with self.subTest(event=event, ref=label):
+                    self.assertEqual(self.decide(EVENT_NAME=event, REF=ref), "false")
+
+    def test_a_schedule_or_a_manual_run_must_say_the_repository_is_no_fork(self) -> None:
+        for event in self.EVENTS:
+            for label, fork in {"a fork": "true", "an event that says nothing": "", "an odd value": "False"}.items():
+                with self.subTest(event=event, fork=label):
+                    self.assertEqual(self.decide(EVENT_NAME=event, IS_FORK=fork), "false")
+
+    def test_a_payload_that_names_no_default_branch_delivers_nothing(self) -> None:
+        for event in self.EVENTS:
+            with self.subTest(event=event):
+                self.assertEqual(self.decide(EVENT_NAME=event, DEFAULT_BRANCH="", REF="refs/heads/"), "false")
+
+    def test_an_event_that_is_not_one_of_the_three_never_delivers_on_the_default_branch(self) -> None:
+        for event in ("pull_request", "pull_request_target", "repository_dispatch", "workflow_run", "release", ""):
+            with self.subTest(event=event):
+                self.assertEqual(self.decide(EVENT_NAME=event), "false")
+
+
+class OnlyHostsInputTests(unittest.TestCase):
+    """The only-hosts input, judged by the discover job before any other job starts."""
+
+    def decide(self, only_hosts: str) -> Result:
+        return Sandbox(self).run(find_step("discover", "context"), discover_env(ONLY_HOSTS=only_hosts))
+
+    def test_no_list_and_a_list_of_names_pass(self) -> None:
+        for value in ("", "alpha", "alpha bravo  charlie", "a" + "b" * 31, " ".join(f"h{n}" for n in range(64)), "my_host-2"):
+            with self.subTest(value=value[:30]):
+                result = self.decide(value)
+                self.assertEqual(result.code, 0, result.log)
+                self.assertEqual(result.outputs["delivery"], "true")
+
+    def test_a_list_that_is_not_names_stops_the_run_and_the_log_does_not_repeat_it(self) -> None:
+        bad = {
+            "upper case": "Edge1",
+            "an address": "deploy@host-one",
+            "a path": "ansible/playbooks/alpha.yml",
+            "a glob": "edge*",
+            "a name of 33 characters": "a" * 33,
+            "a leading dash": "-alpha",
+            "a second line": "alpha\ndb1",
+            "a carriage return": "alpha\rdb1",
+            "a quote": 'alpha"',
+            "a dollar": "$(id)",
+            "65 names": " ".join(f"h{n}" for n in range(65)),
+            "spaces alone": "   ",
+        }
+        for label, value in bad.items():
+            with self.subTest(case=label):
+                result = self.decide(value)
+                self.assertNotEqual(result.code, 0)
+                self.assertNotIn("delivery", result.outputs)
+                self.assertIn("only-hosts", result.log)
+                if "\n" not in value and "\r" not in value:
+                    self.assertNotIn(value, result.log)
+
+
+class ScheduledRunShardsTests(unittest.TestCase):
+    """A schedule or a manual run has no preparation, so its cost is held down by run-shards-on-delivery."""
+
+    def delivers(self, event: str) -> str:
+        result = Sandbox(self).run(find_step("discover", "context"), discover_env(EVENT_NAME=event))
+        self.assertEqual(result.code, 0, result.log)
+        return result.outputs["delivery"]
+
+    def runs(self, **changes: str) -> tuple[str, str]:
+        result = Sandbox(self).run(find_step("discover", "rerun"), rerun_env(**changes))
+        self.assertEqual(result.code, 0, result.log)
+        return result.outputs["lint"], result.outputs["shards"]
+
+    def test_a_schedule_and_a_manual_run_are_deliveries_so_the_input_that_skips_the_shards_holds_for_them(self) -> None:
+        for event in ("push", "schedule", "workflow_dispatch"):
+            with self.subTest(event=event):
+                self.assertEqual(self.delivers(event), "true")
+        self.assertEqual(self.runs(DELIVERY="true", RUN_SHARDS_ON_DELIVERY="false"), ("true", "false"))
+        self.assertEqual(self.runs(DELIVERY="true", RUN_SHARDS_ON_DELIVERY="true"), ("true", "true"))
+
+    def test_the_rerun_decision_reads_the_delivery_and_never_the_event_so_one_input_serves_every_delivery(self) -> None:
+        env = find_step("discover", "rerun")["env"]
+        self.assertNotIn("EVENT_NAME", env)
+        self.assertIn("DELIVERY", env)
+
+    def test_a_run_that_reaches_no_host_runs_the_shards_whatever_the_input_says(self) -> None:
+        self.assertEqual(self.runs(DELIVERY="false", RUN_SHARDS_ON_DELIVERY="false"), ("true", "true"))
 
 
 class PlanEnvironmentInputTests(unittest.TestCase):
@@ -1427,7 +1572,7 @@ class PrepareTests(unittest.TestCase):
 
     def test_the_step_runs_only_on_a_delivery_with_a_command(self) -> None:
         step = find_step("discover", "prepare")
-        self.assertEqual(step["if"], "steps.context.outputs.delivery == 'true' && inputs.prepare-command != ''")
+        self.assertEqual(step["if"], "steps.context.outputs.delivery == 'true' && github.event_name == 'push' && inputs.prepare-command != ''")
 
     def test_the_step_writes_no_answer_of_its_own_except_the_failing_one(self) -> None:
         text = find_step("discover", "prepare")["run"]
@@ -1604,6 +1749,36 @@ class PlanGuardTests(unittest.TestCase):
         self.assertNotEqual(result.code, 0)
         self.assertIn("only for a push", result.log)
 
+    def test_a_schedule_and_a_manual_run_on_the_default_branch_pass_and_publish_the_commit(self) -> None:
+        for event in ("schedule", "workflow_dispatch"):
+            with self.subTest(event=event):
+                result = self.guard(EVENT_NAME=event)
+                self.assertEqual(result.code, 0, result.log)
+                self.assertEqual(result.outputs["sha"], SHA)
+
+    def test_a_schedule_or_a_manual_run_of_a_branch_a_tag_or_a_fork_is_refused(self) -> None:
+        cases = {
+            "a branch": {"REF": "refs/heads/feature"},
+            "a tag": {"REF": "refs/tags/v1.0.0"},
+            "a tag named for the default branch": {"REF": "refs/tags/main"},
+            "a fork": {"IS_FORK": "true"},
+            "an event that says nothing of forks": {"IS_FORK": ""},
+            "a payload with no default branch": {"DEFAULT_BRANCH": "", "REF": "refs/heads/"},
+        }
+        for event in ("schedule", "workflow_dispatch"):
+            for label, changes in cases.items():
+                with self.subTest(event=event, case=label):
+                    result = self.guard(EVENT_NAME=event, **changes)
+                    self.assertNotEqual(result.code, 0)
+                    self.assertNotIn("sha", result.outputs)
+
+    def test_every_event_but_the_three_is_refused_even_on_the_default_branch(self) -> None:
+        for event in ("pull_request", "pull_request_target", "merge_group", "repository_dispatch", "workflow_run", ""):
+            with self.subTest(event=event):
+                result = self.guard(EVENT_NAME=event)
+                self.assertNotEqual(result.code, 0)
+                self.assertIn("only for a push", result.log)
+
     def test_another_branch_is_refused(self) -> None:
         result = self.guard(REF="refs/heads/feature")
         self.assertNotEqual(result.code, 0)
@@ -1739,6 +1914,7 @@ def report_env(**changes: str) -> dict[str, str]:
         "DRY_RUN": "false",
         "FAIL_ON_CHANGES": "false",
         "SKIP_FAILED_HOSTS": "false",
+        "ONLY_HOSTS": "",
         "SSH_KEY": "FAKE_PRIVATE_KEY_BODY_LINE_ONE_0123456789",
         "HOST_KEYS": "",
         "JUMP_HOST": "",
@@ -2430,6 +2606,195 @@ class PlanTests(unittest.TestCase):
                     self.assertFalse((sandbox.temp / "ansible-plan" / leftover).exists(), name)
 
 
+def with_playbook(line: str, name: str) -> str:
+    """An answer line of a host whose playbook is ansible/playbooks/<name>.yml."""
+    return line.replace("playbook=ansible/playbooks/host.yml", f"playbook=ansible/playbooks/{name}.yml")
+
+
+def mixed_answers() -> dict[str, tuple[int, str, str]]:
+    """Four hosts, each answering with a playbook of its own: three clean and one that would change."""
+    return {
+        HOST_ONE: (0, with_playbook(CLEAN, "alpha"), ""),
+        HOST_TWO: (0, with_playbook(CLEAN, "bravo"), ""),
+        "deploy@host-three": (11, with_playbook(WOULD_CHANGE, "charlie"), "--- before\n+++ after\n-a = 1\n+a = 2\n"),
+        "deploy@host-four": (0, with_playbook(CLEAN, "delta"), ""),
+    }
+
+
+class OnlyHostsPlanTests(unittest.TestCase):
+    """The plan step with only-hosts: which hosts the apply covers, and which hosts it names as clean."""
+
+    def plan(self, answers: dict[str, tuple[int, str, str]], only: str = "", **report_changes: str) -> tuple[Sandbox, Result]:
+        sandbox = Sandbox(self)
+        for dest, (code, out, err) in answers.items():
+            sandbox.host(dest, code, out, err)
+        checked = sandbox.run(action_step("check"), check_env(HOSTS="".join(f"{dest}\n" for dest in answers)))
+        self.assertEqual(checked.code, 0, checked.log)
+        return sandbox, sandbox.run(action_step("report"), report_env(ONLY_HOSTS=only, **report_changes))
+
+    def test_without_only_hosts_every_clean_or_changing_host_is_applied_and_the_clean_ones_are_named(self) -> None:
+        _, result = self.plan(mixed_answers())
+        self.assertEqual(result.code, 0, result.log)
+        self.assertEqual(result.outputs["apply_hosts"], "1 2 3 4")
+        self.assertEqual(result.outputs["clean_hosts"], "alpha bravo delta")
+        self.assertEqual(result.outputs["apply_names"], "alpha bravo charlie delta")
+        self.assertEqual(result.outputs["unnamed_changing_hosts"], "")
+
+    def test_only_the_named_hosts_that_are_clean_or_would_change_are_applied(self) -> None:
+        for only, expected in (("alpha", "1"), ("bravo", "2"), ("delta alpha", "1 4"), ("alpha bravo delta", "1 2 4"), ("charlie alpha", "1 3")):
+            with self.subTest(only=only):
+                _, result = self.plan(mixed_answers(), only)
+                self.assertEqual(result.code, 0, result.log)
+                self.assertEqual(result.outputs["apply_hosts"], expected)
+
+    def test_a_host_that_would_change_and_is_not_named_is_not_applied_and_is_listed(self) -> None:
+        for only in ("alpha", "bravo delta", "zulu"):
+            with self.subTest(only=only):
+                _, result = self.plan(mixed_answers(), only)
+                self.assertNotIn("3", result.outputs["apply_hosts"].split())
+                self.assertEqual(result.outputs["unnamed_changing_hosts"], "charlie")
+                self.assertIn("1 host(s) that would change are held back", result.log)
+                self.assertIn("holds all of them back", result.summary)
+
+    def test_a_host_that_would_change_and_is_named_is_applied_and_is_not_listed_as_held(self) -> None:
+        _, result = self.plan(mixed_answers(), "charlie")
+        self.assertEqual(result.outputs["apply_hosts"], "3")
+        self.assertEqual(result.outputs["unnamed_changing_hosts"], "")
+        self.assertNotEqual(result.outputs.get("has_changes"), "false")
+
+    def test_when_every_host_that_would_change_is_held_back_the_plan_reports_nothing_to_apply(self) -> None:
+        _, result = self.plan(mixed_answers(), "alpha")
+        self.assertEqual(result.outputs["apply_hosts"], "1")
+        self.assertEqual(result.outputs["has_changes"], "false")
+
+    def test_a_clean_host_that_is_not_named_is_not_applied_but_is_still_named_clean(self) -> None:
+        _, result = self.plan(mixed_answers(), "alpha")
+        self.assertEqual(result.outputs["apply_hosts"], "1")
+        self.assertEqual(result.outputs["clean_hosts"], "alpha bravo delta")
+
+    def test_two_hosts_that_answer_with_one_name_refuse_the_plan_before_anything_is_named(self) -> None:
+        answers = {HOST_ONE: (0, with_playbook(CLEAN, "alpha"), ""), HOST_TWO: (0, with_playbook(CLEAN, "alpha"), "")}
+        _, result = self.plan(answers, "alpha")
+        self.assertNotEqual(result.code, 0)
+        self.assertIn("could not be chosen", result.log)
+        self.assertEqual(result.outputs.get("clean_hosts", ""), "")
+        self.assertNotIn("alpha", result.log.replace("alpha.yml", ""))
+
+    def test_two_hosts_that_answer_with_one_name_are_named_neither_when_no_names_were_given(self) -> None:
+        answers = {
+            HOST_ONE: (0, with_playbook(CLEAN, "alpha"), ""),
+            HOST_TWO: (0, with_playbook(CLEAN, "alpha"), ""),
+            "deploy@host-three": (0, with_playbook(CLEAN, "charlie"), ""),
+        }
+        _, result = self.plan(answers)
+        self.assertEqual(result.code, 0, result.log)
+        self.assertEqual(result.outputs["clean_hosts"], "charlie")
+        self.assertEqual(result.outputs["apply_names"], "charlie")
+
+    def test_a_name_that_no_host_answers_with_selects_nothing_and_is_counted_but_never_printed(self) -> None:
+        _, result = self.plan(mixed_answers(), "zulu")
+        self.assertEqual(result.code, 0, result.log)
+        self.assertEqual(result.outputs["apply_hosts"], "")
+        self.assertIn("1 name(s) matched no host", result.log)
+        self.assertNotIn("zulu", result.log)
+        self.assertNotIn("zulu", result.summary)
+
+    def test_a_name_is_matched_whole_never_as_a_part_of_a_playbook_name(self) -> None:
+        for only in ("alph", "lpha", "alpha-x", "alpha1", "al", "a"):
+            with self.subTest(only=only):
+                _, result = self.plan(mixed_answers(), only)
+                self.assertEqual(result.outputs["apply_hosts"], "")
+
+    def test_only_a_host_of_the_callers_list_can_be_selected_whatever_is_named(self) -> None:
+        # Two hosts are listed. Names of hosts that are not in the list, and the names of the listed
+        # hosts, can select no number past the end of the list and no host that did not answer.
+        answers = {HOST_ONE: (0, with_playbook(CLEAN, "alpha"), ""), HOST_TWO: (0, with_playbook(CLEAN, "bravo"), "")}
+        _, result = self.plan(answers, "alpha mxone edgeone dbone opsone")
+        self.assertEqual(result.code, 0, result.log)
+        self.assertEqual(result.outputs["apply_hosts"], "1")
+        self.assertIn("4 name(s) matched no host", result.log)
+        _, result = self.plan(answers, "mxone edgeone")
+        self.assertEqual(result.outputs["apply_hosts"], "")
+        _, result = self.plan(answers, "alpha bravo mxone")
+        self.assertEqual(result.outputs["apply_hosts"], "1 2")
+        self.assertTrue(all(1 <= int(number) <= len(answers) for number in result.outputs["apply_hosts"].split()))
+
+    def test_a_host_is_named_by_what_its_own_answer_says_and_not_by_its_place_in_the_list(self) -> None:
+        swapped = {HOST_ONE: (0, with_playbook(CLEAN, "bravo"), ""), HOST_TWO: (0, with_playbook(CLEAN, "alpha"), "")}
+        _, result = self.plan(swapped, "alpha")
+        self.assertEqual(result.outputs["apply_hosts"], "2")
+        self.assertEqual(result.outputs["clean_hosts"], "alpha bravo")
+
+    def test_a_failed_host_is_never_applied_even_when_it_is_named(self) -> None:
+        answers = mixed_answers()
+        answers[HOST_TWO] = (20, with_playbook(real_refusal("refused", 20, "check", "not-on-main"), "bravo"), "")
+        _, result = self.plan(answers, "alpha bravo", SKIP_FAILED_HOSTS="true")
+        self.assertEqual(result.code, 0, result.log)
+        self.assertEqual(result.outputs["apply_hosts"], "1")
+        self.assertEqual(result.outputs["clean_hosts"], "alpha delta")
+        self.assertEqual(result.outputs["unnamed_changing_hosts"], "charlie")
+
+    def test_the_names_and_the_hosts_never_reach_the_log_or_the_summary_as_addresses(self) -> None:
+        _, result = self.plan(mixed_answers(), "alpha")
+        for text in (result.log, result.summary):
+            self.assertNotIn("deploy@", text)
+            self.assertNotIn("host-one", text)
+        self.assertNotIn("deploy@", result.outputs["clean_hosts"])
+
+    def test_every_host_clean_still_gives_no_changes_whatever_is_named(self) -> None:
+        answers = {HOST_ONE: (0, with_playbook(CLEAN, "alpha"), ""), HOST_TWO: (0, with_playbook(CLEAN, "bravo"), "")}
+        _, result = self.plan(answers, "alpha")
+        self.assertEqual(result.code, 0, result.log)
+        self.assertEqual(result.outputs["has_changes"], "false")
+        self.assertEqual(result.outputs["clean_hosts"], "alpha bravo")
+
+    def test_a_playbook_that_is_no_host_name_names_no_host(self) -> None:
+        answers = {
+            HOST_ONE: (0, CLEAN.replace("host.yml", "Not_A_Name.yml"), ""),
+            HOST_TWO: (0, CLEAN.replace("ansible/playbooks/host.yml", "x" * 40), ""),
+        }
+        _, result = self.plan(answers, "alpha")
+        self.assertEqual(result.code, 0, result.log)
+        self.assertEqual(result.outputs["clean_hosts"], "")
+        self.assertEqual(result.outputs["apply_hosts"], "")
+
+    def test_the_file_of_rows_holds_no_address(self) -> None:
+        sandbox, _ = self.plan(mixed_answers(), "alpha")
+        rows = (sandbox.temp / "ansible-plan" / "selection.txt").read_text()
+        self.assertEqual(rows.splitlines(), ["1 clean ansible/playbooks/alpha.yml", "2 clean ansible/playbooks/bravo.yml",
+                                             "3 changes ansible/playbooks/charlie.yml", "4 clean ansible/playbooks/delta.yml"])
+
+
+class OnlyHostsValidateTests(unittest.TestCase):
+    def validate(self, **changes: str) -> Result:
+        return Sandbox(self).run(action_step("validate"), composite_validate_env(**changes))
+
+    def test_no_list_and_a_list_of_names_pass(self) -> None:
+        for only in ("", "alpha", "alpha bravo", "a" * 32, " ".join(f"h{n}" for n in range(64))):
+            with self.subTest(only=only[:20]):
+                self.assertEqual(self.validate(ONLY_HOSTS=only).code, 0)
+
+    def test_a_list_that_is_not_names_is_refused_before_any_host_is_asked(self) -> None:
+        for only in ("Alpha", "deploy@host-one", "a/b", "*", "a" * 33, "alpha\nbravo", " ".join(f"h{n}" for n in range(65)), "$(id)", "-a"):
+            with self.subTest(only=only[:20]):
+                result = self.validate(ONLY_HOSTS=only)
+                self.assertNotEqual(result.code, 0)
+                self.assertIn("only-hosts must be", result.log)
+
+    def test_a_list_is_refused_for_the_drift_check(self) -> None:
+        result = self.validate(ONLY_HOSTS="alpha", FAIL_ON_CHANGES="true")
+        self.assertNotEqual(result.code, 0)
+        self.assertIn("fail-on-changes", result.log)
+        self.assertEqual(self.validate(ONLY_HOSTS="", FAIL_ON_CHANGES="true").code, 0)
+
+    def test_the_rule_of_a_name_is_one_in_the_discover_job_and_in_the_script(self) -> None:
+        discover = find_step("discover", "context")["run"]
+        found = re.search(r"only_host_re='([^']+)'", discover)
+        assert found is not None
+        script = (ACTION.parent / "host_select.py").read_text()
+        self.assertIn(f'NAME = re.compile(r"{found.group(1)}")', script)
+
+
 def apply_guard_env(**changes: str) -> dict[str, str]:
     values = {
         "EVENT_NAME": "push",
@@ -2442,6 +2807,7 @@ def apply_guard_env(**changes: str) -> dict[str, str]:
         "PLANNED_DIGEST": digest([HOST_ONE, HOST_TWO]),
         "PLANNED_APPLY_HOSTS": "1 2",
         "SKIP_FAILED_HOSTS": "false",
+        "ONLY_HOSTS": "",
         "HOSTS": f"{HOST_ONE}\n{HOST_TWO}\n",
         "ENVIRONMENT": "production",
         "DRY_RUN": "false",
@@ -2593,6 +2959,85 @@ class ApplyGuardTests(unittest.TestCase):
         self.assertNotEqual(refused.code, 0, refused.log)
 
 
+class ApplyTriggerEventTests(unittest.TestCase):
+    """The apply job, like the plan job, takes a schedule or a manual run only on the default branch."""
+
+    def guard(self, **changes: str) -> Result:
+        return Sandbox(self).run(find_step("apply", "guard"), apply_guard_env(**changes))
+
+    def test_a_schedule_and_a_manual_run_on_the_default_branch_pass(self) -> None:
+        for event in ("schedule", "workflow_dispatch"):
+            with self.subTest(event=event):
+                result = self.guard(EVENT_NAME=event)
+                self.assertEqual(result.code, 0, result.log)
+                self.assertEqual(result.outputs["apply_hosts"], "1 2")
+
+    def test_a_schedule_or_a_manual_run_of_a_branch_a_tag_or_a_fork_is_refused(self) -> None:
+        cases = {
+            "a branch": {"REF": "refs/heads/feature"},
+            "a tag": {"REF": "refs/tags/v1.0.0"},
+            "a tag named for the default branch": {"REF": "refs/tags/main"},
+            "a fork": {"IS_FORK": "true"},
+            "an event that says nothing of forks": {"IS_FORK": ""},
+            "a payload with no default branch": {"DEFAULT_BRANCH": "", "REF": "refs/heads/"},
+        }
+        for event in ("schedule", "workflow_dispatch"):
+            for label, changes in cases.items():
+                with self.subTest(event=event, case=label):
+                    result = self.guard(EVENT_NAME=event, **changes)
+                    self.assertNotEqual(result.code, 0)
+                    self.assertNotIn("apply_hosts", result.outputs)
+
+    def test_every_event_but_the_three_is_refused_even_on_the_default_branch(self) -> None:
+        for event in ("pull_request", "pull_request_target", "merge_group", "repository_dispatch", "workflow_run", ""):
+            with self.subTest(event=event):
+                result = self.guard(EVENT_NAME=event)
+                self.assertNotEqual(result.code, 0)
+                self.assertIn("only for a push", result.log)
+
+
+class OnlyHostsApplyGuardTests(unittest.TestCase):
+    """With only-hosts the plan may name fewer hosts than the list holds; every other rule of the list stands."""
+
+    def guard(self, **changes: str) -> Result:
+        return Sandbox(self).run(find_step("apply", "guard"), apply_guard_env(**changes))
+
+    def test_a_partial_list_passes_when_only_hosts_is_set_and_is_refused_when_it_is_not(self) -> None:
+        accepted = self.guard(PLANNED_APPLY_HOSTS="2", ONLY_HOSTS="bravo")
+        self.assertEqual(accepted.code, 0, accepted.log)
+        self.assertEqual(accepted.outputs["apply_hosts"], "2")
+        refused = self.guard(PLANNED_APPLY_HOSTS="2", ONLY_HOSTS="")
+        self.assertNotEqual(refused.code, 0, refused.log)
+        self.assertIn("skip-failed-hosts is not true", refused.log)
+
+    def test_a_list_that_names_a_place_outside_the_host_list_is_refused_with_only_hosts_set(self) -> None:
+        # The names pick among the planned hosts only: a number past the end of the list of this run is
+        # no host, however the plan came by it.
+        bad = {
+            "beyond the end": "1 3",
+            "only beyond the end": "3",
+            "a huge number": "1 99999999999999999999",
+            "descending": "2 1",
+            "a repeat": "1 1",
+            "empty": "",
+            "a name": "alpha",
+            "a glob": "*",
+            "a newline": "1\n2",
+        }
+        for label, listed in bad.items():
+            with self.subTest(case=label):
+                result = self.guard(PLANNED_APPLY_HOSTS=listed, ONLY_HOSTS="alpha")
+                self.assertNotEqual(result.code, 0, result.log)
+                self.assertNotIn("apply_hosts", result.outputs)
+
+    def test_the_host_digest_still_binds_the_host_list_with_only_hosts_set(self) -> None:
+        for hosts in (f"{HOST_ONE}\ndeploy@host-three\n", f"{HOST_TWO}\n{HOST_ONE}\n", f"{HOST_ONE}\n"):
+            with self.subTest(hosts=hosts):
+                result = self.guard(HOSTS=hosts, PLANNED_APPLY_HOSTS="1", ONLY_HOSTS="alpha")
+                self.assertNotEqual(result.code, 0, result.log)
+                self.assertIn("not the hosts that were planned", result.log)
+
+
 def apply_env(**changes: str) -> dict[str, str]:
     values = {
         "HOSTS": f"{HOST_ONE}\n{HOST_TWO}\n",
@@ -2612,6 +3057,8 @@ def apply_env(**changes: str) -> dict[str, str]:
         "PUSH_DELIVERY_NAME": "",
         "CONTINUE_PAST_FAILED_APPLY": "false",
         "FAILED_TASKS": "",
+        "ONLY_HOSTS": "",
+        "APPLY_NAMES": "alpha bravo charlie",
     }
     values.update(changes)
     if "APPLY_HOSTS" not in changes:
@@ -2642,6 +3089,131 @@ FAILED_TASK_ERROR = (
     'fatal: [host-one]: FAILED! => {"msg": "output-that-must-not-reach-the-log"}\n'
 )
 PLAYBOOK_FAILED = summary_line("failed", 30, "apply", "@SHA@", "-", "playbook-failed")
+
+
+class AppliedHostsOutputTests(unittest.TestCase):
+    """The apply step names, for the workflow's caller, the hosts whose apply and second run both passed."""
+
+    def apply(self, sandbox: Sandbox, **changes: str) -> Result:
+        return sandbox.run(find_step_named("apply", "Apply on each host"), apply_env(**changes), shared_actions_workspace(sandbox))
+
+    def settled(self, sandbox: Sandbox, name: str, apply_rc: int = 10, first: str = APPLIED) -> None:
+        sandbox.host(name, apply_rc, with_playbook(first, self.names[name]), second=(0, with_playbook(UNCHANGED, self.names[name]), ""))
+
+    names = {HOST_ONE: "alpha", HOST_TWO: "bravo", "deploy@host-three": "charlie"}
+
+    def test_every_host_that_passed_both_runs_is_named_by_its_playbook(self) -> None:
+        sandbox = Sandbox(self)
+        self.settled(sandbox, HOST_ONE)
+        self.settled(sandbox, HOST_TWO, 0, UNCHANGED)
+        result = self.apply(sandbox)
+        self.assertEqual(result.code, 0, result.log)
+        self.assertEqual(result.outputs["applied_hosts"], "alpha bravo")
+
+    def test_a_host_the_guard_did_not_list_is_not_asked_and_not_named(self) -> None:
+        sandbox = Sandbox(self)
+        self.settled(sandbox, HOST_ONE)
+        self.settled(sandbox, HOST_TWO)
+        result = self.apply(sandbox, APPLY_HOSTS="2")
+        self.assertEqual(result.code, 0, result.log)
+        self.assertEqual(result.outputs["applied_hosts"], "bravo")
+        self.assertEqual(sandbox.calls(HOST_ONE), 0)
+
+    def test_a_host_whose_apply_failed_is_not_named_and_the_others_still_are_when_the_step_goes_on(self) -> None:
+        sandbox = Sandbox(self)
+        sandbox.host(HOST_ONE, 30, with_playbook(PLAYBOOK_FAILED, "alpha"), FAILED_TASK_ERROR)
+        self.settled(sandbox, HOST_TWO)
+        result = self.apply(sandbox, CONTINUE_PAST_FAILED_APPLY="true")
+        self.assertNotEqual(result.code, 0, result.log)
+        self.assertEqual(result.outputs["applied_hosts"], "bravo")
+
+    def test_a_host_whose_second_run_changed_something_is_not_named(self) -> None:
+        sandbox = Sandbox(self)
+        sandbox.host(HOST_ONE, 10, with_playbook(APPLIED, "alpha"), second=(10, with_playbook(APPLIED, "alpha"), ""))
+        self.settled(sandbox, HOST_TWO)
+        result = self.apply(sandbox, CONTINUE_PAST_FAILED_APPLY="true")
+        self.assertNotEqual(result.code, 0, result.log)
+        self.assertEqual(result.outputs["applied_hosts"], "bravo")
+
+    def test_a_host_after_the_first_failure_is_not_asked_and_not_named_when_the_step_stops(self) -> None:
+        sandbox = Sandbox(self)
+        sandbox.host(HOST_ONE, 30, with_playbook(PLAYBOOK_FAILED, "alpha"), FAILED_TASK_ERROR)
+        self.settled(sandbox, HOST_TWO)
+        result = self.apply(sandbox)
+        self.assertNotEqual(result.code, 0, result.log)
+        self.assertEqual(result.outputs["applied_hosts"], "")
+        self.assertEqual(sandbox.calls(HOST_TWO), 0)
+
+    def test_the_names_are_written_before_the_step_can_end_red(self) -> None:
+        sandbox = Sandbox(self)
+        self.settled(sandbox, HOST_ONE)
+        sandbox.host(HOST_TWO, 30, with_playbook(PLAYBOOK_FAILED, "bravo"), FAILED_TASK_ERROR)
+        result = self.apply(sandbox, CONTINUE_PAST_FAILED_APPLY="true")
+        self.assertNotEqual(result.code, 0, result.log)
+        self.assertEqual(result.outputs["applied_hosts"], "alpha")
+
+    def test_no_address_reaches_the_output_the_log_or_the_summary_as_a_name(self) -> None:
+        sandbox = Sandbox(self)
+        self.settled(sandbox, HOST_ONE)
+        self.settled(sandbox, HOST_TWO)
+        result = self.apply(sandbox)
+        self.assertNotIn("deploy@", result.outputs["applied_hosts"])
+        self.assertNotIn("host-one", result.outputs["applied_hosts"])
+
+    def test_a_playbook_that_is_no_host_name_names_no_host(self) -> None:
+        sandbox = Sandbox(self)
+        sandbox.host(HOST_ONE, 10, APPLIED.replace("host.yml", "Not_A_Name.yml"), second=(0, UNCHANGED.replace("host.yml", "Not_A_Name.yml"), ""))
+        result = self.apply(sandbox, HOSTS=f"{HOST_ONE}\n")
+        self.assertEqual(result.code, 0, result.log)
+        self.assertEqual(result.outputs["applied_hosts"], "")
+
+    def test_a_name_that_two_applied_hosts_share_is_named_for_neither(self) -> None:
+        sandbox = Sandbox(self)
+        sandbox.host(HOST_ONE, 10, with_playbook(APPLIED, "alpha"), second=(0, with_playbook(UNCHANGED, "alpha"), ""))
+        sandbox.host(HOST_TWO, 10, with_playbook(APPLIED, "alpha"), second=(0, with_playbook(UNCHANGED, "alpha"), ""))
+        result = self.apply(sandbox)
+        self.assertEqual(result.code, 0, result.log)
+        self.assertEqual(result.outputs["applied_hosts"], "")
+
+    def test_a_name_the_plan_did_not_choose_is_named_for_no_host_whichever_of_two_sharing_it_passed(self) -> None:
+        # Host 1 plans clean and host 3 would change, both answer alpha: the plan drops the shared name from
+        # the names it applies, so no mix of passes and failures may bring it back.
+        mixes = {
+            "the clean one passes and the changing one fails": (0, 30),
+            "both pass": (0, 0),
+            "both fail": (30, 30),
+            "the clean one fails and the changing one passes": (30, 0),
+        }
+        for label, (clean_rc, changing_rc) in mixes.items():
+            with self.subTest(mix=label):
+                sandbox = Sandbox(self)
+                for host, rc in ((HOST_ONE, clean_rc), (HOST_TWO, changing_rc)):
+                    if rc == 30:
+                        sandbox.host(host, 30, with_playbook(PLAYBOOK_FAILED, "alpha"), FAILED_TASK_ERROR)
+                    else:
+                        sandbox.host(host, 10, with_playbook(APPLIED, "alpha"), second=(0, with_playbook(UNCHANGED, "alpha"), ""))
+                result = self.apply(sandbox, APPLY_NAMES="", CONTINUE_PAST_FAILED_APPLY="true")
+                self.assertEqual(result.outputs["applied_hosts"], "")
+
+    def test_a_host_that_passed_is_named_only_when_the_plan_chose_its_name(self) -> None:
+        sandbox = Sandbox(self)
+        self.settled(sandbox, HOST_ONE)
+        self.settled(sandbox, HOST_TWO)
+        result = self.apply(sandbox, APPLY_NAMES="bravo")
+        self.assertEqual(result.outputs["applied_hosts"], "bravo")
+
+    def test_a_host_the_apply_set_left_out_says_so_in_the_summary_when_only_hosts_is_set(self) -> None:
+        sandbox = Sandbox(self)
+        self.settled(sandbox, HOST_ONE)
+        self.settled(sandbox, HOST_TWO)
+        result = self.apply(sandbox, APPLY_HOSTS="2", ONLY_HOSTS="bravo")
+        self.assertEqual(result.code, 0, result.log)
+        self.assertIn("Host 1: skipped, it is not in the apply set (its plan failed, or only-hosts left it out).", result.summary)
+        self.assertIn("1 host(s) were not applied: their plan failed, or only-hosts left them out.", result.log)
+
+    def test_the_apply_step_has_the_id_the_job_output_reads(self) -> None:
+        self.assertEqual(find_step_named("apply", "Apply on each host")["id"], "apply")
+        self.assertEqual(JOBS["apply"]["outputs"], {"applied_hosts": "${{ steps.apply.outputs.applied_hosts }}"})
 
 
 class ApplyTests(unittest.TestCase):
@@ -3284,7 +3856,7 @@ class RepeatFlagWiringTests(unittest.TestCase):
         self.assertLess(names.index("Check out the shared actions at that commit"), names.index(read["name"]))
         self.assertLess(names.index(read["name"]), names.index("Check every host in check mode and write the plan"))
         self.assertEqual(read["id"], "previous")
-        self.assertEqual(set(read["env"]), {"GH_TOKEN", "REPO", "RUN_ID", "TASK_RECORD_NAME"})
+        self.assertEqual(set(read["env"]), {"GH_TOKEN", "REPO", "RUN_ID", "TASK_RECORD_NAME", "DEFAULT_BRANCH"})
         self.assertIn("ssh_task_record.py", read["run"])
         # It must end in a status of 0 whatever the script does: no `set -e`, and the call is followed by `||`.
         self.assertNotRegex(read["run"], r"set -[a-z]*e")
@@ -3329,6 +3901,121 @@ NO_SHARDS = {
     "HAS_CHANGES": "true",
     "APPLY": "success",
 }
+
+
+def settle_env(**changes: str) -> dict[str, str]:
+    values = {
+        "DELIVERY": "true",
+        "DRY_RUN": "false",
+        "PLAN": "success",
+        "APPLY": "skipped",
+        "CLEAN_HOSTS": "",
+        "APPLY_NAMES": "",
+        "APPLIED_HOSTS": "",
+        "UNNAMED_CHANGING_HOSTS": "",
+    }
+    values.update(changes)
+    return values
+
+
+class SettledHostsTests(unittest.TestCase):
+    """The gate job's outputs settled_hosts and unnamed_changing_hosts."""
+
+    def settle(self, **changes: str) -> Result:
+        return Sandbox(self).run(find_step("checks", "settle"), settle_env(**changes))
+
+    def test_when_the_apply_never_ran_every_clean_host_is_named_once_sorted(self) -> None:
+        result = self.settle(CLEAN_HOSTS="delta alpha bravo alpha", APPLY_NAMES="alpha bravo delta", APPLY="skipped")
+        self.assertEqual(result.code, 0, result.log)
+        self.assertEqual(result.outputs["settled_hosts"], "alpha bravo delta")
+
+    def test_a_host_that_planned_clean_and_was_applied_is_named_only_if_its_apply_passed(self) -> None:
+        # Every clean host is also in the apply set. Check mode skips what a real apply runs, so a host that
+        # plans clean and then fails its apply must not be named, whether the run is red or not.
+        for apply in ("success", "failure", "cancelled"):
+            with self.subTest(apply=apply):
+                result = self.settle(CLEAN_HOSTS="alpha bravo charlie", APPLY_NAMES="alpha bravo charlie", APPLIED_HOSTS="bravo", APPLY=apply)
+                self.assertEqual(result.code, 0, result.log)
+                self.assertEqual(result.outputs["settled_hosts"], "bravo")
+
+    def test_a_clean_host_that_the_apply_never_covered_stays_named_beside_the_hosts_it_applied(self) -> None:
+        result = self.settle(CLEAN_HOSTS="alpha bravo", APPLY_NAMES="alpha charlie", APPLIED_HOSTS="alpha charlie", APPLY="success")
+        self.assertEqual(result.outputs["settled_hosts"], "alpha bravo charlie")
+
+    def test_a_red_apply_names_the_hosts_that_passed_and_none_that_failed(self) -> None:
+        result = self.settle(CLEAN_HOSTS="alpha", APPLY_NAMES="alpha bravo charlie", APPLIED_HOSTS="charlie", APPLY="failure")
+        self.assertEqual(result.outputs["settled_hosts"], "charlie")
+
+    def test_a_name_that_two_planned_hosts_shared_is_never_settled_whatever_the_apply_did(self) -> None:
+        # The plan left the shared name out of its apply names; one host passing its apply must not bring it back.
+        for apply in ("failure", "success"):
+            with self.subTest(apply=apply):
+                result = self.settle(CLEAN_HOSTS="", APPLY_NAMES="", APPLIED_HOSTS="alpha", APPLY=apply)
+                self.assertEqual(result.code, 0, result.log)
+                self.assertEqual(result.outputs["settled_hosts"], "")
+
+    def test_an_applied_name_is_settled_only_when_the_plan_chose_it(self) -> None:
+        result = self.settle(APPLY_NAMES="bravo", APPLIED_HOSTS="alpha bravo", APPLY="failure")
+        self.assertEqual(result.outputs["settled_hosts"], "bravo")
+
+    def test_a_run_with_nothing_clean_and_nothing_applied_names_nothing(self) -> None:
+        self.assertEqual(self.settle().outputs["settled_hosts"], "")
+
+    def test_a_run_that_reaches_no_host_or_is_a_dry_run_or_whose_plan_did_not_pass_names_nothing(self) -> None:
+        cases = {
+            "no host reached": {"DELIVERY": "false"},
+            "delivery not said": {"DELIVERY": ""},
+            "a dry run": {"DRY_RUN": "true"},
+            "a plan that failed": {"PLAN": "failure"},
+            "a plan that was skipped": {"PLAN": "skipped"},
+            "a plan that was cancelled": {"PLAN": "cancelled"},
+        }
+        for label, changes in cases.items():
+            with self.subTest(case=label):
+                result = self.settle(CLEAN_HOSTS="alpha", APPLIED_HOSTS="bravo", UNNAMED_CHANGING_HOSTS="charlie", **changes)
+                self.assertEqual(result.code, 0, result.log)
+                self.assertEqual(result.outputs["settled_hosts"], "")
+                self.assertEqual(result.outputs["unnamed_changing_hosts"], "")
+
+    def test_a_name_that_is_not_a_host_name_is_left_out_and_nothing_runs(self) -> None:
+        cases = {
+            "an address": "alpha deploy@host-one",
+            "a glob": "alpha *",
+            "a command": "alpha $(id)",
+            "upper case": "alpha Bravo",
+            "a path": "alpha ansible/playbooks/x.yml",
+            "too long": "alpha " + "a" * 33,
+        }
+        for label, listed in cases.items():
+            with self.subTest(case=label):
+                result = self.settle(CLEAN_HOSTS=listed, UNNAMED_CHANGING_HOSTS=listed, APPLIED_HOSTS=listed)
+                self.assertEqual(result.code, 0, result.log)
+                self.assertEqual(result.outputs["settled_hosts"], "alpha")
+                self.assertEqual(result.outputs["unnamed_changing_hosts"], "alpha")
+
+    def test_the_hosts_that_only_hosts_held_back_are_named_sorted_and_are_not_settled(self) -> None:
+        result = self.settle(CLEAN_HOSTS="alpha", UNNAMED_CHANGING_HOSTS="delta charlie delta")
+        self.assertEqual(result.outputs["unnamed_changing_hosts"], "charlie delta")
+        self.assertEqual(result.outputs["settled_hosts"], "alpha")
+
+    def test_the_step_runs_on_every_way_out_and_the_workflow_outputs_are_the_gate_jobs(self) -> None:
+        step = find_step("checks", "settle")
+        self.assertEqual(step["if"], "always()")
+        self.assertEqual(
+            JOBS["checks"]["outputs"],
+            {
+                "settled_hosts": "${{ steps.settle.outputs.settled_hosts }}",
+                "unnamed_changing_hosts": "${{ steps.settle.outputs.unnamed_changing_hosts }}",
+            },
+        )
+        outputs = DOC[True]["workflow_call"]["outputs"]
+        self.assertEqual(set(outputs), {"settled_hosts", "unnamed_changing_hosts"})
+        self.assertEqual(outputs["settled_hosts"]["value"], "${{ jobs.checks.outputs.settled_hosts }}")
+        self.assertEqual(outputs["unnamed_changing_hosts"]["value"], "${{ jobs.checks.outputs.unnamed_changing_hosts }}")
+
+    def test_the_gate_job_keeps_its_name_and_its_first_step(self) -> None:
+        self.assertEqual(JOBS["checks"]["name"], "Ansible checks passed")
+        self.assertEqual(JOBS["checks"]["steps"][0]["name"], "Require every job to have ended as expected")
 
 
 class GateTests(unittest.TestCase):
@@ -5990,9 +6677,30 @@ def drift_guard_env(**changes: str) -> dict[str, str]:
         "HOST_LABEL": "edge-1",
         "HOST_TIMEOUT": "65",
         "CHECK_TIMEOUT": "90",
+        "CHECK_REF": "",
+        "GH_TOKEN": "TOKEN_FOR_TEST",
+        "REPO": "org/repo",
     }
     values.update(changes)
     return values
+
+
+# Answers `gh api repos/org/repo/compare/BASE...HEAD --jq .status` from stubs/compare.status (the word
+# GitHub gives for HEAD against BASE) and stubs/compare.exit, and records every call.
+COMPARE_GH_STUB = """#!/usr/bin/env bash
+echo "$*" >> "$STUB_DIR/gh.log"
+[ "$1" = api ] || exit 98
+case "$2" in
+  repos/*/compare/*) ;;
+  *) exit 98 ;;
+esac
+code=$(cat "$STUB_DIR/compare.exit" 2> /dev/null || echo 0)
+if [ "$code" != 0 ]; then
+  echo "gh: HTTP 404" >&2
+  exit "$code"
+fi
+cat "$STUB_DIR/compare.status"
+"""
 
 
 class DriftGuardTests(unittest.TestCase):
@@ -6005,7 +6713,7 @@ class DriftGuardTests(unittest.TestCase):
                 with self.subTest(event=event, branch=branch):
                     result = self.guard(EVENT_NAME=event, DEFAULT_BRANCH=branch, REF=f"refs/heads/{branch}")
                     self.assertEqual(result.code, 0, result.log)
-                    self.assertEqual(result.outputs, {"refused": "false", "passed": "true", "budget": "85"})
+                    self.assertEqual(result.outputs, {"refused": "false", "passed": "true", "budget": "85", "sha": SHA})
 
     def test_every_other_event_branch_fork_commit_or_label_is_refused_and_flagged_as_a_refusal(self) -> None:
         cases = {
@@ -6055,6 +6763,67 @@ class DriftGuardTests(unittest.TestCase):
 
     def test_a_label_of_thirty_two_characters_passes(self) -> None:
         self.assertEqual(self.guard(HOST_LABEL="a" + "b" * 31).code, 0)
+
+    def compare(self, status: str = "ahead", code: int = 0, **changes: str) -> tuple[Result, Sandbox]:
+        sandbox = Sandbox(self, COMPARE_GH_STUB)
+        sandbox.stubs.joinpath("compare.status").write_text(status + "\n")
+        sandbox.stubs.joinpath("compare.exit").write_text(f"{code}\n")
+        return sandbox.run(drift_step("drift", "guard"), drift_guard_env(**changes)), sandbox
+
+    def test_no_ref_asks_the_hosts_about_the_head_and_reads_nothing_from_github(self) -> None:
+        sandbox = Sandbox(self, COMPARE_GH_STUB)
+        result = sandbox.run(drift_step("drift", "guard"), drift_guard_env())
+        self.assertEqual(result.code, 0, result.log)
+        self.assertEqual(result.outputs["sha"], SHA)
+        self.assertFalse((sandbox.stubs / "gh.log").exists())
+
+    def test_the_head_itself_as_the_ref_passes_without_a_comparison(self) -> None:
+        sandbox = Sandbox(self, COMPARE_GH_STUB)
+        result = sandbox.run(drift_step("drift", "guard"), drift_guard_env(CHECK_REF=SHA))
+        self.assertEqual(result.code, 0, result.log)
+        self.assertEqual(result.outputs["sha"], SHA)
+        self.assertFalse((sandbox.stubs / "gh.log").exists())
+
+    def test_an_ancestor_of_the_head_is_what_the_hosts_are_asked_about(self) -> None:
+        result, sandbox = self.compare("ahead", CHECK_REF=OTHER_SHA)
+        self.assertEqual(result.code, 0, result.log)
+        self.assertEqual(result.outputs["sha"], OTHER_SHA)
+        self.assertEqual(result.outputs["passed"], "true")
+        self.assertEqual((sandbox.stubs / "gh.log").read_text().splitlines(), [f"api repos/org/repo/compare/{OTHER_SHA}...{SHA} --jq .status"])
+
+    def test_a_commit_that_is_not_an_ancestor_of_the_head_is_refused_and_flagged_as_a_refusal(self) -> None:
+        for status in ("behind", "diverged", "identical", "", "ahead_by_one"):
+            with self.subTest(status=status):
+                result, _ = self.compare(status, CHECK_REF=OTHER_SHA)
+                self.assertNotEqual(result.code, 0)
+                self.assertEqual(result.outputs, {"refused": "true"})
+                self.assertIn("ref input", result.log)
+
+    def test_a_ref_that_cannot_be_compared_is_refused(self) -> None:
+        result, _ = self.compare("ahead", code=1, CHECK_REF=OTHER_SHA)
+        self.assertNotEqual(result.code, 0)
+        self.assertEqual(result.outputs, {"refused": "true"})
+
+    def test_a_ref_that_is_not_a_full_commit_id_is_refused_before_github_is_asked(self) -> None:
+        for ref in ("main", "refs/heads/main", "v1.0.0", "A" * 40, "a" * 39, "a" * 41, OTHER_SHA + "\n" + SHA, "a" * 40 + " ", "HEAD~1"):
+            with self.subTest(ref=ref):
+                result, sandbox = self.compare("ahead", CHECK_REF=ref)
+                self.assertNotEqual(result.code, 0)
+                self.assertEqual(result.outputs, {"refused": "true"})
+                self.assertFalse((sandbox.stubs / "gh.log").exists())
+
+    def test_a_ref_never_widens_what_the_guard_judges_of_the_run(self) -> None:
+        for changes in ({"EVENT_NAME": "push"}, {"REF": "refs/heads/feature"}, {"REF": "refs/tags/v1.0.0"}, {"IS_FORK": "true"}):
+            with self.subTest(changes=changes):
+                result, _ = self.compare("ahead", CHECK_REF=OTHER_SHA, **changes)
+                self.assertNotEqual(result.code, 0)
+                self.assertEqual(result.outputs, {"refused": "true"})
+
+    def test_the_hosts_and_the_checkout_are_given_the_commit_the_guard_chose(self) -> None:
+        self.assertEqual(drift_step("drift", "check")["with"]["sha"], "${{ steps.guard.outputs.sha }}")
+        checkout = drift_step_named("drift", "Check out the repository with its whole history")
+        self.assertEqual(checkout["with"]["ref"], "${{ steps.guard.outputs.sha }}")
+        self.assertEqual(DRIFT_DOC[True]["workflow_call"]["inputs"]["ref"]["default"], "")
 
 
 def drift_answers(**kinds: tuple[int, str, str]) -> dict[str, tuple[int, str, str]]:
@@ -8494,8 +9263,8 @@ FROZEN_JOB_KEYS = {
         "lint": ["concurrency", "defaults", "if", "name", "needs", "runs-on", "timeout-minutes"],
         "shard": ["concurrency", "defaults", "env", "if", "name", "needs", "runs-on", "strategy", "timeout-minutes"],
         "plan": ["concurrency", "environment", "if", "name", "needs", "outputs", "permissions", "runs-on", "timeout-minutes"],
-        "apply": ["concurrency", "environment", "if", "name", "needs", "runs-on", "timeout-minutes"],
-        "checks": ["if", "name", "needs", "runs-on", "timeout-minutes"],
+        "apply": ["concurrency", "environment", "if", "name", "needs", "outputs", "runs-on", "timeout-minutes"],
+        "checks": ["if", "name", "needs", "outputs", "runs-on", "timeout-minutes"],
     },
     "drift": {
         "drift": ["concurrency", "environment", "name", "permissions", "runs-on", "timeout-minutes"],
@@ -8534,6 +9303,9 @@ class PushOffTests(unittest.TestCase):
                     if label == "gated" and name == "plan":
                         # The previous run's task record, read for the repeat flag.
                         added |= {"Read the task record of the caller's previous run"}
+                    if label == "gated" and name == "checks":
+                        # The names of the hosts the run left settled, for the caller of the workflow.
+                        added |= {"Name the hosts this run settled"}
                     if label == "gated" and name == "apply":
                         # The shared actions, checked out for the script that names a failed task.
                         added |= {"Take the commit of the shared actions the plan resolved", "Check out the shared actions at that commit", "Verify the checkout is that commit"}
@@ -8639,10 +9411,15 @@ class ConcurrencyTests(unittest.TestCase):
         self.assertEqual(len(set(CHECK_GROUPS.values())), len(CHECK_GROUPS))
 
     def test_the_suffix_is_the_same_decision_as_the_discover_step_makes(self) -> None:
-        # Both the suffix and the delivery decision read the same three facts.
+        # Both the suffix and the delivery decision of a push read the same three facts. A schedule or a
+        # manual run delivers by its own arm of the decision and gets a group of its own in the check jobs:
+        # those jobs touch no host, so they have nothing to queue behind.
         decision = find_step("discover", "context")["run"]
-        for fact in ('"$EVENT_NAME" = push', '"$REF" = "refs/heads/$DEFAULT_BRANCH"', '"$IS_FORK" != true'):
-            self.assertIn(fact, decision)
+        push_arm = decision.split("push)", 1)[1].split(";;", 1)[0]
+        for fact in ('"$REF" = "refs/heads/$DEFAULT_BRANCH"', '"$IS_FORK" != true'):
+            self.assertIn(fact, push_arm)
+        for group in CHECK_GROUPS.values():
+            self.assertIn("github.event_name == 'push'", group)
 
     def test_plan_and_the_drift_check_share_one_group_that_never_cancels(self) -> None:
         for label, job in (("plan", JOBS["plan"]), ("drift", DRIFT_JOBS["drift"])):

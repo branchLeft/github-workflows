@@ -52,7 +52,7 @@ def zipped(text: str, member: str = "record.json") -> bytes:
 class FakeGh:
     """Answers the `gh api` calls of find_previous from tables, and keeps the calls."""
 
-    def __init__(self, run: dict[str, object] | None = None, runs: Sequence[int] = (), artifacts: dict[int, list[dict[str, object]]] | None = None,
+    def __init__(self, run: dict[str, object] | None = None, runs: Sequence[int | dict[str, object]] = (), artifacts: dict[int, list[dict[str, object]]] | None = None,
                  archives: dict[int, bytes] | None = None, fail: str = "") -> None:
         self.run = {"workflow_id": 77, "event": "push", "head_branch": "main"} if run is None else run
         self.runs = runs
@@ -70,7 +70,10 @@ class FakeGh:
         if len(parts) == 6 and parts[4] == "runs":
             return json.dumps(self.run).encode()
         if path.endswith("/runs"):
-            return json.dumps({"workflow_runs": [{"id": r} for r in self.runs]}).encode()
+            # The API filters by the branch it is asked for. A fake that did not would hide a reader that
+            # trusts the filter alone, so the listing here is every run, whatever branch was asked for.
+            listed = [r if isinstance(r, dict) else {"id": r, "event": "push", "head_branch": "main"} for r in self.runs]
+            return json.dumps({"workflow_runs": listed}).encode()
         if path.endswith("/artifacts"):
             return json.dumps({"artifacts": self.artifacts.get(int(parts[5]), [])}).encode()
         if path.endswith("/zip"):
@@ -142,13 +145,59 @@ class FindPreviousTests(unittest.TestCase):
         )
         self.assertEqual(self.find(gh), ("99", {"host 2": "Install"}))
 
-    def test_the_run_record_names_the_workflow_and_the_push_branch(self) -> None:
+    def test_the_run_record_names_the_workflow_and_the_default_branch_and_the_list_is_not_filtered_by_event(self) -> None:
         gh = FakeGh(runs=[99], artifacts={99: [artifact(9)]}, archives={9: zipped(record_text({}))})
         self.find(gh)
         listing = next(call for call in gh.calls if "per_page=30" in call)
         self.assertIn("repos/org/repo/actions/workflows/77/runs", listing)
-        self.assertIn("event=push", listing)
         self.assertIn("branch=main", listing)
+        self.assertEqual([part for part in listing if part.startswith("event")], [])
+
+    def test_a_record_of_a_schedule_run_or_a_manual_run_is_read_as_a_push_run_is(self) -> None:
+        for event in ("push", "schedule", "workflow_dispatch"):
+            with self.subTest(event=event):
+                gh = FakeGh(runs=[{"id": 99, "event": event, "head_branch": "main"}], artifacts={99: [artifact(9)]}, archives={9: zipped(record_text({"host 1": "Old"}))})
+                self.assertEqual(self.find(gh), ("99", {"host 1": "Old"}))
+
+    def test_the_run_that_asks_may_be_a_schedule_run_or_a_manual_run_too(self) -> None:
+        for event in ("push", "schedule", "workflow_dispatch"):
+            with self.subTest(event=event):
+                gh = FakeGh(run={"workflow_id": 77, "event": event, "head_branch": "main"}, runs=[99], artifacts={99: [artifact(9)]}, archives={9: zipped(record_text({"host 1": "Old"}))})
+                self.assertEqual(self.find(gh), ("99", {"host 1": "Old"}))
+
+    def test_a_run_of_another_branch_is_never_read_though_the_list_holds_it(self) -> None:
+        other = {"id": 99, "event": "push", "head_branch": "feature"}
+        gh = FakeGh(runs=[other, {"id": 98, "event": "push", "head_branch": "main"}], artifacts={99: [artifact(9)], 98: [artifact(8)]},
+                    archives={9: zipped(record_text({"host 1": "Branch"})), 8: zipped(record_text({"host 1": "Main"}))})
+        self.assertEqual(self.find(gh), ("98", {"host 1": "Main"}))
+        self.assertFalse(any("/runs/99/" in " ".join(call) for call in gh.calls), gh.calls)
+
+    def test_only_a_run_of_another_branch_in_the_list_gives_no_record(self) -> None:
+        for branch in ("feature", "main-x", "Main", "refs/heads/main", ""):
+            with self.subTest(branch=branch):
+                gh = FakeGh(runs=[{"id": 99, "event": "push", "head_branch": branch}], artifacts={99: [artifact(9)]}, archives={9: zipped(record_text({"host 1": "Old"}))})
+                self.assertEqual(self.find(gh), ("", {}))
+
+    def test_a_run_of_a_kind_that_has_no_plan_is_never_read_though_the_list_holds_it(self) -> None:
+        for event in ("pull_request", "pull_request_target", "merge_group", "workflow_run", "repository_dispatch", ""):
+            with self.subTest(event=event):
+                gh = FakeGh(runs=[{"id": 99, "event": event, "head_branch": "main"}], artifacts={99: [artifact(9)]}, archives={9: zipped(record_text({"host 1": "Old"}))})
+                self.assertEqual(self.find(gh), ("", {}))
+
+    def test_a_run_on_another_branch_asks_for_nothing(self) -> None:
+        for head in ("feature", "v1.0.0", "main-x"):
+            with self.subTest(head=head):
+                gh = FakeGh(run={"workflow_id": 77, "event": "workflow_dispatch", "head_branch": head}, runs=[99], artifacts={99: [artifact(9)]}, archives={9: zipped(record_text({}))})
+                self.assertEqual(self.find(gh), ("", {}))
+                self.assertEqual(len(gh.calls), 1)
+
+    def test_a_default_branch_that_is_not_main_is_read_when_the_caller_names_it(self) -> None:
+        gh = FakeGh(run={"workflow_id": 77, "event": "schedule", "head_branch": "trunk"}, runs=[{"id": 99, "event": "push", "head_branch": "trunk"}, {"id": 98, "event": "push", "head_branch": "main"}],
+                    artifacts={99: [artifact(9)], 98: [artifact(8)]}, archives={9: zipped(record_text({"host 1": "Trunk"})), 8: zipped(record_text({"host 1": "Main"}))})
+        found: tuple[str, dict[str, str]] = MODULE.find_previous(gh, "org/repo", "100", NAME, "trunk")
+        self.assertEqual(found, ("99", {"host 1": "Trunk"}))
+        listing = next(call for call in gh.calls if "per_page=30" in call)
+        self.assertIn("branch=trunk", listing)
 
     def test_a_run_with_no_record_is_passed_over_for_an_older_one(self) -> None:
         gh = FakeGh(runs=[99, 98], artifacts={98: [artifact(8)]}, archives={8: zipped(record_text({"host 1": "Old"}))})
@@ -183,10 +232,12 @@ class FindPreviousTests(unittest.TestCase):
         gh = FakeGh(run={"workflow_id": 77}, runs=[99])
         self.assertEqual(self.find(gh), ("", {}))
 
-    def test_only_a_push_run_has_a_plan_to_compare(self) -> None:
-        gh = FakeGh(run={"workflow_id": 77, "event": "pull_request", "head_branch": "main"}, runs=[99], artifacts={99: [artifact(9)]}, archives={9: zipped(record_text({}))})
-        self.assertEqual(self.find(gh), ("", {}))
-        self.assertEqual(len(gh.calls), 1)
+    def test_only_a_run_that_has_a_plan_to_compare_asks(self) -> None:
+        for event in ("pull_request", "merge_group", "workflow_run", "repository_dispatch"):
+            with self.subTest(event=event):
+                gh = FakeGh(run={"workflow_id": 77, "event": event, "head_branch": "main"}, runs=[99], artifacts={99: [artifact(9)]}, archives={9: zipped(record_text({}))})
+                self.assertEqual(self.find(gh), ("", {}))
+                self.assertEqual(len(gh.calls), 1)
 
     def test_only_the_latest_candidates_are_looked_at(self) -> None:
         gh = FakeGh(runs=list(range(99, 49, -1)))
@@ -288,6 +339,15 @@ class CommandTests(unittest.TestCase):
         args = MODULE.build_parser().parse_args(["previous", "--repo", "org/repo", "--run-id", "100", "--name", NAME, "--out", str(self.previous)])
         self.assertEqual(MODULE.command_previous(args, gh), 0)
         self.assertEqual(MODULE.read_record(str(self.previous)), {"host 2": "Install"})
+
+    def test_previous_reads_the_branch_the_caller_names_and_main_when_it_names_none(self) -> None:
+        gh = FakeGh(run={"workflow_id": 77, "event": "schedule", "head_branch": "trunk"}, runs=[{"id": 99, "event": "schedule", "head_branch": "trunk"}],
+                    artifacts={99: [artifact(9)]}, archives={9: zipped(record_text({"host 2": "Install"}))})
+        args = MODULE.build_parser().parse_args(["previous", "--repo", "org/repo", "--run-id", "100", "--name", NAME, "--branch", "trunk", "--out", str(self.previous)])
+        self.assertEqual(MODULE.command_previous(args, gh), 0)
+        self.assertEqual(MODULE.read_record(str(self.previous)), {"host 2": "Install"})
+        unnamed = MODULE.build_parser().parse_args(["previous", "--repo", "org/repo", "--run-id", "100", "--name", NAME, "--out", str(self.previous)])
+        self.assertEqual(unnamed.branch, "main")
 
     def test_previous_with_nothing_found_exits_zero_and_writes_nothing(self) -> None:
         gh = FakeGh(runs=[], fail="/actions/runs/100")

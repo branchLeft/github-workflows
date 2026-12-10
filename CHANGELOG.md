@@ -1,5 +1,16 @@
 # Changelog
 
+## v1.7.0
+
+### Minor
+
+- ansible-gated-apply.yml with continue-past-failed-apply: true applies the selected hosts in waves: first every host that is not a hop, then the host that is the second hop (ssh_jump2_host), then the host that is the first hop (ssh_jump_host), each wave after the one before has ended and whatever its results; the log gives each wave by count and the per-host table has a Wave column. Without the input nothing changes.
+- ansible-gated-apply.yml, ansible-drift-check.yml and the ssh-check-hosts action ask every selected host at once instead of in turn, print each host's lines as one group, and write a table of start, end, seconds and result for each host to the job summary; the step is red if any host failed, after all have ended. Without continue-past-failed-apply the apply still asks the hosts in turn.
+- New reusable workflow `ledger.yml`: reads each repository's default branch and reports every commit, merge or deployment that left the delivery route, as a job summary and a JSON artifact. The job goes red when there is an exception or an unreadable repository.
+- ansible-gated-apply.yml delivers on a schedule or a manual run of the default branch as it does on a push, takes an optional only-hosts input that limits the apply to the named hosts (a host that would change and is not named is held back and listed in the unnamed_changing_hosts output), and returns settled_hosts, the names of the hosts that individually passed and need nothing more at the run's commit (never a host whose apply failed); ansible-drift-check.yml takes an optional ref input, a commit that must be on the default branch, for the hosts to be asked about; and the record of the previous run is read from any run of the default branch that had a plan. A schedule or manual run is a delivery, so run-shards-on-delivery: false keeps its cost down as on a push. Without those inputs and triggers a caller sees no change.
+- pr-hygiene.yml: names-issue no longer refuses a caller that passes no `issues_read_token`; it passes when the title or body carries a trailer naming a workspace issue and says "form only: existence not checked (no token)", and a caller that passes the secret still gets the existence check. The README caller example now carries a `push` trigger with the job skipped on it, the form the standards gate for pull request workflows accepts.
+- ansible-gated-apply.yml takes a run-shards-on-delivery input (default true, today's behaviour); false never runs the Molecule shards on a delivery, always runs lint there, and the gate Ansible checks passed expects the shards skipped.
+
 ## v1.6.0
 
 ### Minor

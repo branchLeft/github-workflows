@@ -25,6 +25,7 @@ on:
       - tools/test_ansible_gated_apply.py
       - tools/test_host_fanout.py
       - tools/test_host_output_scan.py
+      - tools/test_host_select.py
       - tools/test_ssh_task_record.py
       - tools/sabotage.py
       - tools/sabotage_proof/**
@@ -45,6 +46,7 @@ on:
       - tools/test_ansible_gated_apply.py
       - tools/test_host_fanout.py
       - tools/test_host_output_scan.py
+      - tools/test_host_select.py
       - tools/test_ssh_task_record.py
       - tools/sabotage.py
       - tools/sabotage_proof/**
@@ -83,6 +85,9 @@ jobs:
 
       - name: Run the tests of the script that scans a host's output
         run: python3 -m unittest discover -s tools -p 'test_host_output_scan.py' -v
+
+      - name: Run the tests of the script that chooses which hosts an apply covers
+        run: python3 -m unittest discover -s tools -p 'test_host_select.py' -v
 
       - name: Run the tests of the script that keeps the failed tasks and flags a repeat
         run: python3 -m unittest discover -s tools -p 'test_ssh_task_record.py' -v

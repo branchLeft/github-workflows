@@ -58,6 +58,18 @@ on:
         type: string
         required: false
         default: ''
+      ref:
+        description: >-
+          Empty (the default): the hosts are asked what an apply of the commit this run is for,
+          the head of the default branch, would change. Otherwise the full commit id, 40 lowercase
+          hex digits, that they are asked about instead, for a caller whose hosts are held at an
+          earlier commit of the default branch. The commit must be the head of the default branch
+          or one of its ancestors, which the guard reads from GitHub before any host is asked; any
+          other commit, an id it cannot read and a name that is not an id are refused. The run
+          itself still has to be a schedule or a manual run on the default branch.
+        type: string
+        required: false
+        default: ''
     secrets:
       ssh_hosts:
         description: >-
@@ -169,6 +181,9 @@ jobs:
           HOST_LABEL: ${{ inputs.host-label }}
           HOST_TIMEOUT: ${{ inputs.host-timeout-minutes }}
           CHECK_TIMEOUT: ${{ inputs.check-timeout-minutes }}
+          CHECK_REF: ${{ inputs.ref }}
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
         run: |
           set -euo pipefail
           fail() {
@@ -198,12 +213,30 @@ jobs:
           [[ "$CHECK_TIMEOUT" =~ $minutes_re ]] || fail "The check-timeout-minutes input must be a whole number of minutes."
           { [ "$CHECK_TIMEOUT" -ge 10 ] && [ "$CHECK_TIMEOUT" -le 350 ]; } \
             || fail "The check-timeout-minutes input must be from 10 to 350, so the job bound can sit above the time given to the hosts and GitHub's own limit of 360."
+          # The commit the hosts are asked about: this run's commit, or the ref input. A ref is a full
+          # commit id and the head of the default branch or one of its ancestors, which GitHub answers
+          # as "identical" or "ahead" for the comparison of the ref with this run's commit; any other
+          # answer, and an answer that cannot be read, refuses the run before a host is asked.
+          check_sha="$SHA"
+          if [ -n "$CHECK_REF" ]; then
+            [[ "$CHECK_REF" =~ $sha_re ]] || fail "The ref input must be a full commit id: 40 lowercase hex digits."
+            if [ "$CHECK_REF" != "$SHA" ]; then
+              relation=$(gh api "repos/$REPO/compare/$CHECK_REF...$SHA" --jq .status 2> /dev/null) \
+                || fail "The ref input could not be compared with the head of the default branch, so it is not trusted."
+              case "$relation" in
+                ahead) ;;
+                *) fail "The ref input is not the head of the default branch or one of its ancestors." ;;
+              esac
+            fi
+            check_sha="$CHECK_REF"
+          fi
           {
             echo "refused=false"
             echo "passed=true"
             echo "budget=$((CHECK_TIMEOUT - 5))"
+            echo "sha=$check_sha"
           } >> "$GITHUB_OUTPUT"
-          echo "Checking the default branch head $SHA, with $((CHECK_TIMEOUT - 5)) minutes for the hosts together."
+          echo "Checking the commit $check_sha, with $((CHECK_TIMEOUT - 5)) minutes for the hosts together."
 
       # Whether any host is pushed to. A step condition cannot read a secret, so
       # this step reads it and says so in an output. Everything else about the
@@ -229,6 +262,7 @@ jobs:
         if: steps.push.outputs.push == 'true'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ steps.guard.outputs.sha }}
           fetch-depth: 0
           persist-credentials: false
 
@@ -338,7 +372,7 @@ jobs:
           push-hosts: ${{ secrets.ssh_push_hosts }}
           push-playbook: ${{ inputs.push-playbook }}
           push-repo-private: ${{ github.event.repository.private }}
-          sha: ${{ github.sha }}
+          sha: ${{ steps.guard.outputs.sha }}
           host-timeout: ${{ inputs.host-timeout-minutes }}
           total-timeout: ${{ steps.guard.outputs.budget }}
           fail-on-changes: 'true'

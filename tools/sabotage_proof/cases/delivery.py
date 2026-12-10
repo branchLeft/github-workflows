@@ -60,8 +60,8 @@ CASES: list[Case] = [
         [
             Edit(
                 GATED_APPLY,
-                '[ "$EVENT_NAME" = push ] || fail "The plan job runs only for a push, not for $EVENT_NAME."',
-                '[ "$EVENT_NAME" = schedule ] || fail "The plan job runs only for a push, not for $EVENT_NAME."',
+                "            push | schedule | workflow_dispatch) ;;\n            *) fail \"The plan job runs only for a push",
+                "            schedule) ;;\n            *) fail \"The plan job runs only for a push",
             ),
         ],
         [PLAN_GUARD("test_a_push_to_the_default_branch_passes_and_publishes_the_commit")],

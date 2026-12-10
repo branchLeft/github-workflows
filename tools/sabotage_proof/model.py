@@ -21,6 +21,8 @@ class Case:
     edits: list[Edit]
     # Tests, as Class.method, that must go red. At least one.
     red: list[str] = field(default_factory=list)
+    # The test module they are in, as a path from the repository root. Empty: tools/test_ansible_gated_apply.py.
+    tests: str = ""
 
 
 class Suite:
