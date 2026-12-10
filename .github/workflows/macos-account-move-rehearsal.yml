@@ -23,7 +23,6 @@ permissions:
   contents: read
 
 env:
-  FIXTURE: tools/account_rehearsal/fixtures/cards-v4.json
   RTK_VERSION: v0.44.2
 
 jobs:
@@ -33,7 +32,7 @@ jobs:
     # organisation (a probe run said "macos-14-arm64-us-default is not supported"), so this is the
     # next major, the oldest on offer.
     runs-on: macos-15
-    timeout-minutes: 150
+    timeout-minutes: 240
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -47,8 +46,22 @@ jobs:
           python3 --version
           python3 -c 'import sys; assert sys.version_info >= (3, 12), sys.version'
 
+      # The blocks are cut from the committed card files themselves: the posted cards, then the
+      # held ones, so what is rehearsed is the text that is posted, byte for byte.
+      - name: Cut the command blocks out of the committed card files
+        run: |
+          shasum -a 256 tools/account_rehearsal/cards/*.md
+          cat tools/account_rehearsal/cards/os-user-setup-cards-v5.md \
+            tools/account_rehearsal/cards/os-user-setup-cards-v5-held.md > "$RUNNER_TEMP/all-cards.md"
+          python3 -B tools/account_rehearsal/extract_blocks.py "$RUNNER_TEMP/all-cards.md" \
+            tools/account_rehearsal/map.json - "$RUNNER_TEMP/cards.json"
+          echo "FIXTURE=$RUNNER_TEMP/cards.json" >> "$GITHUB_ENV"
+
       - name: Every block has a check and every step without a command a reason
         run: python3 -B tools/account_rehearsal/run.py check "$FIXTURE"
+
+      - name: Every typed or derived value is tested before it is used (and the check can fail)
+        run: python3 -B tools/account_rehearsal/guards.py "$FIXTURE"
 
       - name: Build RTK from the public source of the version the cards name
         timeout-minutes: 20
@@ -99,6 +112,12 @@ jobs:
         timeout-minutes: 25
         run: python3 -B tools/account_rehearsal/run.py section "$FIXTURE" cards10to13
 
+      - name: "Every block with its typed values empty, and the wrong accounts named"
+        id: guards
+        if: ${{ !cancelled() && steps.setup1.outcome == 'success' }}
+        timeout-minutes: 30
+        run: python3 -B tools/account_rehearsal/run.py section "$FIXTURE" guards
+
       - name: "Card 19"
         id: card19
         if: ${{ !cancelled() && steps.setup1.outcome == 'success' }}
@@ -128,7 +147,7 @@ jobs:
       - name: "Card 14"
         id: card14
         if: ${{ !cancelled() && steps.setup1.outcome == 'success' }}
-        timeout-minutes: 90
+        timeout-minutes: 120
         run: python3 -B tools/account_rehearsal/run.py section "$FIXTURE" card14
 
       - name: "Cards 15 and 16"
@@ -140,7 +159,7 @@ jobs:
       - name: "Cards 17 and 18"
         id: cards17to18
         if: ${{ !cancelled() && steps.setup1.outcome == 'success' }}
-        timeout-minutes: 70
+        timeout-minutes: 90
         run: python3 -B tools/account_rehearsal/run.py section "$FIXTURE" cards17to18
 
       - name: "Result of every card step"

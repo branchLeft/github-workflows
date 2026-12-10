@@ -189,7 +189,7 @@ def make_specs(c: Ctx) -> dict[str, Spec]:
         return has(rf"Secure token is {state} for user .*{re.escape(full)}")
 
     add("1.6", rc0(), empty(), typed="NEW_USER")
-    add("1.7", rc0(), nlines(5),
+    add("1.7", rc0(), nlines(7), call(own_name_and_number),
         alt(has(r"^UniqueID: 502$"), shifted(502),
             "UID is higher than the card's: the runner's own accounts take the numbers the "
             "owner's Mac gives the present account"),
@@ -231,7 +231,7 @@ def make_specs(c: Ctx) -> dict[str, Spec]:
         has(rf"^no {a} is NOT a member of admin$"),
         has(r"Secure token is DISABLED for user .*rehearsal agents"))
     add("4.gb", rc0(), no_problem_text(), answers=("admin",))
-    add("5.1", rc0(), empty(), typed="OLD_USER")
+    add("5.1", rc0(), empty(), typed="OLD_USER+OLD_UID")
     add("5.2", rc0(), empty(), typed="AGENT_USER")
     add("5.3", exact(rf"^/Users/{n} /Users/{p}$"))
     add("5.4", rc0(), nlines(2), has(r"^drwx------[+@]? .*/\.ssh$"),
@@ -242,7 +242,7 @@ def make_specs(c: Ctx) -> dict[str, Spec]:
     add("5.7", rc0(), nlines(8), lacks(r"No such file"), answers=("admin",))
     add("5.8", rc0(), exact(r"^control ok$"), answers=("admin",))
     add("5.9", probes_red(), answers=("admin",))
-    add("6.1", rc0(), empty(), typed="OLD_USER")
+    add("6.1", rc0(), empty(), typed="OLD_USER+OLD_UID")
     add("6.2", rc0(), empty(), typed="AGENT_USER")
     add("6.3", rc0(), nlines(2), has(rf"^drwxr-xr-x\+ .* /Users/{n}$"),
         has(rf"^drwxr-xr-x\+ .* /Users/{p}$"))
@@ -250,7 +250,7 @@ def make_specs(c: Ctx) -> dict[str, Spec]:
         has(rf"^drwx------\+ .* /Users/{p}$"), answers=("admin",))
     add("6.5", exact(r"Permission denied$", r"Permission denied$"), answers=("admin", "admin"))
     add("6.gb.i1", rc0(), empty(), answers=("admin",))
-    add("7.1", rc0(), empty(), typed="OLD_USER")
+    add("7.1", rc0(), empty(), typed="OLD_USER+OLD_UID")
     add("7.2", rc0(), empty(), typed="AGENT_USER")
     add("7.3", exact(rf"^/Users/{p} /Users/{a}$"))
     add("7.4", nlines(3), lacks(r"Symbolic Link"),
@@ -269,7 +269,7 @@ def make_specs(c: Ctx) -> dict[str, Spec]:
         has(r"^\S+ -rw------- .*rehearsal-agent\.pem$"),
         has(r"^\S+ -rw------- .*rehearsal-reviewer\.pem$"), answers=("admin",))
     add("7.gb", rc0(), empty(), answers=("admin",))
-    add("8.1", rc0(), empty(), typed="OLD_USER")
+    add("8.1", rc0(), empty(), typed="OLD_USER+OLD_UID")
     add("8.2", rc0(), empty(), typed="AGENT_USER")
     add("8.3", rc0(), nlines(5), has(rf"^{a} ALL = \(_rehearsalwrap\)"),
         has(r"parsed OK$"), answers=("admin",))
@@ -283,7 +283,7 @@ def make_specs(c: Ctx) -> dict[str, Spec]:
         has(r"^0$"), answers=("admin", "admin"))
     add("8.6", rc0(), nlines(1), has(r"^secret_run:"), answers=("admin",))
     add("8.gb", rc0(), has(r"parsed OK$"), answers=("admin",))
-    add("9.1", rc0(), empty(), typed="OLD_USER")
+    add("9.1", rc0(), empty(), typed="OLD_USER+OLD_UID")
     add("9.2", rc0(), call(lsof_names), call(lsof_has_names), answers=("admin",))
     add("9.3", rc0(), lacks(r"No such file"),
         has(r"^homebrew\.mxcl\.postgresql@14\.plist\.disabled$"),
@@ -293,24 +293,13 @@ def make_specs(c: Ctx) -> dict[str, Spec]:
         alt(has(rf"^{n}$"), call(lambda o, c: None if o.lines == [c.console_user] else "x"),
             "the runner's console belongs to its own login account, not to the stand-in new "
             "admin account, so the card's check cannot show the stand-in's name"))
-    add("9.5", alt(call(lambda o, c: None if o.lines and o.lines[-1].strip() == "0"
-                        else f"last line {o.lines[-1:]!r}, card: 0"),
-                   call(lambda o, c: small_count(o.lines[-1:] or [""])),
-                   "a few Apple helper programs (cfprefsd, distnoted, lsd, secd, mdworker) were "
-                   "started again by the system within seconds of the kill; the card says a "
-                   "small number means a program restarted itself, and its restart (step 6, "
-                   "not rehearsable here) ends them"),
-        answers=("admin",))
-    add("9.7", rc0(), empty(), typed="OLD_USER")
-    add("9.8", alt(call(lambda o, c: None if o.lines and o.lines[0].strip() == "0"
-                        else f"first line {o.lines[:1]!r}, card: 0"),
-                   call(lambda o, c: small_count(o.lines[:1] or [""])),
-                   "the restart of step 6 is not rehearsable on a runner, so the same few Apple "
-                   "helper programs are still counted"),
-        call(lsof_names), lacks(r"^(postgres|redis-ser|ollama|limactl|com\.docke|claude)"),
+    add("9.5", rc0(), exact(r"^nothing besides Apple helpers$"), answers=("admin",))
+    add("9.7", rc0(), empty(), typed="OLD_USER+OLD_UID")
+    add("9.8", has(r"^nothing besides Apple helpers$"), call(lsof_names),
+        lacks(r"^(postgres|redis-ser|ollama|limactl|com\.docke|claude)"),
         lacks(r":(5432|6379|11434) "), answers=("admin",))
     add("10.2", exact(rf"^{a}$", r"^0$", r"^\s*0$"))
-    add("12.1", rc0(), empty(), typed="OLD_USER")
+    add("12.1", rc0(), empty(), typed="OLD_USER+OLD_UID")
     add("12.2", rc0(), empty(), typed="NEW_USER")
     add("12.3", exact(rf"^/Users/{p} /Users/{n}$"))
     add("12.4", call(controls_check), nlines(7))
@@ -340,6 +329,9 @@ def make_specs(c: Ctx) -> dict[str, Spec]:
                       r"^OK +the installed hooks are in place$"))
     add("20.10", probes_all("REFUSED"))
     add("12.9", exact(r"^0$", r"^0$"))
+    add("12.12", rc0(), exact(r"^card 12 recorded as done$"), answers=("admin",))
+    add("12.gb.i1", rc0(), empty(), answers=("admin",))
+    add("13.4", rc0(), exact(r"^card 13 recorded as done$"), answers=("admin",))
     add_cards_14_to_17(add, c)
     add_card_21(add, c)
     return s
@@ -348,23 +340,29 @@ def make_specs(c: Ctx) -> dict[str, Spec]:
 def add_cards_14_to_17(add: Callable[..., None], c: Ctx) -> None:
     """Specs for the hand-over, the runner cards and the removal of the present account."""
     admin = ("admin",)
-    add("14.1", rc0(), empty(), typed="OLD_USER")
-    add("14.2", rc0(), empty(), typed="AGENT_USER")
-    add("14.3", exact(r"^\d+$"), call(present_uid_check))
-    add("14.4", rc0(), nlines(6),
-        call(lambda o, cc: None if all(ln.startswith(cc.present + ":") for ln in o.lines)
-             else f"a line does not start with the present account's name: {o.lines!r}"))
-    add("14.5", rc0(), has(r"^handed over$"), answers=admin, timeout=1800.0)
-    add("14.6", exact(r"^\s*0$"), answers=admin, timeout=1800.0)
-    add("14.7", call(var_folders_only), answers=admin, timeout=2400.0)
-    add("14.8", rc0(), exact(r"^handed to root$"), answers=admin, timeout=1800.0)
-    add("14.9", rc0(), empty(), answers=admin, timeout=2400.0)
-    add("14.10", alt(has(r"^postgres \(PostgreSQL\) 14"), has(r"^postgres \(PostgreSQL\) \d+"),
+    n = re.escape(c.admin)
+    add("14.2", rc0(), empty(), typed="OLD_USER+OLD_UID+AGENT_USER")
+    add("14.3", rc0(), exact(r"^cards 12 and 13 are recorded as done$"))
+    add("14.4", rc0(), exact(r"^-rw\S+\s+\d+\s+\S+\s+\S+\s+[1-9]\d*\s+.*ownership-before-card-14\.gz$"),
+        answers=admin, timeout=2400.0)
+    add("14.5", call(lambda o, cc: summary_has(o, cc, *HANDOVER_FOLDERS)), answers=())
+    add("14.6", rc0(), exact(r"^handed over; error lines: 0$"), answers=admin, timeout=2400.0)
+    add("14.7", rc0(), exact(r"^write permission for everyone removed$"), answers=admin,
+        timeout=2400.0)
+    add("14.8", rc0(), exact(r"^\s*0 TOTAL$"), answers=admin, timeout=2400.0)
+    add("14.9", rc0(), exact(r"^\s*0 TOTAL$"), answers=admin, timeout=2400.0)
+    add("14.10", rc0(), nlines(6), lacks(r"^WRITABLE"), has(r"^refused   /Applications/Xcode\.app/Contents$"),
+        answers=admin)
+    add("14.11", rc0(), exact(rf"^{n}:admin$", rf"^{n}:admin$", r"^Homebrew is yours to write$",
+                              r"^Homebrew "))
+    add("14.12", alt(has(r"^postgres \(PostgreSQL\) 14"), has(r"^postgres \(PostgreSQL\) \d+"),
                      "the image's Homebrew has no PostgreSQL 14 (a link from the 14 name to a "
                      "newer one stands in), so the version number differs"),
         answers=admin)
-    add("14.11", rc0(), exact(r"^both apps are as their makers signed them$"))
-    add("14.gb", rc0(), has(r"^given back$"), answers=admin, timeout=1800.0)
+    add("14.13", rc0(), exact(r"^both apps are as their makers signed them$"))
+    add("14.14", rc0(), exact(r"^card 14 recorded as done$"), answers=admin)
+    add("14.gb", rc0(), has(r"^given back$"), answers=admin, timeout=2400.0)
+    add("15.1", rc0(), exact(r"^card 14 is recorded as done$"))
     add("15.2", rc0(), empty(), typed="AGENT_USER")
     add("15.3", rc0(), has(r"standin: not run on the host"), call(outer_only), answers=admin)
     add("15.4", rc0(), has(r"standin: not run on the host"), call(outer_only), answers=admin)
@@ -374,26 +372,47 @@ def add_cards_14_to_17(add: Callable[..., None], c: Ctx) -> None:
     add("15.8", rc0(), has(r"^Runner successfully added$"), answers=admin)
     add("15.9", exact(r"^0$"))
     add("15.10", rc0(), has(r"^Run as user: lima$"), has(r"active \(running\)"), answers=admin)
-    add("16.3", rc0(), empty(), typed="OLD_USER")
+    add("15.12", rc0(),
+        alt(has(r"^agent account is logged in$"), has(r"^STOP: the agent account is not logged in$"),
+            "the stand-in agent account has no login session on the runner, so the check prints "
+            "its STOP line, which is the card's answer for a logged-out agent account"),
+        has(r"^ghrunner +Running"), call(outer_only), answers=admin)
+    add("15.13", rc0(), exact(r"^card 15 recorded as done$"), answers=admin)
+    add("15.gb.i1", rc0(), empty(), answers=admin)
+    add("16.1", rc0(), exact(r"^card 15 is recorded as done$"))
+    add("16.3", rc0(), empty(), typed="OLD_USER+OLD_UID")
     add("16.4", rc0(), has(r"^ghrunner +Stopped"), call(outer_only), answers=admin)
-    add("17.1", rc0(), empty(), typed="OLD_USER")
-    add("17.2", rc0(), has(r"^Documents$"), answers=admin)
-    add("17.3", rc0(), has(r"^[0-9.]+[BKMG]\t\./Documents$"), answers=admin)
-    add("17.4", rc0(), empty(), typed="FOLDER")
-    add("17.5", rc0(), exact(r"^copied: Documents$"), answers=admin)
-    add("17.6", rc0(), call(counts_equal), answers=admin)
-    add("17.8", rc0(), exact(r"^256 SHA256:\S+ rehearsal-present-dummy \(ED25519\)$"),
+    add("16.7", rc0(), exact(r"^card 16 recorded as done$"), answers=admin)
+    add("17.1", rc0(), empty(), typed="OLD_USER+OLD_UID")
+    add("17.2", rc0(), exact(r"^cards 9, 14 and 16 are recorded, and the Mac restarted after card 9$"))
+    add("17.3", alt(exact(r"^1$", r"^1$", r"^1$"), exact(r"^1$", r"^0$", r"^0$"),
+                    "the stand-in new admin account was made by script and holds no secure token "
+                    "and no disk-unlock entry, so it prints the card's failing answer `1 0 0`"),
         answers=admin)
-    add("17.9", alt(call(lambda o, cc: None if o.lines and o.lines[-1].strip() == "0"
-                         else f"printed {o.lines[-1:]!r}, card: 0"),
-                    call(lambda o, cc: small_count(o.lines[-1:] or [""])),
-                    "a few Apple helper programs of the present account were started again by "
-                    "the system; the card says a small number that stays the same is fine"))
-    add("17.10", rc0(), empty(), answers=admin, timeout=2400.0)
-    add("17.11", rc0(), empty(), typed="CONFIRM")
-    add("17.12", exact(r"^same name$"))
-    add("17.13", rc0(), has(r"^account deleted$"), answers=admin, timeout=300.0)
-    add("17.14", call(accounts_after_removal), answers=admin)
+    add("17.4", rc0(), has(r"^checked 5 repositories$"), lacks(r"^LOOK"),
+        call(lambda o, cc: None if len([ln for ln in o.lines if ln.startswith("OK  ")]) == 5
+             else f"{len([ln for ln in o.lines if ln.startswith('OK  ')])} OK lines, card: one per "
+                  "repository, 5"))
+    add("17.5", rc0(), has(r"^Documents$"), answers=admin)
+    add("17.6", rc0(), has(r"^[0-9.]+[BKMG]\s+\./Documents$"), answers=admin)
+    add("17.7", rc0(), empty(), typed="FOLDER")
+    add("17.8", rc0(), exact(r"^copied: Documents$"), answers=admin)
+    add("17.9", rc0(), call(counts_equal), answers=admin)
+    add("17.10", rc0(), has(r"/from-present-account/Documents  files: [1-9]\d*  size: \S+$"),
+        has(r"^folders copied: 1$"), timeout=300.0)
+    add("17.12", exact(r"^256 SHA256:\S+ rehearsal-present-dummy \(ED25519\)$"), answers=admin)
+    add("17.13", rc0(), exact(r"^nothing besides Apple helpers$"), answers=admin)
+    add("17.14", rc0(), exact(r"^\s*0 TOTAL$"), answers=admin, timeout=2400.0)
+    add("17.15", rc0(), empty(), typed="CONFIRM")
+    add("17.16", exact(r"^same name$"))
+    add("17.17", rc0(), has(r"^account deleted$"), answers=("admin", "admin"), timeout=300.0)
+    add("17.18", call(accounts_after_removal), answers=admin)
+    add("17.20", rc0(), empty(), typed="AGENT_USER")
+    add("17.21", rc0(),
+        alt(has(r"^agent account is logged in$"), has(r"^STOP: the agent account is not logged in$"),
+            "the stand-in agent account has no login session on the runner, so the check prints "
+            "its STOP line, which is the card's answer for a logged-out agent account"),
+        has(r"^ghrunner +Running"), call(outer_only), answers=admin)
 
 
 def add_card_21(add: Callable[..., None], c: Ctx) -> None:
@@ -406,13 +425,7 @@ def add_card_21(add: Callable[..., None], c: Ctx) -> None:
     add("21.6", rc0(), exact(r"^guardrails installed$"), answers=admin)
     add("21.7", call(rtk_readback))
     add("21.8", rc0(), empty(), typed="AGENT_USER")
-    add("21.9", alt(call(lambda o, cc: None if len(o.lines) == 2 and o.lines[1].strip() == "0"
-                         else f"printed {o.lines!r}, card: the home, then 0"),
-                    call(lambda o, cc: small_count(o.lines[1:2] or [""])),
-                    "a few Apple helper programs were started again by the system after the "
-                    "agent account's programs were ended; the card says a small number that "
-                    "stays the same is fine"),
-        has(r"^/Users/"))
+    add("21.9", rc0(), exact(r"^/Users/", r"^nothing besides Apple helpers$"))
     add("21.10", exact(r"No such file or directory$"), answers=admin)
     add("21.11", rc0(), exact(r"^settings installed$"), answers=admin)
     add("21.12", has(r"^exit 1$"), lacks(r"(?i)unrecognized|usage:"), answers=admin)
@@ -494,6 +507,53 @@ def rtk_readback(o: Outcome, c: Ctx) -> str | None:
     want = [f"{c.expect.get('rtk_sha256', '')}  /usr/local/libexec/rehearsal-hooks/bin/rtk",
             f"root:wheel -rwxr-xr-x {c.expect.get('rtk_size', '')}", "1", "0"]
     return None if o.lines == want else f"printed {o.lines!r}, expected {want!r}"
+
+
+HANDOVER_FOLDERS = ("/opt/homebrew", "/Applications/Xcode.app", "/Applications/Ollama.app",
+                    "/Applications/Slack.app", "/Applications/Google Chrome.app",
+                    "/Library/Frameworks", "/Users/Shared", "/private/var")
+
+
+def own_name_and_number(o: Outcome, c: Ctx) -> str | None:
+    lines = [ln.strip() for ln in o.lines]
+    want = [c.present, c.expect.get("present_uid", "")]
+    return None if lines[-2:] == want else (
+        f"the last two lines are {lines[-2:]!r}, card: the present account's name and number "
+        f"{want!r}")
+
+
+def stopped(word: str = "STOP") -> Check:
+    """The block printed a STOP line and ended with a failure."""
+
+    def check(o: Outcome, c: Ctx) -> str | None:
+        if o.rc == 0:
+            return "exit status 0: the block did not stop"
+        if word not in o.out:
+            return f"no {word} line in {o.lines[:3]!r}"
+        return None
+
+    return check
+
+
+def total_of(o: Outcome) -> int | None:
+    found = re.search(r"^\s*(\d+) TOTAL$", o.out, re.MULTILINE)
+    return int(found.group(1)) if found else None
+
+
+def nonzero_total(o: Outcome, c: Ctx) -> str | None:
+    total = total_of(o)
+    return None if total else f"TOTAL line {total!r}, expected a number above 0 here"
+
+
+def summary_has(o: Outcome, c: Ctx, *folders: str) -> str | None:
+    """The per-folder summary has a line for each of these folders and a TOTAL above 0."""
+    total = total_of(o)
+    if not total:
+        return f"TOTAL line {total!r}, card: a number above 0"
+    missing = [f for f in folders
+               if not re.search(rf"^\s*\d+ {re.escape(f)}$", o.out, re.MULTILINE)]
+    return None if not missing else f"no summary line for {missing!r} in {o.lines[:12]!r}"
+
 
 
 def small_count(lines: list[str]) -> str | None:

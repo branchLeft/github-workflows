@@ -37,7 +37,9 @@ cmd="${1:-}"; shift || true
 map() { local s="${1//\/home\/lima/$VM}"; printf '%s' "$s"; }
 case "$cmd" in
   list)
-    printf 'NAME      STATUS     SSH\n%s  Stopped    -\n' "${1:-}" ;;
+    # the agent account's machine runs (card 15 onward); the present account's is stopped (card 9)
+    case "$(/usr/bin/id -un)" in *agent*) st=Running ;; *) st=Stopped ;; esac
+    printf 'NAME      STATUS     SSH\n%s  %s    -\n' "${1:-}" "$st" ;;
   shell)
     shift
     prog="${1:-}"; shift || true

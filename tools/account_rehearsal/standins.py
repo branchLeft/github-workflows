@@ -9,6 +9,7 @@ import json
 import os
 import re
 import secrets
+import shlex
 import string
 import subprocess
 import sys
@@ -447,9 +448,82 @@ sudo chmod -R g+w "/Applications/Google Chrome.app"
 sudo chown -h {p}:staff /Applications/Claude.app /Applications/Docker.app
 sudo mkdir -p /private/var/folders/zz/rehearsalhash/T
 sudo chown {p} /private/var/folders/zz/rehearsalhash/T
+for app in Slack Zoom; do
+  sudo mkdir -p /Applications/$app.app/Contents/MacOS
+  echo $app | sudo tee /Applications/$app.app/Contents/MacOS/$app >/dev/null
+  sudo chown -R -h {p}:staff /Applications/$app.app
+done
+sudo chmod -R g+w /Applications/Xcode.app
+sudo chmod o+w /Applications/Ollama.app/Contents/MacOS/ollama
+sudo mkdir -p /Library/Frameworks/Rehearsal.framework/Versions/A
+echo framework | sudo tee /Library/Frameworks/Rehearsal.framework/Versions/A/Rehearsal >/dev/null
+sudo ln -s A /Library/Frameworks/Rehearsal.framework/Versions/Current
+sudo chown -R -h {p}:admin /Library/Frameworks/Rehearsal.framework
+sudo install -d -o {p} -g staff -m 777 /Users/Shared/shared-by-present
+echo note | sudo tee /Users/Shared/shared-by-present/note.txt >/dev/null
+sudo chown {p}:staff /Users/Shared/shared-by-present/note.txt
+echo loose | sudo tee /Users/Shared/loose-file.txt >/dev/null
+sudo chown {p}:staff /Users/Shared/loose-file.txt
+sudo chmod 666 /Users/Shared/loose-file.txt
 """
         self.sh("plant what the present account owns outside its home, as on the owner's Mac",
                 script, timeout=1800.0)
+
+    def plant_repos(self) -> None:
+        """Git checkouts in the present account's home, as the card 17 table must find them.
+
+        With the existing `workspace` checkout (no remote) that makes five: `clean` (everything
+        pushed), `dirty` (an uncommitted change), `unpushed` (a commit not pushed), `stash` (a
+        stash). Only `clean` is fine; the table must show the other four, and `heal_repos` makes
+        them fine to show the table can also say all five are OK.
+        """
+        script = """
+export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null
+G="/usr/bin/git -c user.name=rehearsal -c user.email=rehearsal@example.invalid"
+cd "$HOME" && /bin/mkdir -p code remotes
+for n in clean dirty unpushed stash; do
+  ${=G} init -q --bare -b main remotes/$n.git
+  ${=G} clone -q remotes/$n.git code/$n 2>/dev/null
+  ( cd code/$n && print -r -- one > f && ${=G} add f && ${=G} commit -q -m one && ${=G} push -q -u origin main )
+done
+( cd code/dirty && print -r -- two >> f )
+( cd code/unpushed && print -r -- two >> f && ${=G} commit -q -a -m two )
+( cd code/stash && print -r -- two >> f && ${=G} stash -q )
+/bin/ls -d code/* remotes/*
+"""
+        self.sh("plant git checkouts in the present account's home (one fine, three with work only "
+                "here)", script, user=self.ctx.present)
+
+    def heal_repos(self) -> None:
+        script = """
+export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null
+G="/usr/bin/git -c user.name=rehearsal -c user.email=rehearsal@example.invalid"
+cd "$HOME"
+( cd code/dirty && ${=G} commit -q -a -m two && ${=G} push -q )
+( cd code/unpushed && ${=G} push -q )
+( cd code/stash && ${=G} stash drop -q )
+${=G} init -q --bare -b main remotes/workspace.git
+( cd workspace && ${=G} remote add origin "$HOME/remotes/workspace.git" && ${=G} push -q origin main side \
+  && ${=G} branch -q -u origin/main main && ${=G} branch -q -u origin/side side )
+"""
+        self.sh("push the work, drop the stash, give the workspace checkout a remote", script,
+                user=self.ctx.present)
+
+    def fingerprint(self) -> str:
+        """A digest of what an account guard must not change: accounts, owners, marks, homes."""
+        a, p = self.ctx.admin, self.ctx.present
+        script = (
+            "dscl . -list /Users UniqueID | sort; "
+            "stat -f '%Su:%Sg %Sp %N' /Users/* /Users/Shared/* /Applications/*.app /opt/homebrew "
+            "/Library/Frameworks/* 2>&1; "
+            "ls -lA /var/db/rehearsal-cards 2>&1 | awk '{print $1, $3, $4, $9}'; "
+            "find /Applications/Ollama.app /Applications/Xcode.app/Contents -maxdepth 3 "
+            "-exec stat -f '%Su:%Sg %Sp %N' {} + 2>&1; "
+            f"ls -lA /Users/{p} /Users/{a}/Documents 2>&1 | awk '{{print $1, $3, $4, $9}}'")
+        _, out = self.sh("the fingerprint of the state the guards must not change",
+                         f"sudo /bin/zsh -f -c {shlex.quote(script)} | shasum -a 256", check=False,
+                         show=False)
+        return out.split()[0] if out.split() else ""
 
     def stop_background(self) -> None:
         for proc in self.background:

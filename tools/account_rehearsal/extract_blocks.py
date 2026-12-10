@@ -1,10 +1,11 @@
 """Extract the command blocks of the account-move cards into the rehearsal fixture.
 
-Run by hand where the card file is. The card file is never committed; the fixture holds
-only the fenced and inline command text, with stand-in names substituted from a local map
-that is not committed either (it names the real files). Usage:
+Run by the workflow on the committed card files (cards/), so the blocks it rehearses are the
+ones that are posted. The fixture holds only the fenced and inline command text, with stand-in
+names substituted from map.json. FORBIDDEN.txt may be "-" (the owner's real names are checked
+where the card file is written, not in the repository). Usage:
 
-  extract_blocks.py CARDS.md MAP.json FORBIDDEN.txt OUT.json
+  extract_blocks.py CARDS.md MAP.json FORBIDDEN.txt|- OUT.json
 """
 
 from __future__ import annotations
@@ -109,7 +110,8 @@ class Parser:
     def inline_spans(self, card: str, line: str, step: str) -> None:
         count = 0
         for span in SPAN_RX.findall(line):
-            if not span.startswith(("/usr/", "/bin/", "/sbin/")) or re.search(r"\bNAME\b", span):
+            if not span.startswith(("/usr/", "/bin/", "/sbin/", "old_ok ", "agent_ok ", "need ")) \
+                    or re.search(r"\bNAME\b", span):
                 continue
             count += 1
             self.blocks.append(
@@ -130,7 +132,8 @@ def main(argv: list[str]) -> int:
     pairs = [(a, b) for a, b in json.loads(map_path.read_text())]
     parser = Parser(raw.splitlines())
     blocks = parser.run()
-    forbidden = [t.lower() for t in forbid_path.read_text().split() if t]
+    forbidden = [] if str(forbid_path) == "-" else \
+        [t.lower() for t in forbid_path.read_text().split() if t]
     out: list[dict[str, object]] = []
     for b in blocks:
         text = substitute(b.text, pairs)
