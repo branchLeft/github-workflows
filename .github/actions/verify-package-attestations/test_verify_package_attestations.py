@@ -708,6 +708,7 @@ class TheTable(unittest.TestCase):
                     "@branchleft/ghost-platform-provisioning-controller",
                     "@branchleft/ghost-platform-render-core",
                     "@branchleft/ghost-platform-ring-controller",
+                    "@branchleft/ghost-platform-ring-controller-bundle",
                     "@branchleft/ghost-platform-tenant",
                     "@branchleft/hetzner-host",
                     "@branchleft/prettier-config",
@@ -716,6 +717,15 @@ class TheTable(unittest.TestCase):
                 ]
             ),
         )
+
+    def test_the_ring_controller_bundle_is_claimed_by_its_own_signer_and_tag(self) -> None:
+        row = M.table_row_for("branchLeft/ghost-platform", "ring-controller-bundle.yml", "refs/tags/ring-controller-v0.1.2", M.IDENTITIES)
+        self.assertEqual(row.package, "@branchleft/ghost-platform-ring-controller-bundle")
+        self.assertEqual(row.ref_template, "refs/tags/ring-controller-v{version}")
+        self.assertEqual(row.first_attested, M.UNSET)
+        self.assertEqual(row.grandfathered, ())
+        with self.assertRaises(M.Refusal):
+            M.table_row_for("branchLeft/ghost-platform", "ring-controller-bundle.yml", "refs/tags/provisioning-controller-v0.1.0", M.IDENTITIES)
 
     def test_the_provisioning_controller_bundle_is_claimed_by_its_own_signer_and_tag(self) -> None:
         row = M.table_row_for("branchLeft/ghost-platform", "provisioning-controller-bundle.yml", "refs/tags/provisioning-controller-v0.1.0", M.IDENTITIES)
