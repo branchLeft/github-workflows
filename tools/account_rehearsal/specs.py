@@ -357,7 +357,7 @@ def add_cards_14_to_17(add: Callable[..., None], c: Ctx) -> None:
     add("14.5", rc0(), has(r"^handed over$"), answers=admin, timeout=1800.0)
     add("14.6", exact(r"^\s*0$"), answers=admin, timeout=1800.0)
     add("14.7", call(var_folders_only), answers=admin, timeout=2400.0)
-    add("14.8", rc0(), has(r"^temporary folders cleared$"), answers=admin, timeout=600.0)
+    add("14.8", rc0(), exact(r"^handed to root$"), answers=admin, timeout=1800.0)
     add("14.9", rc0(), empty(), answers=admin, timeout=2400.0)
     add("14.10", alt(has(r"^postgres \(PostgreSQL\) 14"), has(r"^postgres \(PostgreSQL\) \d+"),
                      "the image's Homebrew has no PostgreSQL 14 (a link from the 14 name to a "
@@ -437,7 +437,8 @@ def present_uid_check(o: Outcome, c: Ctx) -> str | None:
 
 
 def var_folders_only(o: Outcome, c: Ctx) -> str | None:
-    other = [ln for ln in o.lines if not ln.startswith("/System/Volumes/Data/private/var/folders/")]
+    allowed = ("/System/Volumes/Data/private/var/", "/System/Volumes/Data/Library/Caches/")
+    other = [ln for ln in o.lines if not ln.startswith(allowed)]
     return None if not other else f"the sweep found files the card does not allow for: {other[:8]!r}"
 
 

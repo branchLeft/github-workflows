@@ -1,5 +1,5 @@
 {
- "source_sha256": "792b57c67c42766696eb88260e310fab1ee3a44f383990da13bae610246d627f",
+ "source_sha256": "f24f504b708101ac33d06b115890c782bff18b9f353defba42868405e1cf69c9",
  "fenced": 138,
  "steps": [
   {
@@ -1702,7 +1702,7 @@
    "kind": "step",
    "inline": false,
    "text": "/usr/bin/sudo /usr/bin/find /System/Volumes/Data -xdev -path \"/System/Volumes/Data/Users/$OLD_USER\" -prune -o -user \"$OLD_UID\" -print 2>/dev/null | /usr/bin/head -50",
-   "good": "Good: nothing, or only lines beginning `/System/Volumes/Data/private/var/folders/` (the system's temporary folders for that account). Any other line: STOP and paste it. If there are `var/folders` lines, do step 8; if there is nothing, skip to step 10."
+   "good": "Good: nothing, or only lines beginning `/System/Volumes/Data/private/var/` or `/System/Volumes/Data/Library/Caches/` (folders the system itself made for that account when it logged in: search-index, protection and temporary folders). On a Mac that has been used, expect a handful. Any other line: STOP and paste it. If there are lines, do step 8; if there is nothing, skip to step 10."
   },
   {
    "id": "14.8",
@@ -1711,8 +1711,8 @@
    "tag": "new admin account",
    "kind": "step",
    "inline": false,
-   "text": "/usr/bin/sudo /usr/bin/find /System/Volumes/Data/private/var/folders -mindepth 3 -maxdepth 3 -type d -user \"$OLD_UID\" -exec /bin/rm -rf {} \\; && echo \"temporary folders cleared\"",
-   "good": "Good: `temporary folders cleared`."
+   "text": "/usr/bin/sudo /usr/bin/find /System/Volumes/Data -xdev -path \"/System/Volumes/Data/Users/$OLD_USER\" -prune -o -user \"$OLD_UID\" -exec /usr/sbin/chown -h root:wheel {} + 2>/dev/null; echo \"handed to root\"",
+   "good": "Good: `handed to root`. Step 9 shows whether it worked."
   },
   {
    "id": "14.9",

@@ -296,7 +296,8 @@ ls -la "$HOME" "$HOME/Library/Keychains"
     def signed_apps(self) -> None:
         """Make /Applications/Docker.app and Claude.app stand-ins: links to apps another maker signed."""
         _, listing = self.sh("apps on the image with a maker's team identifier",
-                             "for a in /Applications/*.app; do t=$(/usr/bin/codesign -dv \"$a\" "
+                             "for a in /Applications/*.app; do case \"$a\" in */Xcode*) continue;; "
+                             "esac; t=$(/usr/bin/codesign -dv \"$a\" "
                              "2>&1 | sed -n 's/^TeamIdentifier=//p'); /usr/bin/codesign --verify "
                              "--deep --strict \"$a\" >/dev/null 2>&1 && /usr/bin/codesign "
                              "--verify --deep --strict -R=\"anchor apple generic and certificate "
