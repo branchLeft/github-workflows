@@ -1,6 +1,6 @@
 {
- "source_sha256": "9f410bce7e39129a441f22df53edfbb63b9b7ec92fdcd758a96ce9b1f1ca49ef",
- "fenced": 135,
+ "source_sha256": "792b57c67c42766696eb88260e310fab1ee3a44f383990da13bae610246d627f",
+ "fenced": 138,
  "steps": [
   {
    "card": "1",
@@ -865,6 +865,21 @@
   {
    "card": "21",
    "step": "16",
+   "tag": "new admin account"
+  },
+  {
+   "card": "21",
+   "step": "17",
+   "tag": "new admin account"
+  },
+  {
+   "card": "21",
+   "step": "18",
+   "tag": "new admin account"
+  },
+  {
+   "card": "21",
+   "step": "19",
    "tag": "new admin account"
   }
  ],
@@ -2260,13 +2275,43 @@
    "good": "Good: two lines, each `Operation not permitted` (the first for the settings file, the second for the folder). Anything else, such as a line that says it worked, or only one line: STOP and paste what was printed."
   },
   {
+   "id": "21.17",
+   "card": "21",
+   "step": "17",
+   "tag": "new admin account",
+   "kind": "step",
+   "inline": false,
+   "text": "/usr/bin/sudo /bin/sh -c 'test -d /usr/local/bin || mkdir -p /usr/local/bin; chown root:wheel /usr/local/bin && chmod 755 /usr/local/bin && ln -sfn /usr/local/libexec/rehearsal-hooks/bin/rtk /usr/local/bin/rtk && echo \"link made\"'",
+   "good": "Good: `link made`."
+  },
+  {
+   "id": "21.18",
+   "card": "21",
+   "step": "18",
+   "tag": "new admin account",
+   "kind": "step",
+   "inline": false,
+   "text": "/usr/bin/stat -f '%Su:%Sg %Sp %N' /usr/local/bin /usr/local/bin/rtk",
+   "good": "Good: two lines: `root:wheel drwxr-xr-x /usr/local/bin` and `root:wheel lrwxr-xr-x /usr/local/bin/rtk`. Any other owner or mode (for example a folder owned by your account from an older Homebrew): STOP and reply on the card."
+  },
+  {
+   "id": "21.19",
+   "card": "21",
+   "step": "19",
+   "tag": "new admin account",
+   "kind": "step",
+   "inline": false,
+   "text": "cd /Users/Shared && /usr/bin/sudo -H -u \"$AGENT_USER\" /bin/zsh -l -c 'command -v rtk; /usr/bin/shasum -a 256 \"$(command -v rtk)\"; rtk --version'",
+   "good": "Good: `/usr/local/bin/rtk`, then `408d9c5bcd91430fe17df2f3db8f4a52eecf2f76cf245c1f80681ae65b1d79a1  /usr/local/bin/rtk`, then `rtk 0.44.2`. Any other path first (for example one under `/opt/homebrew`, which is the older copy): STOP and reply on the card. This proves a login shell; it does not prove how a Claude session builds its own search path, which the first agent session checks with `command -v rtk` and posts."
+  },
+  {
    "id": "21.gb",
    "card": "21",
    "step": "gb",
    "tag": "",
    "kind": "goback",
    "inline": false,
-   "text": "/usr/bin/sudo /bin/sh -c 'chflags -R nouchg \"$1/Library/Application Support/rtk\" && rm -rf \"$1/Library/Application Support/rtk\" && rm -f /usr/local/libexec/rehearsal-hooks/bin/rtk' sh \"$AH\"",
+   "text": "/usr/bin/sudo /bin/sh -c 'chflags -R nouchg \"$1/Library/Application Support/rtk\" && rm -rf \"$1/Library/Application Support/rtk\" && rm -f /usr/local/libexec/rehearsal-hooks/bin/rtk /usr/local/bin/rtk' sh \"$AH\"",
    "good": "Good: no error."
   }
  ]

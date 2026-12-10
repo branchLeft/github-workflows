@@ -55,6 +55,7 @@ def run(label: str, argv: list[str], timeout: float, env: dict[str, str]) -> Res
     print(f"::group::{label}: {' '.join(argv)}", flush=True)
     try:
         proc = subprocess.run(argv, capture_output=True, text=True, timeout=timeout, env=env,
+                              stdin=subprocess.DEVNULL,
                               check=False)
         rc, out = proc.returncode, proc.stdout + proc.stderr
     except subprocess.TimeoutExpired as exc:
@@ -84,6 +85,7 @@ def main() -> int:
         ("cpu", ["/usr/sbin/sysctl", "-n", "machdep.cpu.brand_string"]),
         ("os", ["/usr/bin/sw_vers"]),
         ("install lima", ["brew", "install", "lima"]),
+        ("install qemu", ["brew", "install", "qemu"]),
         ("lima version", ["limactl", "--version"]),
     ):
         results.append(run(label, argv, 900.0, env))
@@ -93,6 +95,9 @@ def main() -> int:
         results.append(run(f"start with {vmtype}",
                            ["limactl", "start", "--tty=false", "--timeout=8m", f"--name=probe-{vmtype}",
                             str(path)], 720.0, env))
+        errlog = lima_home / f"probe-{vmtype}" / "ha.stderr.log"
+        results.append(run(f"host agent error log of the {vmtype} machine",
+                           ["/usr/bin/tail", "-n", "12", str(errlog)], 30.0, env))
         results.append(run(f"mounts inside the {vmtype} machine",
                            ["limactl", "shell", f"probe-{vmtype}", "grep", "-c", "-E",
                             "virtiofs|9p|sshfs|fuse", "/proc/mounts"], 120.0, env))

@@ -30,6 +30,12 @@ STANDIN_BIN = "/Users/Shared/standins"
 COMMIT = "0123456789abcdef0123456789abcdef01234567"
 
 
+def self_text(value: bytes | str | None) -> str:
+    if value is None:
+        return ""
+    return value.decode(errors="replace") if isinstance(value, bytes) else value
+
+
 def make_password(length: int = 24) -> str:
     alphabet = string.ascii_letters + string.digits
     return "".join(secrets.choice(alphabet) for _ in range(length))
@@ -51,14 +57,21 @@ class Machine:
             print(f"::add-mask::{secret}", flush=True)
 
     def sh(self, label: str, script: str, user: str | None = None, check: bool = True,
-           show: bool = True) -> tuple[int, str]:
+           show: bool = True, timeout: float = 900.0) -> tuple[int, str]:
         argv = ["/bin/zsh", "-f", "-c", script]
         if user is not None:
             argv = ["sudo", "-n", "-H", "-u", user, "/usr/bin/env", "-i", f"HOME={home(user)}",
                     f"USER={user}", f"PATH={WORK_PATH}", "TERM=dumb", "LANG=en_US.UTF-8",
                     "LC_ALL=en_US.UTF-8", *argv]
-        proc = subprocess.run(argv, stdin=subprocess.DEVNULL, capture_output=True, text=True,
-                              cwd="/", check=False)
+        print(f"[stand-in] {label} (time limit {timeout:.0f} s)", flush=True)
+        try:
+            proc = subprocess.run(argv, stdin=subprocess.DEVNULL, capture_output=True, text=True,
+                                  cwd="/", check=False, timeout=timeout)
+        except subprocess.TimeoutExpired as exc:
+            print(f"::error::stand-in step timed out after {timeout:.0f} s: {label}\n"
+                  f"{self.scrub(self_text(exc.stdout))}\n{self.scrub(self_text(exc.stderr))}",
+                  flush=True)
+            raise SystemExit(f"timed out: {label}") from exc
         out = (proc.stdout + proc.stderr).rstrip()
         for secret in self.ctx.secrets:
             out = out.replace(secret, "<throwaway>")
@@ -230,9 +243,12 @@ ls -la "$HOME" "$HOME/Library/Keychains"
                 "| head -2")
 
     def listen(self, user: str, binary: str, port: int) -> None:
+        # The listener's input is a pipe from `tail -f /dev/null`, which never ends, so it keeps
+        # listening after the process that started it (one step of the workflow) has gone.
         argv = ["sudo", "-n", "-H", "-u", user, "/usr/bin/env", "-i", f"HOME={home(user)}",
-                f"PATH={SAFE_PATH}", f"{STANDIN_BIN}/{binary}", "-k", "-l", "127.0.0.1", str(port)]
-        proc = subprocess.Popen(argv, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL,
+                f"PATH={SAFE_PATH}", "/bin/sh", "-c",
+                f"/usr/bin/tail -f /dev/null | {STANDIN_BIN}/{binary} -k -l 127.0.0.1 {port}"]
+        proc = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                                 stderr=subprocess.DEVNULL, start_new_session=True)
         self.background.append(proc)
 
@@ -432,7 +448,7 @@ sudo mkdir -p /private/var/folders/zz/rehearsalhash/T
 sudo chown {p} /private/var/folders/zz/rehearsalhash/T
 """
         self.sh("plant what the present account owns outside its home, as on the owner's Mac",
-                script)
+                script, timeout=1800.0)
 
     def stop_background(self) -> None:
         for proc in self.background:

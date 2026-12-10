@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import os
 import re
 import shutil
@@ -216,9 +217,9 @@ def probe_labels(block: Block) -> list[str]:
 
 
 # ===================================================================== the scenario
-def scenario(r: Runner) -> None:
+def sec_setup1(r: Runner) -> None:
+    """The stand-in machine, the rules block and card 1."""
     c, m = r.ctx, r.machine
-    m.mask()
     m.facts()
     m.developer_modes()
     m.sudo_rules()
@@ -262,9 +263,12 @@ def scenario(r: Runner) -> None:
     r.gone("1.gb.x", "1", "rehearsal-scratch1", "card 1 go-back: deletes the account and its home")
     r.block("1.6", "present", label="1.6 (typed again after the go-back)", primary=False)
     r.not_rehearsable("1.8")
-    r.terminal("admin")
 
-    # ---- card 2
+
+def sec_2_4(r: Runner) -> None:
+    """Cards 2, 3 and 4."""
+    c, m = r.ctx, r.machine
+    r.terminal("admin")
     r.block("2.1")
     r.block("2.2")
     r.block("2.3")
@@ -291,7 +295,10 @@ def scenario(r: Runner) -> None:
     r.block("4.5", label="4.5 (again after the go-back)", primary=False)
     r.block("4.6", label="4.6 (again after the go-back)", primary=False)
 
-    # ---- card 5
+
+def sec_5_6(r: Runner) -> None:
+    """Cards 5 and 6."""
+    c, m = r.ctx, r.machine
     r.block("5.1")
     r.block("5.2")
     r.block("5.3")
@@ -322,7 +329,10 @@ def scenario(r: Runner) -> None:
            f"after the go-back both homes are 755: {modes6!r}")
     r.block("6.4", label="6.4 (sealed again)", primary=False)
 
-    # ---- card 7
+
+def sec_7(r: Runner) -> None:
+    """Card 7."""
+    c, m = r.ctx, r.machine
     for step in ("7.1", "7.2", "7.3", "7.4", "7.5", "7.6", "7.7", "7.8"):
         r.block(step)
     _, modes = m.sh("modes and owners of what the pipes wrote",
@@ -350,7 +360,10 @@ def scenario(r: Runner) -> None:
     for step in ("7.5", "7.6", "7.7", "7.8", "7.9", "7.10", "7.11", "7.12", "7.13"):
         r.block(step, label=f"{step} (again after the go-back)", primary=False)
 
-    # ---- card 8
+
+def sec_8_9(r: Runner) -> None:
+    """Cards 8 and 9."""
+    c, m = r.ctx, r.machine
     for step in ("8.1", "8.2", "8.3", "8.4", "8.5", "8.6"):
         r.block(step)
     r.block("8.gb", "admin", label="8.gb (the card's go-back)", primary=False)
@@ -374,7 +387,10 @@ def scenario(r: Runner) -> None:
     for step in ("9.7", "9.8"):
         r.block(step)
 
-    # ---- card 10 to 13
+
+def sec_10_13(r: Runner) -> None:
+    """Cards 10 to 13."""
+    c, m = r.ctx, r.machine
     r.not_rehearsable("10.1")
     r.terminal("agent")
     r.block("10.2")
@@ -403,12 +419,19 @@ def scenario(r: Runner) -> None:
     r.block("13.2")
     r.block("13.3")
 
-    # ---- card 19 (the new SSH key), then 20 (guardrails) and 21 (RTK inside them)
+
+def sec_19(r: Runner) -> None:
+    """Card 19, the new SSH key."""
     r.not_rehearsable("19.1")
     r.not_rehearsable("19.2")
     for step in ("19.3", "19.4", "19.5", "19.6"):
         r.block(step)
     r.not_rehearsable("19.7")
+
+
+def sec_20(r: Runner) -> None:
+    """Card 20, the guardrails package."""
+    c, m = r.ctx, r.machine
     r.not_rehearsable("20.1")
     m.package()
     for step in ("20.2", "20.3", "20.4", "20.5", "20.6"):
@@ -417,24 +440,46 @@ def scenario(r: Runner) -> None:
     c.phase = "after20"
     for step in ("20.8", "20.9", "20.10"):
         r.block(step)
+
+
+def sec_21(r: Runner) -> None:
+    """Card 21, RTK."""
     rtk_card(r)
 
-    # ---- cards 14 to 17: the hand-over, the runner, and the removal of the present account
+
+def sec_14(r: Runner) -> None:
+    """Card 14, the hand-over."""
+    m = r.machine
     m.lima_standins()
     m.plant_owned_by_present()
     hand_over(r)
+
+
+def sec_15_16(r: Runner) -> None:
+    """Cards 15 and 16, the runner."""
     runner_cards(r)
+
+
+def sec_17_18(r: Runner) -> None:
+    """Cards 17 and 18, the removal of the present account, and the hazard it must not cause."""
     removal(r)
     uid_reuse(r)
 
-    # ---- the go-backs that were not rehearsed in place, in reverse card order
+
+def sec_gobacks(r: Runner) -> None:
+    """The go-backs that were not rehearsed in place, in reverse card order."""
+    c, m = r.ctx, r.machine
     r.block("21.gb", "admin", primary=False, label="21.gb (the card's go-back)")
     _, left21a = m.sh("what the RTK go-back left in the agent account",
                       f"sudo ls -A {home(c.agent)}/Library/Application\\ Support", check=False)
     _, left21b = m.sh("what the RTK go-back left in the hooks folder",
                       "ls /usr/local/libexec/rehearsal-hooks/bin 2>&1", check=False)
-    r.side("21.x", "21", "rtk" not in left21a.split() and "rtk" not in left21b.split(),
-           f"after the go-back: settings folder holds {left21a!r}, hooks bin holds {left21b!r}")
+    _, left21c = m.sh("what the RTK go-back left in /usr/local/bin",
+                      "ls -l /usr/local/bin/rtk 2>&1", check=False)
+    r.side("21.x", "21", "rtk" not in left21a.split() and "rtk" not in left21b.split()
+           and "No such file" in left21c,
+           f"after the go-back: settings folder holds {left21a!r}, hooks bin holds {left21b!r}, "
+           f"the link: {left21c!r}")
     r.block("20.gb", "admin", primary=False, label="20.gb (the card's go-back)")
     _, left20 = m.sh("what the guardrails go-back left",
                      "ls -ld /usr/local/libexec/rehearsal-hooks /Library/Application\\ Support/"
@@ -743,6 +788,13 @@ def rtk_card(r: Runner) -> None:
     r.block("21.14")
     r.block("21.15")
     r.block("21.16")
+    r.block("21.19", primary=False, label="21.19 (control: before the link exists the proof must "
+            "not print the root-owned path)",
+            spec=Spec((lambda o, cc: None if "/usr/local/bin/rtk" not in o.out
+                       else "the path resolved before the link was made",), ("admin",)))
+    r.block("21.17")
+    r.block("21.18")
+    r.block("21.19")
     rtk_control(r)
 
 
@@ -762,9 +814,10 @@ def rtk_control(r: Runner) -> None:
         (base / "repo").mkdir()
         (base / "Library" / "Application Support" / "rtk" / "config.toml").write_text(cfg)
         env = {"HOME": str(base), "PATH": "/usr/bin:/bin"}
-        subprocess.run(["/usr/bin/git", "init", "-q", str(base / "repo")], check=False, env=env)
+        subprocess.run(["/usr/bin/git", "init", "-q", str(base / "repo")], check=False, env=env,
+                       stdin=subprocess.DEVNULL)
         subprocess.run([rtk, "git", "status"], cwd=base / "repo", env=env, check=False,
-                       capture_output=True, timeout=120)
+                       capture_output=True, timeout=120, stdin=subprocess.DEVNULL)
         names = sorted(p.name for p in (base / "Library" / "Application Support" / "rtk").iterdir())
         results[kind] = "history.db" in names
         print(f"[21.x2] {kind} settings: files in the folder after one run: {names}", flush=True)
@@ -807,16 +860,16 @@ def new_ctx() -> Ctx:
                        "RUNNER_TOKEN": pw["token"]})
 
 
-def summary(r: Runner, fixture: Fixture) -> int:
+def summary(rows: list[Row], fixture: Fixture) -> int:
     lines = ["# Account-move cards rehearsal", "",
              f"card file sha256 `{fixture.source_sha256}`, {fixture.fenced} fenced command blocks",
              "", "| id | card | account | result | detail |", "|---|---|---|---|---|"]
-    for row in r.rows:
+    for row in rows:
         detail = row.detail.replace("|", "\\|").replace("\n", " ")[:400]
         mark = "" if row.primary else " (extra)"
         lines.append(f"| {row.ident}{mark} | {row.card} | {row.account} | {row.verdict} | {detail} |")
     counts: dict[str, dict[str, int]] = {}
-    for row in r.rows:
+    for row in rows:
         if row.primary:
             counts.setdefault(row.card, {}).setdefault(row.verdict, 0)
             counts[row.card][row.verdict] += 1
@@ -830,18 +883,72 @@ def summary(r: Runner, fixture: Fixture) -> int:
     if target:
         with open(target, "a", encoding="utf-8") as handle:
             handle.write(text + "\n")
-    failed = [row for row in r.rows if row.verdict == "FAIL"]
+    failed = [row for row in rows if row.verdict == "FAIL"]
     print(f"\n{len(failed)} failed: {[row.ident for row in failed]}", flush=True)
     return 1 if failed else 0
+
+
+# Each section is one step of the workflow, so a card's result links to its own step. The state
+# (throwaway names and passwords, digests, rows) passes between them through a folder.
+SECTIONS = {
+    "setup1": sec_setup1, "cards2to4": sec_2_4, "cards5to6": sec_5_6, "card7": sec_7,
+    "cards8to9": sec_8_9, "cards10to13": sec_10_13, "card19": sec_19, "card20": sec_20,
+    "card21": sec_21, "card14": sec_14, "cards15to16": sec_15_16, "cards17to18": sec_17_18,
+    "gobacks": sec_gobacks,
+}
+
+
+def state_dir() -> Path:
+    path = Path(os.environ.get("REHEARSAL_STATE", "/private/tmp/rehearsal-state"))
+    path.mkdir(parents=True, exist_ok=True)
+    return path
+
+
+def load_rows(path: Path) -> list[Row]:
+    if not path.exists():
+        return []
+    return [Row(**item) for item in json.loads(path.read_text())]
+
+
+def save_rows(path: Path, rows: list[Row]) -> None:
+    path.write_text(json.dumps([row.__dict__ for row in rows]))
+
+
+def rehearse_section(fixture: Fixture, name: str) -> int:
+    state = state_dir()
+    ctx_path, rows_path = state / "ctx.json", state / "rows.json"
+    ctx = new_ctx() if name == "setup1" else Ctx.from_json(ctx_path.read_text())
+    specs = make_specs(ctx)
+    runner = Runner(fixture, ctx, specs, Machine(ctx))
+    runner.rows = load_rows(rows_path)
+    before = len(runner.rows)
+    runner.machine.mask()
+    code = 0
+    try:
+        SECTIONS[name](runner)
+    except SystemExit as exc:
+        print(f"::error::section {name} stopped: {exc}", flush=True)
+        runner.record(f"section {name}", "0", "FAIL", "-", f"stopped: {exc}")
+        code = 1
+    finally:
+        if name == "gobacks":
+            runner.machine.stop_background()
+        for which in list(runner.terminals):
+            runner.end_terminal(which)
+        ctx_path.write_text(ctx.to_json())
+        ctx_path.chmod(0o600)
+        save_rows(rows_path, runner.rows)
+    failed = [row.ident for row in runner.rows[before:] if row.verdict == "FAIL"]
+    print(f"\nsection {name}: {len(runner.rows) - before} rows, failed: {failed}", flush=True)
+    return 1 if (failed or code) else 0
 
 
 def main(argv: list[str]) -> int:
     mode, fixture_path = argv[1], Path(argv[2])
     fixture = load_fixture(fixture_path)
-    ctx = new_ctx()
-    specs = make_specs(ctx)
     if mode == "check":
-        problems = coverage_problems(fixture, specs)
+        ctx = new_ctx()
+        problems = coverage_problems(fixture, make_specs(ctx))
         for problem in problems:
             print(problem)
         print(f"{len(fixture.blocks)} blocks, {len(fixture.steps)} steps, "
@@ -849,14 +956,11 @@ def main(argv: list[str]) -> int:
         return 1 if problems else 0
     if sys.platform != "darwin":
         raise SystemExit("the rehearsal runs only on a throwaway macOS machine")
-    runner = Runner(fixture, ctx, specs, Machine(ctx))
-    try:
-        scenario(runner)
-    finally:
-        runner.machine.stop_background()
-        for which in list(runner.terminals):
-            runner.end_terminal(which)
-    return summary(runner, fixture)
+    if mode == "section":
+        return rehearse_section(fixture, argv[3])
+    if mode == "summary":
+        return summary(load_rows(state_dir() / "rows.json"), fixture)
+    raise SystemExit(f"unknown mode {mode}")
 
 
 if __name__ == "__main__":

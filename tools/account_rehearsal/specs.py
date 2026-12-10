@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
+import json
 import re
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 
 from model import Outcome
 
@@ -33,6 +34,17 @@ class Ctx:
     @property
     def secrets(self) -> list[str]:
         return list(self.pw.values())
+
+    def to_json(self) -> str:
+        """What the next card's step needs, for the state file between steps (throwaway values)."""
+        data = asdict(self)
+        data.pop("notes")
+        data.pop("good")
+        return json.dumps(data)
+
+    @classmethod
+    def from_json(cls, text: str) -> Ctx:
+        return cls(**json.loads(text))
 
 
 Check = Callable[[Outcome, Ctx], str | None]
@@ -412,6 +424,10 @@ def add_card_21(add: Callable[..., None], c: Ctx) -> None:
     add("21.15", exact(r"^0$"), answers=admin)
     add("21.16", rc0(), exact(r"^Operation not permitted$", r"^Operation not permitted$"), answers=admin)
     add("21.gb", rc0(), empty(), answers=admin)
+    add("21.17", rc0(), exact(r"^link made$"), answers=admin)
+    add("21.18", exact(r"^root:wheel drwxr-xr-x /usr/local/bin$",
+                       r"^root:wheel lrwxr-xr-x /usr/local/bin/rtk$"))
+    add("21.19", call(rtk_path_proof), answers=admin)
 
 
 def present_uid_check(o: Outcome, c: Ctx) -> str | None:
@@ -463,6 +479,13 @@ def rtk_size_digest(o: Outcome, c: Ctx) -> str | None:
                    "card names, so the card's size and digest are replaced by this run's; the "
                    "unchanged card values are shown to be refused by the control row")
     return None if o.lines == want else f"printed {o.lines!r}, expected {want!r}"
+
+
+def rtk_path_proof(o: Outcome, c: Ctx) -> str | None:
+    want = ["/usr/local/bin/rtk", f"{c.expect.get('rtk_sha256', '')}  /usr/local/bin/rtk"]
+    if o.lines[:2] != want or len(o.lines) != 3 or not re.fullmatch(r"rtk \d+\.\d+\.\d+", o.lines[2]):
+        return f"printed {o.lines!r}, expected {want!r} and a version line"
+    return None
 
 
 def rtk_readback(o: Outcome, c: Ctx) -> str | None:

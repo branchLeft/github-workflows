@@ -33,7 +33,7 @@ jobs:
     # organisation (a probe run said "macos-14-arm64-us-default is not supported"), so this is the
     # next major, the oldest on offer.
     runs-on: macos-15
-    timeout-minutes: 240
+    timeout-minutes: 150
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -51,6 +51,7 @@ jobs:
         run: python3 -B tools/account_rehearsal/run.py check "$FIXTURE"
 
       - name: Build RTK from the public source of the version the cards name
+        timeout-minutes: 20
         run: |
           rustc --version
           cargo --version
@@ -63,13 +64,93 @@ jobs:
           stat -f '%z' "$RUNNER_TEMP/rtk-built"
           echo "RTK_BIN=$RUNNER_TEMP/rtk-built" >> "$GITHUB_ENV"
 
-      - name: Rehearse the cards in order
-        run: python3 -B tools/account_rehearsal/run.py rehearse "$FIXTURE"
+      - name: "Setup of the stand-in machine, the rules block and card 1"
+        id: setup1
+        timeout-minutes: 25
+        run: python3 -B tools/account_rehearsal/run.py section "$FIXTURE" setup1
+
+      - name: "Cards 2 to 4"
+        id: cards2to4
+        if: ${{ !cancelled() && steps.setup1.outcome == 'success' }}
+        timeout-minutes: 15
+        run: python3 -B tools/account_rehearsal/run.py section "$FIXTURE" cards2to4
+
+      - name: "Cards 5 and 6"
+        id: cards5to6
+        if: ${{ !cancelled() && steps.setup1.outcome == 'success' }}
+        timeout-minutes: 15
+        run: python3 -B tools/account_rehearsal/run.py section "$FIXTURE" cards5to6
+
+      - name: "Card 7"
+        id: card7
+        if: ${{ !cancelled() && steps.setup1.outcome == 'success' }}
+        timeout-minutes: 15
+        run: python3 -B tools/account_rehearsal/run.py section "$FIXTURE" card7
+
+      - name: "Cards 8 and 9"
+        id: cards8to9
+        if: ${{ !cancelled() && steps.setup1.outcome == 'success' }}
+        timeout-minutes: 15
+        run: python3 -B tools/account_rehearsal/run.py section "$FIXTURE" cards8to9
+
+      - name: "Cards 10 to 13"
+        id: cards10to13
+        if: ${{ !cancelled() && steps.setup1.outcome == 'success' }}
+        timeout-minutes: 25
+        run: python3 -B tools/account_rehearsal/run.py section "$FIXTURE" cards10to13
+
+      - name: "Card 19"
+        id: card19
+        if: ${{ !cancelled() && steps.setup1.outcome == 'success' }}
+        timeout-minutes: 10
+        run: python3 -B tools/account_rehearsal/run.py section "$FIXTURE" card19
+
+      - name: "Card 20"
+        id: card20
+        if: ${{ !cancelled() && steps.setup1.outcome == 'success' }}
+        timeout-minutes: 15
+        run: python3 -B tools/account_rehearsal/run.py section "$FIXTURE" card20
+
+      - name: "Card 21"
+        id: card21
+        if: ${{ !cancelled() && steps.setup1.outcome == 'success' }}
+        timeout-minutes: 25
+        run: python3 -B tools/account_rehearsal/run.py section "$FIXTURE" card21
+
+      - name: "Card 14"
+        id: card14
+        if: ${{ !cancelled() && steps.setup1.outcome == 'success' }}
+        timeout-minutes: 90
+        run: python3 -B tools/account_rehearsal/run.py section "$FIXTURE" card14
+
+      - name: "Cards 15 and 16"
+        id: cards15to16
+        if: ${{ !cancelled() && steps.setup1.outcome == 'success' }}
+        timeout-minutes: 10
+        run: python3 -B tools/account_rehearsal/run.py section "$FIXTURE" cards15to16
+
+      - name: "Cards 17 and 18"
+        id: cards17to18
+        if: ${{ !cancelled() && steps.setup1.outcome == 'success' }}
+        timeout-minutes: 70
+        run: python3 -B tools/account_rehearsal/run.py section "$FIXTURE" cards17to18
+
+      - name: "Go-backs not rehearsed in place"
+        id: gobacks
+        if: ${{ !cancelled() && steps.setup1.outcome == 'success' }}
+        timeout-minutes: 15
+        run: python3 -B tools/account_rehearsal/run.py section "$FIXTURE" gobacks
+
+      - name: "Result of every card step"
+        if: ${{ !cancelled() }}
+        timeout-minutes: 5
+        run: python3 -B tools/account_rehearsal/run.py summary "$FIXTURE"
+
 
   lima-probe:
     if: ${{ github.head_ref == 'agent/4874-account-move-rehearsal' }}
     runs-on: macos-15
-    timeout-minutes: 90
+    timeout-minutes: 30
     # The answer is the result, either way; this job never makes the pull request red.
     continue-on-error: true
     steps:
