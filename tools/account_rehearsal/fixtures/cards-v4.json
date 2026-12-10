@@ -1,5 +1,5 @@
 {
- "source_sha256": "f24f504b708101ac33d06b115890c782bff18b9f353defba42868405e1cf69c9",
+ "source_sha256": "39fac62b3dd06bd79375a814419f6497a97bf19820d77c9d92f9838c51352593",
  "fenced": 138,
  "steps": [
   {
@@ -1682,7 +1682,7 @@
    "kind": "step",
    "inline": false,
    "text": "/usr/bin/sudo /usr/sbin/chown -R -h root:wheel /opt/homebrew /Applications/Xcode.app /Applications/Claude.app /Applications/Docker.app /Applications/Ollama.app \"/Applications/Google Chrome.app\" && echo \"handed over\"",
-   "good": "Good: `handed over` after a few minutes. Any error line first: STOP and paste it."
+   "good": "Good: nothing is printed while it works (up to several minutes on a Mac with a large Homebrew; do not press any key), then `handed over`. Any error line first: STOP and paste it."
   },
   {
    "id": "14.6",
@@ -1702,7 +1702,7 @@
    "kind": "step",
    "inline": false,
    "text": "/usr/bin/sudo /usr/bin/find /System/Volumes/Data -xdev -path \"/System/Volumes/Data/Users/$OLD_USER\" -prune -o -user \"$OLD_UID\" -print 2>/dev/null | /usr/bin/head -50",
-   "good": "Good: nothing, or only lines beginning `/System/Volumes/Data/private/var/` or `/System/Volumes/Data/Library/Caches/` (folders the system itself made for that account when it logged in: search-index, protection and temporary folders). On a Mac that has been used, expect a handful. Any other line: STOP and paste it. If there are lines, do step 8; if there is nothing, skip to step 10."
+   "good": "Good: nothing, or only lines beginning `/System/Volumes/Data/private/var/`, `/System/Volumes/Data/private/tmp/` or `/System/Volumes/Data/Library/Caches/` (files the system or a stopped program made for that account: search-index, protection and temporary folders, and the leftover socket files of a stopped Postgres). On a Mac that has been used, expect a handful. Any other line: STOP and paste it. If there are lines, do step 8; if there is nothing, skip to step 10."
   },
   {
    "id": "14.8",
@@ -1781,7 +1781,7 @@
    "tag": "new admin account",
    "kind": "step",
    "inline": false,
-   "text": "cd /Users/Shared && /usr/bin/sudo -H -u \"$AGENT_USER\" /bin/sh -c '\"$HOME/lima-vm/lima-2.2.1/bin/limactl\" shell ghrunner /bin/bash -c \"grep -c -E \\\"virtiofs|9p|sshfs|fuse\\\" /proc/mounts; ls -d /Users /Volumes /mnt/lima-* 2>&1\"'",
+   "text": "cd /Users/Shared && /usr/bin/sudo -H -u \"$AGENT_USER\" /bin/sh -c '\"$HOME/lima-vm/lima-2.2.1/bin/limactl\" shell ghrunner /bin/bash -c \"grep -c -E \\\" (virtiofs|9p|fuse\\.sshfs) \\\" /proc/mounts; ls -d /Users /Volumes /mnt/lima-* 2>&1\"'",
    "good": "Good: `0`, then `No such file or directory` for `/Users` and for `/Volumes`; a `/mnt/lima-cidata` line is Lima's own start-up disk, which is not shared from the Mac. Any count above 0, or a `/Users` that exists: STOP and reply on the card."
   },
   {

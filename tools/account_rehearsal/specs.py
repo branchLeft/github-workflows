@@ -437,7 +437,8 @@ def present_uid_check(o: Outcome, c: Ctx) -> str | None:
 
 
 def var_folders_only(o: Outcome, c: Ctx) -> str | None:
-    allowed = ("/System/Volumes/Data/private/var/", "/System/Volumes/Data/Library/Caches/")
+    allowed = ("/System/Volumes/Data/private/var/", "/System/Volumes/Data/private/tmp/",
+               "/System/Volumes/Data/Library/Caches/")
     other = [ln for ln in o.lines if not ln.startswith(allowed)]
     return None if not other else f"the sweep found files the card does not allow for: {other[:8]!r}"
 

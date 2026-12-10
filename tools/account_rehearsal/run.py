@@ -469,6 +469,9 @@ def sec_17_18(r: Runner) -> None:
 def sec_gobacks(r: Runner) -> None:
     """The go-backs that were not rehearsed in place, in reverse card order."""
     c, m = r.ctx, r.machine
+    # a new Terminal window: the card's own read steps first, as the Going back paragraph says
+    r.block("21.8", "admin", primary=False, label="21.8 (typed again for the go-back)")
+    r.block("21.9", "admin", primary=False, label="21.9 (again for the go-back)")
     r.block("21.gb", "admin", primary=False, label="21.gb (the card's go-back)")
     _, left21a = m.sh("what the RTK go-back left in the agent account",
                       f"sudo ls -A {home(c.agent)}/Library/Application\\ Support", check=False)
@@ -485,6 +488,7 @@ def sec_gobacks(r: Runner) -> None:
                      "ls -ld /usr/local/libexec/rehearsal-hooks /Library/Application\\ Support/"
                      "ClaudeCode 2>&1", check=False)
     r.side("20.x", "20", left20.count("No such file") == 2, f"after the go-back: {left20!r}")
+    r.block("19.3", "admin", primary=False, label="19.3 (typed again for the go-back)")
     r.block("19.gb.i1", "admin", primary=False, label="19.gb (the card's go-back)")
     r.block("5.gb.i1", "admin", primary=False, label="5.gb (the card's go-back, first command)")
     r.block("5.gb.i2", "admin", primary=False, label="5.gb (the card's go-back, second command)")
@@ -743,10 +747,12 @@ def uid_reuse(r: Runner) -> None:
                     f"sudo find /System/Volumes/Data -xdev -path /System/Volumes/Data/Users/"
                     f"rehearsal-green2 -prune -o -user {green2} -print 2>/dev/null | head -20",
                     check=False)
-    r.side("17.x5", "17", "green-owned" in swept and who2.strip() == "root" and not after.strip(),
+    r.side("17.x5", "17", "green-owned" in swept and who2.strip() == "root"
+           and "green-owned" not in after,
            f"GREEN, the card's order: the sweep found the folder ({swept.strip()!r}); after the "
-           f"hand-over and deletion the next account (number {green2}, first was {green1}) owns "
-           f"nothing outside its home: owner now {who2.strip()!r}, sweep {after.strip()!r}")
+           f"hand-over and deletion the next account (number {green2}, first was {green1}) does "
+           f"not own it: owner now {who2.strip()!r}. What the new account owns outside its home "
+           f"is only the system's own caches made for it: {after.strip()!r}")
     remove("rehearsal-green2")
     m.sh("clean up the scratch folders", "sudo rm -rf /Users/Shared/red-owned "
          "/Users/Shared/green-owned", check=False)

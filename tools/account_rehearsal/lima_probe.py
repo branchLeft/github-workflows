@@ -100,7 +100,7 @@ def main() -> int:
                            ["/usr/bin/tail", "-n", "12", str(errlog)], 30.0, env))
         results.append(run(f"mounts inside the {vmtype} machine",
                            ["limactl", "shell", f"probe-{vmtype}", "grep", "-c", "-E",
-                            "virtiofs|9p|sshfs|fuse", "/proc/mounts"], 120.0, env))
+                            " (virtiofs|9p|fuse\\.sshfs) ", "/proc/mounts"], 120.0, env))
         results.append(run(f"stop the {vmtype} machine",
                            ["limactl", "delete", "--force", f"probe-{vmtype}"], 300.0, env))
     lines = ["## Lima on a hosted macOS runner", "", "| step | exit | seconds | last lines |",
