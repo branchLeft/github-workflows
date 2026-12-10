@@ -4,6 +4,9 @@ The plan step of the ssh-check-hosts action calls `host` for each failed host an
 The plan job calls `previous` before the action, and the apply job calls `skipped` for each host
 whose plan failed. A record holds host labels and task names only. Every problem with an earlier
 record, a missing one included, gives "no repeat flag" and never a failure.
+
+`previous` reads the record of the latest earlier run of the same workflow on the default branch,
+whatever started it: a push, a schedule or a manual run. A run on any other branch is never read.
 """
 
 from __future__ import annotations
@@ -24,6 +27,10 @@ TASK_LIMIT = 120
 NOTE_LIMIT = 200
 RECORD_LIMIT = 65536
 CANDIDATE_RUNS = 10
+# The events whose runs have a plan to compare, and the branch they are read from. The list of runs is
+# asked for by branch alone, so a run of another kind is passed over here, in the code.
+ACCEPTED_EVENTS = ("push", "schedule", "workflow_dispatch")
+DEFAULT_BRANCH = "main"
 GH_TIMEOUT_SECONDS = 60
 REPEAT_NOTE = "repeat: the previous run failed on this task too"
 LABEL = re.compile(r"^host [1-9][0-9]{0,3}$")
@@ -111,18 +118,25 @@ def is_repeat(previous: Hosts, label: str, task: str) -> bool:
     return previous.get(label) == task
 
 
-def find_previous(gh: Gh, repo: str, run_id: str, name: str) -> tuple[str, Hosts]:
-    """The run id and hosts of the latest earlier run's record of this workflow, or ("", {})."""
-    if not (REPO.match(repo) and ID.match(run_id) and NAME.match(name)):
+def find_previous(gh: Gh, repo: str, run_id: str, name: str, branch: str = DEFAULT_BRANCH) -> tuple[str, Hosts]:
+    """The run id and hosts of the latest earlier run's record of this workflow, or ("", {}).
+
+    Only runs of the default branch count: the current run must be on it, the list of runs is asked for
+    by that branch with no filter on the event, and each listed run is held to the branch and to one of
+    ACCEPTED_EVENTS before its record is looked at.
+    """
+    if not (REPO.match(repo) and ID.match(run_id) and NAME.match(name) and BRANCH.match(branch)):
         return "", {}
     try:
         current = json.loads(gh(["api", f"repos/{repo}/actions/runs/{run_id}"]))
-        workflow_id, event, branch = str(current["workflow_id"]), str(current["event"]), str(current["head_branch"])
-        if not (ID.match(workflow_id) and BRANCH.match(branch) and event == "push"):
+        workflow_id, event, head_branch = str(current["workflow_id"]), str(current["event"]), str(current["head_branch"])
+        if not (ID.match(workflow_id) and event in ACCEPTED_EVENTS and head_branch == branch):
             return "", {}
         listing = json.loads(gh(["api", "-X", "GET", f"repos/{repo}/actions/workflows/{workflow_id}/runs",
-                                 "-f", f"event={event}", "-f", f"branch={branch}", "-f", "per_page=30"]))
-        earlier = sorted((int(r["id"]) for r in listing["workflow_runs"] if int(r["id"]) < int(run_id)), reverse=True)
+                                 "-f", f"branch={branch}", "-f", "per_page=30"]))
+        earlier = sorted((int(r["id"]) for r in listing["workflow_runs"]
+                          if int(r["id"]) < int(run_id) and r.get("head_branch") == branch and r.get("event") in ACCEPTED_EVENTS),
+                         reverse=True)
         for candidate in earlier[:CANDIDATE_RUNS]:
             found = json.loads(gh(["api", "-X", "GET", f"repos/{repo}/actions/runs/{candidate}/artifacts",
                                    "-f", f"name={name}", "-f", "per_page=10"]))
@@ -140,7 +154,7 @@ def find_previous(gh: Gh, repo: str, run_id: str, name: str) -> tuple[str, Hosts
 
 
 def command_previous(args: argparse.Namespace, gh: Gh) -> int:
-    run, hosts = find_previous(gh, args.repo, args.run_id, args.name)
+    run, hosts = find_previous(gh, args.repo, args.run_id, args.name, args.branch)
     if run:
         write_record(args.out, hosts)
         print(f"Read the task record of run {run}: {len(hosts)} failed host(s).")
@@ -188,6 +202,7 @@ def build_parser() -> argparse.ArgumentParser:
     previous = commands.add_parser("previous", help="read the latest earlier record of the workflow")
     for option in ("repo", "run-id", "name", "out"):
         previous.add_argument(f"--{option}", required=True)
+    previous.add_argument("--branch", default=DEFAULT_BRANCH, help="the default branch of the repository")
     host = commands.add_parser("host", help="record a failed host's task and print its note")
     host.add_argument("--previous", default="")
     host.add_argument("--record", required=True)

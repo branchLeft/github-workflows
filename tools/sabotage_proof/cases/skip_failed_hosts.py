@@ -73,7 +73,7 @@ CASES: list[Case] = [
         [
             Edit(
                 GATED_APPLY,
-                'if [ "$SKIP_FAILED_HOSTS" != true ]; then\n' + indented('every=""', 12),
+                'if [ "$SKIP_FAILED_HOSTS" != true ] && [ -z "$ONLY_HOSTS" ]; then\n' + indented('every=""', 12),
                 "if false; then\n" + indented('every=""', 12),
             ),
         ],

@@ -19,6 +19,7 @@ from . import (
     log_line,
     pin,
     push,
+    release_trigger,
     rerun_and_gate,
     scan,
     second_hop,
@@ -49,6 +50,7 @@ CASES: list[Case] = [
         host_keys,
         hosts_at_once,
         hop_waves,
+        release_trigger,
     )
     for case in module.CASES
 ]
