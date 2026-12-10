@@ -152,6 +152,14 @@ on:
         type: string
         required: false
         default: ''
+      push-delivery-name:
+        description: >-
+          With the ssh_push_delivery secret, the name the receiver of a pushed
+          host files its value under: letters, digits and dash. Ignored when
+          that secret is empty.
+        type: string
+        required: false
+        default: ''
       push-dry-run-stub:
         description: >-
           With dry-run and ssh_push_hosts, the executable, relative to
@@ -314,6 +322,16 @@ on:
           with the command '<mode> <commit> <push-playbook>' instead of being
           asked to fetch it. Needs push-playbook and a public repository. Empty
           (the default) leaves every host on the pull route.
+        required: false
+      ssh_push_delivery:
+        description: >-
+          Optional: one value the apply job sends each pushed host on standard
+          input, in front of the bundle, under push-delivery-name. 1 to 4096
+          printable ASCII characters with no space; trailing line ends are
+          dropped. Store it as a secret of the deployment environment, under
+          this name. The plan and the drift check never read it. Empty (the
+          default) sends the bundle alone. The host's receiver must understand
+          it before the secret is set.
         required: false
       ssh_check_key:
         description: >-
@@ -1408,6 +1426,8 @@ jobs:
           JUMP2_HOSTS: ${{ secrets.ssh_jump2_hosts }}
           PUSH_HOSTS: ${{ secrets.ssh_push_hosts }}
           PUSH_PLAYBOOK: ${{ inputs.push-playbook }}
+          PUSH_DELIVERY: ${{ secrets.ssh_push_delivery }}
+          PUSH_DELIVERY_NAME: ${{ inputs.push-delivery-name }}
           CONTINUE_PAST_FAILED_APPLY: ${{ inputs.continue-past-failed-apply }}
           FAILED_TASKS: ${{ needs.plan.outputs.failed_tasks }}
           ONLY_HOSTS: ${{ inputs.only-hosts }}
@@ -1423,6 +1443,19 @@ jobs:
           [ -n "$APPLY_HOSTS" ] || fail "The guard published no host to apply."
           [ -n "$SSH_KEY" ] || [ -n "$HOST_KEYS" ] || fail "The ssh_apply_key secret is empty. It is a secret of the deployment environment."
           [ -n "$KNOWN_HOSTS" ] || fail "The ssh_known_hosts secret is empty."
+          # The delivery leaves the environment at once, so no program this step starts
+          # inherits it, and is only ever written by the shell's own printf, so it is in
+          # no argument list and no file of the runner. No message holds it.
+          delivery_value=${PUSH_DELIVERY//$'\r'/}
+          unset PUSH_DELIVERY
+          while [[ "$delivery_value" == *$'\n' ]]; do delivery_value=${delivery_value%$'\n'}; done
+          if [ -n "$delivery_value" ]; then
+            delivery_name_re='^[a-z0-9-]{1,48}$'
+            [[ "$PUSH_DELIVERY_NAME" =~ $delivery_name_re ]] || fail "ssh_push_delivery is set, so push-delivery-name must be 1 to 48 lowercase letters, digits and dashes."
+            delivery_value_re='^[!-~]+$'
+            { (LC_ALL=C; [[ "$delivery_value" =~ $delivery_value_re ]]) && [ "${#delivery_value}" -le 4096 ]; } \
+              || fail "ssh_push_delivery must be 1 to 4096 printable ASCII characters with no space."
+          fi
           # A jump needs a host and a key, or neither. The host goes into an ssh
           # config file, so it is held to the form of a hosts line and to one line:
           # grep judges each line alone and would pass a good line with more after it.
@@ -1702,6 +1735,14 @@ jobs:
             make_bundle "$push_bundle" "$SHA"
           fi
 
+          # What a pushed host reads: the delivery, when there is one, then the bundle.
+          push_input() {
+            if [ -n "$delivery_value" ]; then
+              printf '# branchleft delivery v1 %s %s\n%s\n' "$PUSH_DELIVERY_NAME" "${#delivery_value}" "$delivery_value"
+            fi
+            cat "$push_bundle"
+          }
+
           scan_script="$GITHUB_WORKSPACE/.gw/.github/actions/ssh-check-hosts/host_output_scan.py"
           task_script="$GITHUB_WORKSPACE/.gw/.github/actions/ssh-check-hosts/ssh_task_record.py"
           select_script="$GITHUB_WORKSPACE/.gw/.github/actions/ssh-check-hosts/host_select.py"
@@ -1751,7 +1792,7 @@ jobs:
               identity="$work/id.$(printf '%02d' "$num")"
             fi
             if [ "$route" = push ]; then
-              out=$(ssh_via "$chain" "${HOST_TIMEOUT_MINUTES}m" "$identity" -- "$dest" "apply $SHA $PUSH_PLAYBOOK" < "$push_bundle" 2> "$errfile") || rc=$?
+              out=$(ssh_via "$chain" "${HOST_TIMEOUT_MINUTES}m" "$identity" -- "$dest" "apply $SHA $PUSH_PLAYBOOK" < <(push_input) 2> "$errfile") || rc=$?
             else
               out=$(ssh_via "$chain" "${HOST_TIMEOUT_MINUTES}m" "$identity" -- "$dest" "$SHA" < /dev/null 2> "$errfile") || rc=$?
             fi

@@ -707,6 +707,7 @@ Any failure stops the job before the key is read.
 | `dry-run` | `false` | Replace the SSH call with `dry-run-stub` and never run the apply job. It can only skip an apply, never perform one. |
 | `dry-run-stub` | empty | With `dry-run`, the executable, relative to `working-directory`, that stands in for a host. |
 | `push-playbook` | empty | With `ssh_push_hosts`, the playbook a pushed host's receiver is asked to run: a relative path of letters, digits, dot, underscore, dash and slash, with no `..`. See "Pushed hosts". |
+| `push-delivery-name` | empty | With the `ssh_push_delivery` secret, the name a pushed host's receiver files its value under. |
 | `push-dry-run-stub` | empty | With `dry-run` and `ssh_push_hosts`, the executable, relative to `working-directory`, that stands in for the receiver of a pushed host. It receives the destination, the mode, the commit and the playbook, and the bundle on standard input. |
 | `run-shards-on-delivery` | `true` | `true`: the Molecule shards run on a delivery as on every other run. `false`: they never run on a delivery, lint always runs there, and the gate expects the shard job skipped. Every run that reaches no host runs them either way. See "A delivery without the container tests". |
 | `prepare-command` | empty | A `.py` file of the caller's repository, relative to `working-directory`, that the discover job runs on a delivery as `python3 <file> --before <commit before the push> --sha <pushed commit>`, so the caller's preparation costs no runner of its own. It prints `shards=true` or `shards=false`, `tested=true` or `tested=false` and, optionally, a `directories<<END` block of `role-directories` globs to test instead of the input. With `skip-rerun-after-merge-group`, lint and Molecule are skipped only when it says `shards=false` and `tested=true`; a failed command or an answer without both lines counts as `shards=true` and `tested=false`, so a failure runs more. The checkout then takes the full history. See "The order of the jobs". |
@@ -724,6 +725,7 @@ The workflow has two outputs, `settled_hosts` and `unnamed_changing_hosts`; see 
 | --- | --- | --- |
 | `ssh_hosts` | the plan environment and the deployment environment (the apply reads it too), or the caller | One `user@host` per line. A secret so the job log masks the names; the job summary shows `host 1`, `host 2` in this order. |
 | `ssh_push_hosts` | the caller, optional | The hosts that are sent the commit instead of fetching it, one `user@host` per line, a subset of `ssh_hosts`. Needs `push-playbook`, the jump pair and a public repository. Empty leaves every host on the pull route. See "Pushed hosts". |
+| `ssh_push_delivery` | an environment secret, optional; the caller passes it by this name | One value for the pushed hosts, sent by the apply job only, in front of the bundle. See "Pushed hosts". |
 | `ssh_known_hosts` | the plan environment and the deployment environment, or the caller | The hosts' public keys in `known_hosts` form. Host key checking is on and the global file is not read. |
 | `ssh_check_key` | the plan environment, or the caller | Private key of the plan job. On the host it may run the forced command in check mode only. |
 | `ssh_apply_key` | not passed: an environment secret | Private key of the apply job. It is read because the apply job runs in the environment, so a job that has not passed the approval cannot read it. |
@@ -842,7 +844,17 @@ apply job. The remote command is exactly `<mode> <commit> <playbook>`, where
 `<commit>` is the 40-digit commit id and `<playbook>` is the `push-playbook` input.
 A git bundle of the checked-out commit (`git bundle create FILE HEAD
 refs/remotes/origin/main`, with the whole history) is the standard input. The host fetches nothing and no fetch or pull
-command is ever sent. The receiver answers with one summary line on standard
+command is ever sent.
+
+**A delivery.** When the `ssh_push_delivery` secret is set, the apply job (never
+the plan or the drift check) puts it on standard input in front of the bundle: the
+line `# branchleft delivery v1 <push-delivery-name> <length>`, the value, a line
+end, then the bundle. It is 1 to 4096 printable ASCII characters with no space.
+It is written by the shell's own `printf`, so it is in no argument list and no file
+on the runner. A receiver that does not know the line refuses the whole upload, so
+update the host before setting the secret.
+
+The receiver answers with one summary line on standard
 output, with the same fields as the pull trigger's line and the same exit statuses:
 
 ```text

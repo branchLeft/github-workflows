@@ -103,7 +103,7 @@ CASES: list[Case] = [
             Edit(
                 ACTION,
                 '-- "$dest" "check $SHA $PUSH_PLAYBOOK" < "$push_bundle"',
-                '-- "$dest" "$SHA" < "$push_bundle"',
+                '-- "$dest" "$SHA" < <(push_input)',
             ),
         ],
         [
@@ -118,7 +118,7 @@ CASES: list[Case] = [
             Edit(
                 ACTION,
                 '-- "$dest" "check $SHA $PUSH_PLAYBOOK" < "$push_bundle"',
-                '-- "$dest" "apply $SHA $PUSH_PLAYBOOK" < "$push_bundle"',
+                '-- "$dest" "apply $SHA $PUSH_PLAYBOOK" < <(push_input)',
             ),
         ],
         [PUSH_PLAN("test_the_plan_never_sends_apply_and_every_pushed_host_reads_the_same_bundle_from_its_start")],
@@ -143,8 +143,8 @@ CASES: list[Case] = [
         [
             Edit(
                 GATED_APPLY,
-                '-- "$dest" "apply $SHA $PUSH_PLAYBOOK" < "$push_bundle"',
-                '-- "$dest" "$SHA" < "$push_bundle"',
+                '-- "$dest" "apply $SHA $PUSH_PLAYBOOK" < <(push_input)',
+                '-- "$dest" "$SHA" < <(push_input)',
             ),
         ],
         [PUSH_APPLY("test_a_pushed_host_gets_apply_the_commit_the_playbook_and_a_fresh_whole_bundle_for_each_run")],
@@ -154,8 +154,8 @@ CASES: list[Case] = [
         [
             Edit(
                 GATED_APPLY,
-                '-- "$dest" "apply $SHA $PUSH_PLAYBOOK" < "$push_bundle"',
-                '-- "$dest" "check $SHA $PUSH_PLAYBOOK" < "$push_bundle"',
+                '-- "$dest" "apply $SHA $PUSH_PLAYBOOK" < <(push_input)',
+                '-- "$dest" "check $SHA $PUSH_PLAYBOOK" < <(push_input)',
             ),
         ],
         [PUSH_APPLY("test_a_pushed_host_gets_apply_the_commit_the_playbook_and_a_fresh_whole_bundle_for_each_run")],
@@ -165,11 +165,46 @@ CASES: list[Case] = [
         [
             Edit(
                 GATED_APPLY,
-                '-- "$dest" "apply $SHA $PUSH_PLAYBOOK" < "$push_bundle"',
+                '-- "$dest" "apply $SHA $PUSH_PLAYBOOK" < <(push_input)',
                 '-- "$dest" "apply $SHA $PUSH_PLAYBOOK" < /dev/null',
             ),
         ],
         [PUSH_APPLY("test_a_pushed_host_gets_apply_the_commit_the_playbook_and_a_fresh_whole_bundle_for_each_run")],
+    ),
+    Case(
+        "push: the apply job drops the delivery",
+        [Edit(GATED_APPLY, "printf '# branchleft delivery v1", ": '# branchleft delivery v1")],
+        [
+            PUSH_APPLY(
+                "test_a_delivery_goes_to_the_pushed_host_alone_in_front_of_the_bundle_and_into_no_argument_log_or_file"
+            ),
+        ],
+    ),
+    Case(
+        "push: the apply job frames an empty delivery",
+        [
+            Edit(
+                GATED_APPLY,
+                'push_input() {\n            if [ -n "$delivery_value" ]; then',
+                "push_input() {\n            if true; then",
+            ),
+        ],
+        [PUSH_APPLY("test_an_empty_delivery_sends_the_bundle_alone_whatever_the_name")],
+    ),
+    Case(
+        "push: the apply job sends a delivery of any shape",
+        [
+            Edit(
+                GATED_APPLY,
+                '|| fail "ssh_push_delivery must be 1 to 4096 printable ASCII characters with no space."',
+                "|| true",
+            ),
+        ],
+        [
+            PUSH_APPLY(
+                "test_a_delivery_with_a_space_a_second_line_or_no_name_is_refused_before_any_host_and_never_printed"
+            ),
+        ],
     ),
     Case(
         "push: the bundle drops the history",
