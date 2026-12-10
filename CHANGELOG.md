@@ -1,5 +1,15 @@
 # Changelog
 
+## v1.8.0
+
+### Minor
+
+- ansible-gated-apply.yml takes an optional ssh_push_delivery secret and push-delivery-name input: the apply job sends the value to each pushed host on standard input, in front of the bundle.
+
+### Patch
+
+- `attest-npm-tarball` accepts ghost-platform's `ring-controller-bundle.yml`, which it refused for want of an identity row.
+
 ## v1.7.0
 
 ### Minor
