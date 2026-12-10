@@ -112,12 +112,6 @@ jobs:
         timeout-minutes: 25
         run: python3 -B tools/account_rehearsal/run.py section "$FIXTURE" cards10to13
 
-      - name: "Every block with its typed values empty, and the wrong accounts named"
-        id: guards
-        if: ${{ !cancelled() && steps.setup1.outcome == 'success' }}
-        timeout-minutes: 30
-        run: python3 -B tools/account_rehearsal/run.py section "$FIXTURE" guards
-
       - name: "Card 19"
         id: card19
         if: ${{ !cancelled() && steps.setup1.outcome == 'success' }}
@@ -149,6 +143,12 @@ jobs:
         if: ${{ !cancelled() && steps.setup1.outcome == 'success' }}
         timeout-minutes: 120
         run: python3 -B tools/account_rehearsal/run.py section "$FIXTURE" card14
+
+      - name: "Every block with its typed values empty, and the wrong accounts named"
+        id: guards
+        if: ${{ !cancelled() && steps.setup1.outcome == 'success' }}
+        timeout-minutes: 30
+        run: python3 -B tools/account_rehearsal/run.py section "$FIXTURE" guards
 
       - name: "Cards 15 and 16"
         id: cards15to16

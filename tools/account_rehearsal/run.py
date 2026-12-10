@@ -876,9 +876,33 @@ def try_secure_token(r: Runner) -> bool:
     return "Secure token is ENABLED" in status and f"{c.admin}," in status
 
 
+def probe_token_delete(r: Runner) -> None:
+    """What `sysadminctl -deleteUser` asks for when the account holds a secure token."""
+    c, m = r.ctx, r.machine
+    scratch = "rehearsal-scratch3"
+    m.add_account(scratch, "scratch three", "scratch2", admin=False)
+    m.sh("give the scratch account a secure token",
+         f"sudo sysadminctl -secureTokenOn {scratch} -password {shlex.quote(c.pw['scratch2'])} "
+         f"-adminUser {c.admin} -adminPassword {shlex.quote(c.pw['admin'])} 2>&1; "
+         f"sysadminctl -secureTokenStatus {scratch} 2>&1", check=False)
+    _, first = m.sh("delete it with no administrator named", f"sudo sysadminctl -deleteUser "
+                    f"{scratch} 2>&1; echo rc=$?; dscl . -read /Users/{scratch} UniqueID 2>&1 | "
+                    "head -1", check=False)
+    _, second = m.sh("delete it naming the token-holding administrator and its password",
+                     f"sudo sysadminctl -deleteUser {scratch} -adminUser {c.admin} "
+                     f"-adminPassword {shlex.quote(c.pw['admin'])} 2>&1; echo rc=$?; "
+                     f"dscl . -read /Users/{scratch} UniqueID 2>&1 | head -1", check=False)
+    r.side("17.x6", "17", True, "WHAT THE DELETE ASKS FOR when the account holds a secure token "
+           f"(read on the runner): without an administrator named: {first!r}; naming one with its "
+           f"password: {second!r}", note=True)
+
+
 def removal(r: Runner) -> None:
     """Card 17, with every refusal tried before its working run."""
     c, m = r.ctx, r.machine
+    m.sh("what the tool's own help says about -deleteUser (macOS " + "version in this log)",
+         "sw_vers -productVersion; sysadminctl -help 2>&1 | grep -n -i 'deleteUser\\|adminPassword'",
+         check=False)
     m.plant_repos()
     m.sh("a hidden file and a link in the folder to copy, to count",
          "print -r -- hidden > $HOME/Documents/.hidden-note && ln -sf /etc/hosts "
@@ -965,6 +989,8 @@ def removal(r: Runner) -> None:
     r.side("17.x2", "17", "UniqueID" in still, f"after the refusals the account exists: {still!r}")
     # H2, green: a real secure token if the runner allows it, the card's own tests replaced if not
     granted = try_secure_token(r)
+    if granted:
+        probe_token_delete(r)
     text = r.fixture.blocks["17.17"].text
     if granted:
         r.block("17.3", label="17.3 (the new admin account now holds a secure token)",
