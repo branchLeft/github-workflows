@@ -1,0 +1,134 @@
+name: DO NOT MERGE macOS account-separation rehearsal
+
+# Throwaway rehearsal of an operator runbook on a one-use GitHub-hosted macOS VM.
+# It runs only for the pull request from its own branch, reads no secret, and uses
+# only invented account names and random throwaway values made at run time. The pull
+# request that carries it is never merged and is closed when the rehearsal is done.
+
+on:
+  pull_request:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  rehearse:
+    if: ${{ github.head_ref == 'agent/4874-macos-rehearsal' }}
+    runs-on: macos-15
+    timeout-minutes: 90
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Preflight, and the start-of-run snapshot
+        run: python3 tools/macos_account_rehearsal.py preflight
+
+      - name: Setup, the stand-in owner account, the wrapper and the dummy credentials
+        if: ${{ !cancelled() }}
+        run: python3 tools/macos_account_rehearsal.py setup
+
+      - name: Card 0, the read-only inventory
+        if: ${{ !cancelled() }}
+        run: python3 tools/macos_account_rehearsal.py c0-inventory
+
+      - name: Card 0, the probes file and the red record
+        if: ${{ !cancelled() }}
+        run: python3 tools/macos_account_rehearsal.py c0-probes-red
+
+      - name: Card 1, create the agent account
+        if: ${{ !cancelled() }}
+        run: python3 tools/macos_account_rehearsal.py c1-create
+
+      - name: Card 2, seal the owner's home
+        if: ${{ !cancelled() }}
+        run: python3 tools/macos_account_rehearsal.py c2-seal
+
+      - name: Card 2, the handoff folder and the sealed probes file
+        if: ${{ !cancelled() }}
+        run: python3 tools/macos_account_rehearsal.py c2-handoff
+
+      - name: Card 2, symlink, plant and patch tricks against the folder
+        if: ${{ !cancelled() }}
+        run: python3 tools/macos_account_rehearsal.py c2-tricks
+
+      - name: Card 3, the starting set
+        if: ${{ !cancelled() }}
+        run: python3 tools/macos_account_rehearsal.py c3-copy
+
+      - name: Card 4, what can run in the agent account
+        if: ${{ !cancelled() }}
+        run: python3 tools/macos_account_rehearsal.py c4-agent
+
+      - name: Card 5, re-point the wrapper's sudo rule
+        if: ${{ !cancelled() }}
+        run: python3 tools/macos_account_rehearsal.py c5-sudoers
+
+      - name: Card 5, a rule in another form
+        if: ${{ !cancelled() }}
+        run: python3 tools/macos_account_rehearsal.py c5-sudoers-more
+
+      - name: Card 5, a broken sudoers include
+        if: ${{ !cancelled() }}
+        run: python3 tools/macos_account_rehearsal.py c5-broken-include
+
+      - name: Card 6, retire Claude from the owner's account
+        if: ${{ !cancelled() }}
+        run: python3 tools/macos_account_rehearsal.py c6-retire
+
+      - name: Card 6, stop a LaunchAgent and its autostart
+        if: ${{ !cancelled() }}
+        run: python3 tools/macos_account_rehearsal.py c6-launchctl
+
+      - name: Card 6b, what runs as the owner
+        if: ${{ !cancelled() }}
+        run: python3 tools/macos_account_rehearsal.py c6b-checks
+
+      - name: Card 9, the proof as the agent account (first run)
+        if: ${{ !cancelled() }}
+        run: python3 tools/macos_account_rehearsal.py c9-proof
+
+      - name: Card 9, local services as a way in
+        if: ${{ !cancelled() }}
+        run: python3 tools/macos_account_rehearsal.py c9-services
+
+      - name: Card 7, root-owned guardrails
+        if: ${{ !cancelled() }}
+        run: python3 tools/macos_account_rehearsal.py c7-guardrails
+
+      - name: Card 9, the proof again after card 7
+        if: ${{ !cancelled() }}
+        run: python3 tools/macos_account_rehearsal.py c9-proof-again
+
+      - name: Card 9, red then green for every probe that can be driven
+        if: ${{ !cancelled() }}
+        run: python3 tools/macos_account_rehearsal.py c9-sabotage
+
+      - name: Card 8a and 8d, Keychain and git credential
+        if: ${{ !cancelled() }}
+        run: python3 tools/macos_account_rehearsal.py c8-keychain
+
+      - name: Card 8b and 8d, credential files
+        if: ${{ !cancelled() }}
+        run: python3 tools/macos_account_rehearsal.py c8-files
+
+      - name: Card 8c, the new SSH key and the later sitting
+        if: ${{ !cancelled() }}
+        run: python3 tools/macos_account_rehearsal.py c8-ssh
+
+      - name: Rollback of every card, in reverse order
+        if: ${{ always() }}
+        run: python3 tools/macos_account_rehearsal.py rollback
+
+      - name: The machine is back to its start state
+        if: ${{ always() }}
+        run: python3 tools/macos_account_rehearsal.py final-state
+
+      - name: Summary
+        if: ${{ always() }}
+        run: python3 tools/macos_account_rehearsal.py summary
