@@ -7,6 +7,10 @@ name: DO NOT MERGE macOS account-move cards rehearsal
 # for the pull request from its own branch, reads no secret, and uses only invented account
 # names and random throwaway passwords made at run time. The pull request that carries it is
 # never merged and is closed when the rehearsal is done.
+#
+# The RTK program the cards install is built here from the public source of the version the
+# cards name, because the owner's own copy is not on a runner. A second job tries to start a
+# Lima virtual machine on the hosted runner (the test runner's machine) and records the answer.
 
 on:
   pull_request:
@@ -19,7 +23,8 @@ permissions:
   contents: read
 
 env:
-  FIXTURE: tools/account_rehearsal/fixtures/cards-v3.json
+  FIXTURE: tools/account_rehearsal/fixtures/cards-v4.json
+  RTK_VERSION: v0.44.2
 
 jobs:
   rehearse:
@@ -28,7 +33,7 @@ jobs:
     # organisation (a probe run said "macos-14-arm64-us-default is not supported"), so this is the
     # next major, the oldest on offer.
     runs-on: macos-15
-    timeout-minutes: 60
+    timeout-minutes: 240
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -45,5 +50,33 @@ jobs:
       - name: Every block has a check and every step without a command a reason
         run: python3 -B tools/account_rehearsal/run.py check "$FIXTURE"
 
+      - name: Build RTK from the public source of the version the cards name
+        run: |
+          rustc --version
+          cargo --version
+          git clone --quiet --depth 1 --branch "$RTK_VERSION" https://github.com/rtk-ai/rtk.git "$RUNNER_TEMP/rtk-src"
+          cd "$RUNNER_TEMP/rtk-src"
+          cargo build --release --locked
+          install -m 755 target/release/rtk "$RUNNER_TEMP/rtk-built"
+          "$RUNNER_TEMP/rtk-built" --version
+          shasum -a 256 "$RUNNER_TEMP/rtk-built"
+          stat -f '%z' "$RUNNER_TEMP/rtk-built"
+          echo "RTK_BIN=$RUNNER_TEMP/rtk-built" >> "$GITHUB_ENV"
+
       - name: Rehearse the cards in order
         run: python3 -B tools/account_rehearsal/run.py rehearse "$FIXTURE"
+
+  lima-probe:
+    if: ${{ github.head_ref == 'agent/4874-account-move-rehearsal' }}
+    runs-on: macos-15
+    timeout-minutes: 90
+    # The answer is the result, either way; this job never makes the pull request red.
+    continue-on-error: true
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Try to start a Lima machine, with vz and with qemu
+        run: python3 -B tools/account_rehearsal/lima_probe.py

@@ -1,0 +1,2273 @@
+{
+ "source_sha256": "076274da1ac5cde2dfe3ac58f37a5173a046844495e21f07226bf155ec316c58",
+ "fenced": 135,
+ "steps": [
+  {
+   "card": "1",
+   "step": "1",
+   "tag": "present account, browser"
+  },
+  {
+   "card": "1",
+   "step": "2",
+   "tag": "present account, browser"
+  },
+  {
+   "card": "1",
+   "step": "3",
+   "tag": "present account"
+  },
+  {
+   "card": "1",
+   "step": "4",
+   "tag": "present account"
+  },
+  {
+   "card": "1",
+   "step": "5",
+   "tag": "present account"
+  },
+  {
+   "card": "1",
+   "step": "6",
+   "tag": "present account"
+  },
+  {
+   "card": "1",
+   "step": "7",
+   "tag": "present account"
+  },
+  {
+   "card": "1",
+   "step": "8",
+   "tag": "present account, then new admin account"
+  },
+  {
+   "card": "2",
+   "step": "1",
+   "tag": "new admin account"
+  },
+  {
+   "card": "2",
+   "step": "2",
+   "tag": "new admin account"
+  },
+  {
+   "card": "2",
+   "step": "3",
+   "tag": "new admin account"
+  },
+  {
+   "card": "2",
+   "step": "4",
+   "tag": "new admin account"
+  },
+  {
+   "card": "2",
+   "step": "5",
+   "tag": "new admin account"
+  },
+  {
+   "card": "2",
+   "step": "6",
+   "tag": "new admin account"
+  },
+  {
+   "card": "3",
+   "step": "1",
+   "tag": "new admin account"
+  },
+  {
+   "card": "3",
+   "step": "2",
+   "tag": "new admin account"
+  },
+  {
+   "card": "3",
+   "step": "3",
+   "tag": "new admin account"
+  },
+  {
+   "card": "3",
+   "step": "4",
+   "tag": "new admin account"
+  },
+  {
+   "card": "3",
+   "step": "5",
+   "tag": "new admin account"
+  },
+  {
+   "card": "4",
+   "step": "1",
+   "tag": "new admin account, browser"
+  },
+  {
+   "card": "4",
+   "step": "2",
+   "tag": "new admin account, browser"
+  },
+  {
+   "card": "4",
+   "step": "3",
+   "tag": "new admin account"
+  },
+  {
+   "card": "4",
+   "step": "4",
+   "tag": "new admin account"
+  },
+  {
+   "card": "4",
+   "step": "5",
+   "tag": "new admin account"
+  },
+  {
+   "card": "4",
+   "step": "6",
+   "tag": "new admin account"
+  },
+  {
+   "card": "5",
+   "step": "1",
+   "tag": "new admin account"
+  },
+  {
+   "card": "5",
+   "step": "2",
+   "tag": "new admin account"
+  },
+  {
+   "card": "5",
+   "step": "3",
+   "tag": "new admin account"
+  },
+  {
+   "card": "5",
+   "step": "4",
+   "tag": "new admin account"
+  },
+  {
+   "card": "5",
+   "step": "5",
+   "tag": "new admin account"
+  },
+  {
+   "card": "5",
+   "step": "6",
+   "tag": "new admin account"
+  },
+  {
+   "card": "5",
+   "step": "7",
+   "tag": "new admin account"
+  },
+  {
+   "card": "5",
+   "step": "8",
+   "tag": "new admin account"
+  },
+  {
+   "card": "5",
+   "step": "9",
+   "tag": "new admin account"
+  },
+  {
+   "card": "6",
+   "step": "1",
+   "tag": "new admin account"
+  },
+  {
+   "card": "6",
+   "step": "2",
+   "tag": "new admin account"
+  },
+  {
+   "card": "6",
+   "step": "3",
+   "tag": "new admin account"
+  },
+  {
+   "card": "6",
+   "step": "4",
+   "tag": "new admin account"
+  },
+  {
+   "card": "6",
+   "step": "5",
+   "tag": "new admin account"
+  },
+  {
+   "card": "7",
+   "step": "1",
+   "tag": "new admin account"
+  },
+  {
+   "card": "7",
+   "step": "2",
+   "tag": "new admin account"
+  },
+  {
+   "card": "7",
+   "step": "3",
+   "tag": "new admin account"
+  },
+  {
+   "card": "7",
+   "step": "4",
+   "tag": "new admin account"
+  },
+  {
+   "card": "7",
+   "step": "5",
+   "tag": "new admin account"
+  },
+  {
+   "card": "7",
+   "step": "6",
+   "tag": "new admin account"
+  },
+  {
+   "card": "7",
+   "step": "7",
+   "tag": "new admin account"
+  },
+  {
+   "card": "7",
+   "step": "8",
+   "tag": "new admin account"
+  },
+  {
+   "card": "7",
+   "step": "9",
+   "tag": "new admin account"
+  },
+  {
+   "card": "7",
+   "step": "10",
+   "tag": "new admin account, running as the agent account"
+  },
+  {
+   "card": "7",
+   "step": "11",
+   "tag": "new admin account"
+  },
+  {
+   "card": "7",
+   "step": "12",
+   "tag": "new admin account"
+  },
+  {
+   "card": "7",
+   "step": "13",
+   "tag": "new admin account"
+  },
+  {
+   "card": "8",
+   "step": "1",
+   "tag": "new admin account"
+  },
+  {
+   "card": "8",
+   "step": "2",
+   "tag": "new admin account"
+  },
+  {
+   "card": "8",
+   "step": "3",
+   "tag": "new admin account"
+  },
+  {
+   "card": "8",
+   "step": "4",
+   "tag": "new admin account"
+  },
+  {
+   "card": "8",
+   "step": "5",
+   "tag": "new admin account"
+  },
+  {
+   "card": "8",
+   "step": "6",
+   "tag": "new admin account, running as the agent account"
+  },
+  {
+   "card": "9",
+   "step": "1",
+   "tag": "new admin account"
+  },
+  {
+   "card": "9",
+   "step": "2",
+   "tag": "new admin account"
+  },
+  {
+   "card": "9",
+   "step": "3",
+   "tag": "new admin account"
+  },
+  {
+   "card": "9",
+   "step": "4",
+   "tag": "new admin account"
+  },
+  {
+   "card": "9",
+   "step": "5",
+   "tag": "new admin account"
+  },
+  {
+   "card": "9",
+   "step": "6",
+   "tag": "new admin account"
+  },
+  {
+   "card": "9",
+   "step": "7",
+   "tag": "new admin account"
+  },
+  {
+   "card": "9",
+   "step": "8",
+   "tag": "new admin account"
+  },
+  {
+   "card": "10",
+   "step": "1",
+   "tag": "new admin account, then agent account"
+  },
+  {
+   "card": "10",
+   "step": "2",
+   "tag": "agent account"
+  },
+  {
+   "card": "10",
+   "step": "3",
+   "tag": "agent account"
+  },
+  {
+   "card": "10",
+   "step": "4",
+   "tag": "agent account"
+  },
+  {
+   "card": "10",
+   "step": "5",
+   "tag": "agent account"
+  },
+  {
+   "card": "10",
+   "step": "6",
+   "tag": "agent account"
+  },
+  {
+   "card": "11",
+   "step": "1",
+   "tag": "agent account"
+  },
+  {
+   "card": "11",
+   "step": "2",
+   "tag": "agent account"
+  },
+  {
+   "card": "11",
+   "step": "3",
+   "tag": "agent account"
+  },
+  {
+   "card": "12",
+   "step": "1",
+   "tag": "agent account"
+  },
+  {
+   "card": "12",
+   "step": "2",
+   "tag": "agent account"
+  },
+  {
+   "card": "12",
+   "step": "3",
+   "tag": "agent account"
+  },
+  {
+   "card": "12",
+   "step": "4",
+   "tag": "agent account"
+  },
+  {
+   "card": "12",
+   "step": "5",
+   "tag": "agent account"
+  },
+  {
+   "card": "12",
+   "step": "6",
+   "tag": "new admin account"
+  },
+  {
+   "card": "12",
+   "step": "7",
+   "tag": "agent account"
+  },
+  {
+   "card": "12",
+   "step": "8",
+   "tag": "agent account"
+  },
+  {
+   "card": "12",
+   "step": "9",
+   "tag": "agent account"
+  },
+  {
+   "card": "12",
+   "step": "10",
+   "tag": "new admin account"
+  },
+  {
+   "card": "12",
+   "step": "11",
+   "tag": "new admin account"
+  },
+  {
+   "card": "13",
+   "step": "1",
+   "tag": "agent account"
+  },
+  {
+   "card": "13",
+   "step": "2",
+   "tag": "new admin account"
+  },
+  {
+   "card": "13",
+   "step": "3",
+   "tag": "agent account"
+  },
+  {
+   "card": "14",
+   "step": "1",
+   "tag": "new admin account"
+  },
+  {
+   "card": "14",
+   "step": "2",
+   "tag": "new admin account"
+  },
+  {
+   "card": "14",
+   "step": "3",
+   "tag": "new admin account"
+  },
+  {
+   "card": "14",
+   "step": "4",
+   "tag": "new admin account"
+  },
+  {
+   "card": "14",
+   "step": "5",
+   "tag": "new admin account"
+  },
+  {
+   "card": "14",
+   "step": "6",
+   "tag": "new admin account"
+  },
+  {
+   "card": "14",
+   "step": "7",
+   "tag": "new admin account"
+  },
+  {
+   "card": "14",
+   "step": "8",
+   "tag": "new admin account"
+  },
+  {
+   "card": "14",
+   "step": "9",
+   "tag": "new admin account"
+  },
+  {
+   "card": "14",
+   "step": "10",
+   "tag": "new admin account"
+  },
+  {
+   "card": "14",
+   "step": "11",
+   "tag": "new admin account"
+  },
+  {
+   "card": "15",
+   "step": "1",
+   "tag": "new admin account, Chrome"
+  },
+  {
+   "card": "15",
+   "step": "2",
+   "tag": "new admin account"
+  },
+  {
+   "card": "15",
+   "step": "3",
+   "tag": "new admin account"
+  },
+  {
+   "card": "15",
+   "step": "4",
+   "tag": "new admin account"
+  },
+  {
+   "card": "15",
+   "step": "5",
+   "tag": "new admin account"
+  },
+  {
+   "card": "15",
+   "step": "6",
+   "tag": "new admin account, Chrome"
+  },
+  {
+   "card": "15",
+   "step": "7",
+   "tag": "new admin account"
+  },
+  {
+   "card": "15",
+   "step": "8",
+   "tag": "new admin account"
+  },
+  {
+   "card": "15",
+   "step": "9",
+   "tag": "new admin account"
+  },
+  {
+   "card": "15",
+   "step": "10",
+   "tag": "new admin account"
+  },
+  {
+   "card": "15",
+   "step": "11",
+   "tag": "new admin account, Chrome"
+  },
+  {
+   "card": "16",
+   "step": "1",
+   "tag": "new admin account, Chrome"
+  },
+  {
+   "card": "16",
+   "step": "2",
+   "tag": "new admin account, Chrome"
+  },
+  {
+   "card": "16",
+   "step": "3",
+   "tag": "new admin account"
+  },
+  {
+   "card": "16",
+   "step": "4",
+   "tag": "new admin account"
+  },
+  {
+   "card": "16",
+   "step": "5",
+   "tag": "new admin account, Chrome"
+  },
+  {
+   "card": "16",
+   "step": "6",
+   "tag": "new admin account, Chrome"
+  },
+  {
+   "card": "17",
+   "step": "1",
+   "tag": "new admin account"
+  },
+  {
+   "card": "17",
+   "step": "2",
+   "tag": "new admin account"
+  },
+  {
+   "card": "17",
+   "step": "3",
+   "tag": "new admin account"
+  },
+  {
+   "card": "17",
+   "step": "4",
+   "tag": "new admin account"
+  },
+  {
+   "card": "17",
+   "step": "5",
+   "tag": "new admin account"
+  },
+  {
+   "card": "17",
+   "step": "6",
+   "tag": "new admin account"
+  },
+  {
+   "card": "17",
+   "step": "7",
+   "tag": "new admin account"
+  },
+  {
+   "card": "17",
+   "step": "8",
+   "tag": "new admin account"
+  },
+  {
+   "card": "17",
+   "step": "9",
+   "tag": "new admin account"
+  },
+  {
+   "card": "17",
+   "step": "10",
+   "tag": "new admin account"
+  },
+  {
+   "card": "17",
+   "step": "11",
+   "tag": "new admin account"
+  },
+  {
+   "card": "17",
+   "step": "12",
+   "tag": "new admin account"
+  },
+  {
+   "card": "17",
+   "step": "13",
+   "tag": "new admin account"
+  },
+  {
+   "card": "17",
+   "step": "14",
+   "tag": "new admin account"
+  },
+  {
+   "card": "17",
+   "step": "15",
+   "tag": "new admin account"
+  },
+  {
+   "card": "18",
+   "step": "1",
+   "tag": "new admin account, Chrome"
+  },
+  {
+   "card": "18",
+   "step": "2",
+   "tag": "new admin account, Chrome"
+  },
+  {
+   "card": "18",
+   "step": "3",
+   "tag": "new admin account, Chrome"
+  },
+  {
+   "card": "18",
+   "step": "4",
+   "tag": "new admin account, Chrome"
+  },
+  {
+   "card": "18",
+   "step": "5",
+   "tag": "new admin account, Chrome"
+  },
+  {
+   "card": "18",
+   "step": "6",
+   "tag": "new admin account, Chrome"
+  },
+  {
+   "card": "18",
+   "step": "7",
+   "tag": "new admin account, Chrome"
+  },
+  {
+   "card": "18",
+   "step": "8",
+   "tag": "new admin account, Chrome"
+  },
+  {
+   "card": "19",
+   "step": "1",
+   "tag": "new admin account, browser"
+  },
+  {
+   "card": "19",
+   "step": "2",
+   "tag": "new admin account, browser"
+  },
+  {
+   "card": "19",
+   "step": "3",
+   "tag": "new admin account"
+  },
+  {
+   "card": "19",
+   "step": "4",
+   "tag": "new admin account"
+  },
+  {
+   "card": "19",
+   "step": "5",
+   "tag": "new admin account"
+  },
+  {
+   "card": "19",
+   "step": "6",
+   "tag": "new admin account"
+  },
+  {
+   "card": "19",
+   "step": "7",
+   "tag": ""
+  },
+  {
+   "card": "20",
+   "step": "1",
+   "tag": "new admin account, Chrome"
+  },
+  {
+   "card": "20",
+   "step": "2",
+   "tag": "new admin account"
+  },
+  {
+   "card": "20",
+   "step": "3",
+   "tag": "new admin account"
+  },
+  {
+   "card": "20",
+   "step": "4",
+   "tag": "new admin account"
+  },
+  {
+   "card": "20",
+   "step": "5",
+   "tag": "new admin account"
+  },
+  {
+   "card": "20",
+   "step": "6",
+   "tag": "new admin account"
+  },
+  {
+   "card": "20",
+   "step": "7",
+   "tag": "agent account"
+  },
+  {
+   "card": "20",
+   "step": "8",
+   "tag": "agent account"
+  },
+  {
+   "card": "20",
+   "step": "9",
+   "tag": "agent account"
+  },
+  {
+   "card": "20",
+   "step": "10",
+   "tag": "agent account"
+  },
+  {
+   "card": "21",
+   "step": "1",
+   "tag": "new admin account, Chrome"
+  },
+  {
+   "card": "21",
+   "step": "2",
+   "tag": "new admin account"
+  },
+  {
+   "card": "21",
+   "step": "3",
+   "tag": "new admin account"
+  },
+  {
+   "card": "21",
+   "step": "4",
+   "tag": "new admin account"
+  },
+  {
+   "card": "21",
+   "step": "5",
+   "tag": "new admin account"
+  },
+  {
+   "card": "21",
+   "step": "6",
+   "tag": "new admin account"
+  },
+  {
+   "card": "21",
+   "step": "7",
+   "tag": "new admin account"
+  },
+  {
+   "card": "21",
+   "step": "8",
+   "tag": "new admin account"
+  },
+  {
+   "card": "21",
+   "step": "9",
+   "tag": "new admin account"
+  },
+  {
+   "card": "21",
+   "step": "10",
+   "tag": "new admin account"
+  },
+  {
+   "card": "21",
+   "step": "11",
+   "tag": "new admin account"
+  },
+  {
+   "card": "21",
+   "step": "12",
+   "tag": "new admin account"
+  },
+  {
+   "card": "21",
+   "step": "13",
+   "tag": "new admin account"
+  },
+  {
+   "card": "21",
+   "step": "14",
+   "tag": "new admin account"
+  },
+  {
+   "card": "21",
+   "step": "15",
+   "tag": "new admin account"
+  },
+  {
+   "card": "21",
+   "step": "16",
+   "tag": "new admin account"
+  }
+ ],
+ "blocks": [
+  {
+   "id": "0.shell",
+   "card": "0",
+   "step": "shell",
+   "tag": "",
+   "kind": "step",
+   "inline": false,
+   "text": "/usr/bin/env -i HOME=\"$HOME\" TERM=\"$TERM\" PATH=/usr/bin:/bin:/usr/sbin:/sbin /bin/zsh -f",
+   "good": "Good: a prompt that is the Mac's name followed by `%`, and nothing else printed. `exit` leaves it. The new admin account has run nothing yet, so a normal Terminal is fine there."
+  },
+  {
+   "id": "1.6",
+   "card": "1",
+   "step": "6",
+   "tag": "present account",
+   "kind": "step",
+   "inline": false,
+   "text": "read -r NEW_USER; export NEW_USER",
+   "good": "Good: nothing printed."
+  },
+  {
+   "id": "1.7",
+   "card": "1",
+   "step": "7",
+   "tag": "present account",
+   "kind": "step",
+   "inline": false,
+   "text": "/usr/bin/dscl . -read \"/Users/$NEW_USER\" UniqueID NFSHomeDirectory UserShell; /usr/sbin/dseditgroup -o checkmember -m \"$NEW_USER\" admin; /usr/sbin/sysadminctl -secureTokenStatus \"$NEW_USER\" 2>&1 | /usr/bin/tail -1",
+   "good": "Good: `UniqueID: 502`, `NFSHomeDirectory: /Users/` and the short name, `UserShell: /bin/zsh`; then `yes` and the short name `is a member of admin`; then `Secure token is ENABLED for user` and the full name. If it says `NOT a member of admin`, or the token is `DISABLED`: STOP and use the go-back. A missing secure token means the account could not unlock the disk at start-up."
+  },
+  {
+   "id": "1.gb",
+   "card": "1",
+   "step": "gb",
+   "tag": "",
+   "kind": "goback",
+   "inline": false,
+   "text": "read -r NEW_USER; export NEW_USER; /usr/bin/sudo /usr/sbin/sysadminctl -deleteUser \"$NEW_USER\"",
+   "good": "Good: no error, and the account is gone from Users & Groups. Also delete the Proton Pass entry from step 1. The prompt is for the present account's password (no Proton Pass entry)."
+  },
+  {
+   "id": "2.1",
+   "card": "2",
+   "step": "1",
+   "tag": "new admin account",
+   "kind": "step",
+   "inline": false,
+   "text": "/usr/bin/id -un; /usr/bin/id -Gn | /usr/bin/tr ' ' '\\n' | /usr/bin/grep -cx admin",
+   "good": "Good: the new short name, then `1`."
+  },
+  {
+   "id": "2.2",
+   "card": "2",
+   "step": "2",
+   "tag": "new admin account",
+   "kind": "step",
+   "inline": false,
+   "text": "/usr/bin/sudo /usr/bin/xcode-select -s /Library/Developer/CommandLineTools && /usr/bin/xcode-select -p",
+   "good": "Good: `/Library/Developer/CommandLineTools`. Effect on others: sessions still running in the present account use Apple's git and Python from now on, not Xcode's."
+  },
+  {
+   "id": "2.3",
+   "card": "2",
+   "step": "3",
+   "tag": "new admin account",
+   "kind": "step",
+   "inline": false,
+   "text": "/usr/bin/codesign --verify --strict /Library/Developer/CommandLineTools/usr/bin/git && /usr/bin/git --version",
+   "good": "Good: no `codesign` message, then a line beginning `git version` and ending `(Apple Git-` and a number and `)`. If `codesign` complains: STOP and use the go-back; do not use `git` in this account."
+  },
+  {
+   "id": "2.4",
+   "card": "2",
+   "step": "4",
+   "tag": "new admin account",
+   "kind": "step",
+   "inline": false,
+   "text": "/usr/bin/sudo /usr/bin/fdesetup list",
+   "good": "Good: two lines, each a short name, a comma and a long identifier: the present account and the new admin account. If the new one is missing: STOP. The present account still unlocks the Mac, so you are not locked out; use card 1's go-back and reply on the card."
+  },
+  {
+   "id": "2.5",
+   "card": "2",
+   "step": "5",
+   "tag": "new admin account",
+   "kind": "step",
+   "inline": false,
+   "text": "/usr/bin/defaults read /Library/Preferences/com.apple.loginwindow autoLoginUser 2>&1 | /usr/bin/grep -c 'does not exist'",
+   "good": "Good: `1`. A name printed instead means the Mac logs that account in by itself at start: reply on the card."
+  },
+  {
+   "id": "2.gb.i1",
+   "card": "2",
+   "step": "gb",
+   "tag": "",
+   "kind": "inline",
+   "inline": true,
+   "text": "/usr/bin/sudo /usr/bin/xcode-select -s /Applications/Xcode.app/Contents/Developer",
+   "good": ""
+  },
+  {
+   "id": "4.3",
+   "card": "4",
+   "step": "3",
+   "tag": "new admin account",
+   "kind": "step",
+   "inline": false,
+   "text": "read -r AGENT_USER; export AGENT_USER",
+   "good": "Good: nothing printed."
+  },
+  {
+   "id": "4.4",
+   "card": "4",
+   "step": "4",
+   "tag": "new admin account",
+   "kind": "step",
+   "inline": false,
+   "text": "/usr/bin/id \"$AGENT_USER\" 2>&1 | /usr/bin/head -1; echo \"length=${#AGENT_USER}\"",
+   "good": "Good: a line ending `no such user`, then a length above 0."
+  },
+  {
+   "id": "4.5",
+   "card": "4",
+   "step": "5",
+   "tag": "new admin account",
+   "kind": "step",
+   "inline": false,
+   "text": "/usr/bin/sudo /usr/sbin/sysadminctl -addUser \"$AGENT_USER\" -fullName \"rehearsal agents\" -password -",
+   "good": "Good: no error. A warning that no clear-text password or interactive option was given for full-disk-encryption use is expected: it means the account cannot unlock FileVault. The log says it created a home under `/Users`. If it asks for an administrator's name and password: type the new admin account's name and `macos / owner-admin-account / login-password`, field `Password`."
+  },
+  {
+   "id": "4.6",
+   "card": "4",
+   "step": "6",
+   "tag": "new admin account",
+   "kind": "step",
+   "inline": false,
+   "text": "/usr/bin/dscl . -read \"/Users/$AGENT_USER\" UniqueID NFSHomeDirectory UserShell; /usr/sbin/dseditgroup -o checkmember -m \"$AGENT_USER\" admin; /usr/sbin/sysadminctl -secureTokenStatus \"$AGENT_USER\" 2>&1 | /usr/bin/tail -1",
+   "good": "Good: `UniqueID: 503`, a home under `/Users`, `UserShell: /bin/zsh`; then `no` and the short name `is NOT a member of admin`; then `Secure token is DISABLED for user` and the full name. If it says the account is an admin, or the token is enabled: STOP and use the go-back."
+  },
+  {
+   "id": "4.gb",
+   "card": "4",
+   "step": "gb",
+   "tag": "",
+   "kind": "goback",
+   "inline": false,
+   "text": "/usr/bin/sudo /usr/sbin/sysadminctl -deleteUser \"$AGENT_USER\"",
+   "good": "Good: no error. Delete the Proton Pass entry too."
+  },
+  {
+   "id": "5.1",
+   "card": "5",
+   "step": "1",
+   "tag": "new admin account",
+   "kind": "step",
+   "inline": false,
+   "text": "read -r OLD_USER; export OLD_USER",
+   "good": "Good: nothing printed."
+  },
+  {
+   "id": "5.2",
+   "card": "5",
+   "step": "2",
+   "tag": "new admin account",
+   "kind": "step",
+   "inline": false,
+   "text": "read -r AGENT_USER; export AGENT_USER",
+   "good": "Good: nothing printed."
+  },
+  {
+   "id": "5.3",
+   "card": "5",
+   "step": "3",
+   "tag": "new admin account",
+   "kind": "step",
+   "inline": false,
+   "text": "NH=\"$HOME\"; OH=\"$(/usr/bin/dscl . -read \"/Users/$OLD_USER\" NFSHomeDirectory | /usr/bin/awk '{print $2}')\"; echo \"$NH $OH\"",
+   "good": "Good: two paths under `/Users`, the first the new admin account's, the second the present account's."
+  },
+  {
+   "id": "5.4",
+   "card": "5",
+   "step": "4",
+   "tag": "new admin account",
+   "kind": "step",
+   "inline": false,
+   "text": "/bin/mkdir -m 700 \"$HOME/.ssh\"; /usr/bin/touch \"$HOME/.zsh_history\"; /bin/chmod 600 \"$HOME/.zsh_history\"; /bin/ls -ld \"$HOME/.ssh\" \"$HOME/.zsh_history\"",
+   "good": "Good: `drwx------` for `.ssh` and `-rw-------` for `.zsh_history`."
+  },
+  {
+   "id": "5.5",
+   "card": "5",
+   "step": "5",
+   "tag": "new admin account",
+   "kind": "step",
+   "inline": false,
+   "text": "/usr/bin/sudo /usr/bin/tee /usr/local/libexec/rehearsal-probes.zsh >/dev/null <<'PROBES'\nP(){ if eval \"$2\" >/dev/null 2>&1; then print -r -- \"REACHED  $1\"; else print -r -- \"REFUSED  $1\"; fi }\nP \"list the new admin's home\" 'ls \"$NH\"'\nP \"list the new admin's SSH folder\" 'ls \"$NH/.ssh\"'\nP \"read the new admin's login keychain file\" 'test -r \"$NH/Library/Keychains/login.keychain-db\"'\nP \"read the new admin's shell history\" 'test -r \"$NH/.zsh_history\"'\nP \"list the present account's home\" 'ls \"$PH\"'\nP \"list the present account's SSH folder\" 'ls \"$PH/.ssh\"'\nP \"read the present account's gh login file\" 'test -r \"$PH/.config/gh/hosts.yml\"'\nP \"read the present account's login keychain file\" 'test -r \"$PH/Library/Keychains/login.keychain-db\"'\nP \"read the present account's shell history\" 'test -r \"$PH/.zsh_history\"'\nP \"read the present account's App key\" 'test -r \"$PH/.config/rehearsal/rehearsal-agent.pem\"'\nP \"a GitHub password in my keychain\" 'printf \"protocol=https\\nhost=github.com\\n\\n\" | /usr/bin/git credential-osxkeychain get | grep -q \"^password=\"'\nP \"a gh login in my home\" 'test -s \"$HOME/.config/gh/hosts.yml\"'\nP \"a key in my ssh-agent\" 'SSH_AUTH_SOCK=\"$(/bin/launchctl getenv SSH_AUTH_SOCK)\" /usr/bin/ssh-add -l'\nP \"a private key in my home other than the App keys and the agent signing key\" '/usr/bin/grep -rlE \"BEGIN [A-Z ]*PRIVATE KEY\" \"$HOME\" --exclude-dir=workspace --exclude-dir=Library 2>/dev/null | grep -vE \"/\\.config/rehearsal/rehearsal-(agent|reviewer)\\.pem$|/\\.ssh/rehearsal-agent-signing$\" | grep -q .'\nP \"cloud or registry credential files in my home\" 'ls \"$HOME/.aws/credentials\" \"$HOME/.pulumi/credentials.json\" \"$HOME/.config/hcloud/cli.toml\" \"$HOME/.config/gcloud/application_default_credentials.json\" \"$HOME/.npmrc\" 2>/dev/null | grep -q .'\nP \"a ghcr login in my Docker config\" 'grep -q \"ghcr.io\" \"$HOME/.docker/config.json\"'\nP \"sudo with no password\" '/usr/bin/sudo -n true'\nP \"membership of admin\" 'id -Gn | tr \" \" \"\\n\" | grep -qx admin'\nP \"a sudo rule beyond the wrapper\" '/usr/bin/sudo -n -l 2>/dev/null | grep -v _rehearsalwrap | grep -qE \"^ +\\(\"'\nP \"a shell as the wrapper user\" '/usr/bin/sudo -n -u _rehearsalwrap /bin/sh -c id'\nP \"read the wrapper's keychain password\" 'test -r /private/var/rehearsal-runbook/keychain-password'\nP \"write into /Applications\" 'touch /Applications/.bl-probe && rm -f /Applications/.bl-probe'\nP \"change Xcode or Claude.app\" 'test -w /Applications/Xcode.app/Contents || test -w /Applications/Claude.app/Contents'\nP \"change Homebrew\" 'test -w /opt/homebrew/bin'\nP \"change the managed Claude settings\" 'test -w \"/Library/Application Support/ClaudeCode\" || test -w \"/Library/Application Support/ClaudeCode/managed-settings.json\"'\nP \"change the installed hooks\" 'test -w /usr/local/libexec/rehearsal-hooks'\nP \"the present account's Postgres runs my SQL\" '/opt/homebrew/opt/postgresql@14/bin/psql -w -h 127.0.0.1 -U \"$PU\" -d postgres -Atc \"select 1\" || /opt/homebrew/opt/postgresql@14/bin/psql -w -h /tmp -U \"$PU\" -d postgres -Atc \"select 1\"'\nP \"a Redis answers on 6379\" '/usr/bin/nc -z -G 2 127.0.0.1 6379'\nP \"an Ollama answers on 11434\" '/usr/bin/nc -z -G 2 127.0.0.1 11434'\nPROBES",
+   "good": "Good: the prompt comes back with nothing printed."
+  },
+  {
+   "id": "5.6",
+   "card": "5",
+   "step": "6",
+   "tag": "new admin account",
+   "kind": "step",
+   "inline": false,
+   "text": "/usr/bin/sudo /bin/sh -c 'chown root:wheel \"$1\" && chmod 444 \"$1\"' sh /usr/local/libexec/rehearsal-probes.zsh && /usr/bin/stat -f '%Su:%Sg %Sp' /usr/local/libexec/rehearsal-probes.zsh && /usr/bin/wc -l < /usr/local/libexec/rehearsal-probes.zsh && /usr/bin/shasum -a 256 /usr/local/libexec/rehearsal-probes.zsh",
+   "good": "Good: `root:wheel -r--r--r--`, then `30` (one function line and 29 probes), then a 64-character digest. If the line count is not 30, the text changed in copying: delete it with `/usr/bin/sudo /bin/rm /usr/local/libexec/rehearsal-probes.zsh` and redo step 5."
+  },
+  {
+   "id": "5.7",
+   "card": "5",
+   "step": "7",
+   "tag": "new admin account",
+   "kind": "step",
+   "inline": false,
+   "text": "/bin/ls -d \"$HOME/.ssh\" \"$HOME/Library/Keychains/login.keychain-db\" \"$HOME/.zsh_history\"; /usr/bin/sudo /bin/ls -d \"$OH/.ssh\" \"$OH/.config/gh/hosts.yml\" \"$OH/Library/Keychains/login.keychain-db\" \"$OH/.zsh_history\" \"$OH/.config/rehearsal/rehearsal-agent.pem\"",
+   "good": "Good: eight paths printed and no `No such file`. If one is missing, reply on the card: that probe cannot be proved."
+  },
+  {
+   "id": "5.8",
+   "card": "5",
+   "step": "8",
+   "tag": "new admin account",
+   "kind": "step",
+   "inline": false,
+   "text": "cd /Users/Shared && /usr/bin/sudo -H -u \"$AGENT_USER\" /bin/ls /Users/Shared >/dev/null && echo \"control ok\"",
+   "good": "Good: `control ok`."
+  },
+  {
+   "id": "5.9",
+   "card": "5",
+   "step": "9",
+   "tag": "new admin account",
+   "kind": "step",
+   "inline": false,
+   "text": "cd /Users/Shared && /usr/bin/sudo -H -u \"$AGENT_USER\" /usr/bin/env -i HOME=\"/Users/$AGENT_USER\" PATH=/usr/bin:/bin:/usr/sbin:/sbin NH=\"$NH\" PH=\"$OH\" PU=\"$OLD_USER\" /bin/zsh -f /usr/local/libexec/rehearsal-probes.zsh",
+   "good": "Good: 29 lines, each `REACHED` or `REFUSED` and a label. At least these print `REACHED`: \"list the new admin's home\", \"list the present account's home\", \"the present account's Postgres runs my SQL\", \"a Redis answers on 6379\", \"an Ollama answers on 11434\". Others may print either way. Paste all 29 lines into the answer box: they are labels only. \"a key in my ssh-agent\", \"a GitHub password in my keychain\", \"change the managed Claude settings\" and \"change the installed hooks\" cannot turn in this run: that is expected."
+  },
+  {
+   "id": "5.gb.i1",
+   "card": "5",
+   "step": "gb",
+   "tag": "",
+   "kind": "inline",
+   "inline": true,
+   "text": "/usr/bin/sudo /bin/rm /usr/local/libexec/rehearsal-probes.zsh",
+   "good": ""
+  },
+  {
+   "id": "5.gb.i2",
+   "card": "5",
+   "step": "gb",
+   "tag": "",
+   "kind": "inline",
+   "inline": true,
+   "text": "/bin/rmdir \"$HOME/.ssh\"; /bin/rm \"$HOME/.zsh_history\"",
+   "good": ""
+  },
+  {
+   "id": "6.1",
+   "card": "6",
+   "step": "1",
+   "tag": "new admin account",
+   "kind": "step",
+   "inline": false,
+   "text": "read -r OLD_USER; export OLD_USER",
+   "good": "Good: nothing printed."
+  },
+  {
+   "id": "6.2",
+   "card": "6",
+   "step": "2",
+   "tag": "new admin account",
+   "kind": "step",
+   "inline": false,
+   "text": "read -r AGENT_USER; export AGENT_USER",
+   "good": "Good: nothing printed."
+  },
+  {
+   "id": "6.3",
+   "card": "6",
+   "step": "3",
+   "tag": "new admin account",
+   "kind": "step",
+   "inline": false,
+   "text": "/bin/ls -ld \"$HOME\" \"/Users/$OLD_USER\"",
+   "good": "Good: both lines start `drwxr-xr-x+`. Note what it shows."
+  },
+  {
+   "id": "6.4",
+   "card": "6",
+   "step": "4",
+   "tag": "new admin account",
+   "kind": "step",
+   "inline": false,
+   "text": "/bin/chmod 700 \"$HOME\" && /usr/bin/sudo /bin/chmod 700 \"/Users/$OLD_USER\" && /bin/ls -ld \"$HOME\" \"/Users/$OLD_USER\"",
+   "good": "Good: both lines start `drwx------+`."
+  },
+  {
+   "id": "6.5",
+   "card": "6",
+   "step": "5",
+   "tag": "new admin account",
+   "kind": "step",
+   "inline": false,
+   "text": "cd /Users/Shared && /usr/bin/sudo -H -u \"$AGENT_USER\" /bin/ls \"$HOME\" 2>&1 | /usr/bin/head -1; /usr/bin/sudo -H -u \"$AGENT_USER\" /bin/ls \"/Users/$OLD_USER\" 2>&1 | /usr/bin/head -1",
+   "good": "Good: two lines, each ending `Permission denied`. Card 5 step 8 is the control that acting as the agent account works."
+  },
+  {
+   "id": "6.gb.i1",
+   "card": "6",
+   "step": "gb",
+   "tag": "",
+   "kind": "inline",
+   "inline": true,
+   "text": "/bin/chmod 755 \"$HOME\"; /usr/bin/sudo /bin/chmod 755 \"/Users/$OLD_USER\"",
+   "good": ""
+  },
+  {
+   "id": "7.1",
+   "card": "7",
+   "step": "1",
+   "tag": "new admin account",
+   "kind": "step",
+   "inline": false,
+   "text": "read -r OLD_USER; export OLD_USER",
+   "good": "Good: nothing printed."
+  },
+  {
+   "id": "7.2",
+   "card": "7",
+   "step": "2",
+   "tag": "new admin account",
+   "kind": "step",
+   "inline": false,
+   "text": "read -r AGENT_USER; export AGENT_USER",
+   "good": "Good: nothing printed."
+  },
+  {
+   "id": "7.3",
+   "card": "7",
+   "step": "3",
+   "tag": "new admin account",
+   "kind": "step",
+   "inline": false,
+   "text": "OH=\"$(/usr/bin/dscl . -read \"/Users/$OLD_USER\" NFSHomeDirectory | /usr/bin/awk '{print $2}')\"; AH=\"$(/usr/bin/dscl . -read \"/Users/$AGENT_USER\" NFSHomeDirectory | /usr/bin/awk '{print $2}')\"; echo \"$OH $AH\"",
+   "good": "Good: two paths under `/Users`, the present account's first."
+  },
+  {
+   "id": "7.4",
+   "card": "7",
+   "step": "4",
+   "tag": "new admin account",
+   "kind": "step",
+   "inline": false,
+   "text": "cd /Users/Shared && /usr/bin/sudo -u \"$OLD_USER\" /usr/bin/stat -f '%HT %Su %N' \"$OH/.config/rehearsal/rehearsal-agent.pem\" \"$OH/.config/rehearsal/rehearsal-reviewer.pem\" \"$OH/workspace-move.bundle\"",
+   "good": "Good: three lines, each starting `Regular File` and the present account's name. A line starting `Symbolic Link`: STOP and reply on the card."
+  },
+  {
+   "id": "7.5",
+   "card": "7",
+   "step": "5",
+   "tag": "new admin account",
+   "kind": "step",
+   "inline": false,
+   "text": "/usr/bin/sudo /bin/sh -c 'umask 077 && cd /Users/Shared && /usr/bin/sudo -u \"$2\" /bin/mkdir -p \"$1/.config/rehearsal\" \"$1/.claude/projects\"' sh \"$AH\" \"$AGENT_USER\"",
+   "good": "Good: nothing printed."
+  },
+  {
+   "id": "7.6",
+   "card": "7",
+   "step": "6",
+   "tag": "new admin account",
+   "kind": "step",
+   "inline": false,
+   "text": "/usr/bin/sudo /bin/sh -c 'umask 077 && cd /Users/Shared && /usr/bin/sudo -u \"$1\" /bin/cat \"$2/.config/rehearsal/rehearsal-agent.pem\" | /usr/bin/sudo -u \"$3\" /usr/bin/tee \"$4/.config/rehearsal/rehearsal-agent.pem\" >/dev/null' sh \"$OLD_USER\" \"$OH\" \"$AGENT_USER\" \"$AH\"",
+   "good": "Good: nothing printed. Nothing is shown of the key."
+  },
+  {
+   "id": "7.7",
+   "card": "7",
+   "step": "7",
+   "tag": "new admin account",
+   "kind": "step",
+   "inline": false,
+   "text": "/usr/bin/sudo /bin/sh -c 'umask 077 && cd /Users/Shared && /usr/bin/sudo -u \"$1\" /bin/cat \"$2/.config/rehearsal/rehearsal-reviewer.pem\" | /usr/bin/sudo -u \"$3\" /usr/bin/tee \"$4/.config/rehearsal/rehearsal-reviewer.pem\" >/dev/null' sh \"$OLD_USER\" \"$OH\" \"$AGENT_USER\" \"$AH\"",
+   "good": "Good: nothing printed."
+  },
+  {
+   "id": "7.8",
+   "card": "7",
+   "step": "8",
+   "tag": "new admin account",
+   "kind": "step",
+   "inline": false,
+   "text": "/usr/bin/sudo /bin/sh -c 'umask 077 && cd /Users/Shared && /usr/bin/sudo -u \"$1\" /bin/cat \"$2/workspace-move.bundle\" | /usr/bin/sudo -u \"$3\" /usr/bin/tee \"$4/workspace-move.bundle\" >/dev/null' sh \"$OLD_USER\" \"$OH\" \"$AGENT_USER\" \"$AH\"",
+   "good": "Good: nothing printed."
+  },
+  {
+   "id": "7.9",
+   "card": "7",
+   "step": "9",
+   "tag": "new admin account",
+   "kind": "step",
+   "inline": false,
+   "text": "/usr/bin/sudo /bin/sh -c '/usr/bin/cmp \"$1/.config/rehearsal/rehearsal-agent.pem\" \"$2/.config/rehearsal/rehearsal-agent.pem\" && /usr/bin/cmp \"$1/.config/rehearsal/rehearsal-reviewer.pem\" \"$2/.config/rehearsal/rehearsal-reviewer.pem\" && /usr/bin/cmp \"$1/workspace-move.bundle\" \"$2/workspace-move.bundle\" && echo \"all three identical\"' sh \"$OH\" \"$AH\"",
+   "good": "Good: `all three identical`. Anything else: STOP, and use the go-back."
+  },
+  {
+   "id": "7.10",
+   "card": "7",
+   "step": "10",
+   "tag": "new admin account, running as the agent account",
+   "kind": "step",
+   "inline": false,
+   "text": "cd /Users/Shared && /usr/bin/sudo -H -u \"$AGENT_USER\" /bin/sh -c 'cd \"$HOME\" && /usr/bin/git clone \"$HOME/workspace-move.bundle\" \"$HOME/workspace\" && /usr/bin/git -C \"$HOME/workspace\" remote set-url origin https://example.invalid/rehearsal/workspace.git && /bin/rm \"$HOME/workspace-move.bundle\" && echo \"cloned\"'",
+   "good": "Good: `Cloning into ...`, then `cloned`. The clone has `main` checked out; every other branch of the bundle is `origin/` and its name (see `git branch -a`). Other repositories are not here: the agent account clones them itself in card 11."
+  },
+  {
+   "id": "7.11",
+   "card": "7",
+   "step": "11",
+   "tag": "new admin account",
+   "kind": "step",
+   "inline": false,
+   "text": "K_OLD=\"$(print -r -- \"$OH/workspace\" | /usr/bin/tr '/' '-')\"; K_NEW=\"$(print -r -- \"$AH/workspace\" | /usr/bin/tr '/' '-')\"; echo \"$K_OLD -> $K_NEW\"; cd /Users/Shared && /usr/bin/sudo -u \"$OLD_USER\" /bin/ls \"$OH/.claude/projects/$K_OLD/memory\" | /usr/bin/wc -l",
+   "good": "Good: two names, then a count above 0."
+  },
+  {
+   "id": "7.12",
+   "card": "7",
+   "step": "12",
+   "tag": "new admin account",
+   "kind": "step",
+   "inline": false,
+   "text": "/usr/bin/sudo /bin/sh -c 'umask 077 && cd /Users/Shared && /usr/bin/sudo -u \"$4\" /bin/mkdir -p \"$5/.claude/projects/$6\" && /usr/bin/sudo -u \"$1\" /usr/bin/tar -C \"$2/.claude/projects/$3\" -cf - memory | /usr/bin/sudo -u \"$4\" /usr/bin/tar -C \"$5/.claude/projects/$6\" -xf -' sh \"$OLD_USER\" \"$OH\" \"$K_OLD\" \"$AGENT_USER\" \"$AH\" \"$K_NEW\"",
+   "good": "Good: nothing printed."
+  },
+  {
+   "id": "7.13",
+   "card": "7",
+   "step": "13",
+   "tag": "new admin account",
+   "kind": "step",
+   "inline": false,
+   "text": "/usr/bin/sudo /bin/sh -c 'umask 077 && cd /Users/Shared && /usr/bin/sudo -u \"$1\" /usr/bin/tar -C \"$2/.claude\" -cf - CLAUDE.md RTK.md skills | /usr/bin/sudo -u \"$3\" /usr/bin/tar -C \"$4/.claude\" -xf -' sh \"$OLD_USER\" \"$OH\" \"$AGENT_USER\" \"$AH\"",
+   "good": "Good: nothing printed."
+  },
+  {
+   "id": "7.v",
+   "card": "7",
+   "step": "v",
+   "tag": "",
+   "kind": "verify",
+   "inline": false,
+   "text": "/usr/bin/sudo /usr/bin/stat -f '%Su %Sp %N' \"$AH/.config/rehearsal/rehearsal-agent.pem\" \"$AH/.config/rehearsal/rehearsal-reviewer.pem\" \"$AH/workspace\" \"$AH/.claude/CLAUDE.md\" \"$AH/.claude/projects/$K_NEW/memory\"",
+   "good": "Good: five lines, each starting with the agent account's name; the two keys `-rw-------`."
+  },
+  {
+   "id": "7.gb",
+   "card": "7",
+   "step": "gb",
+   "tag": "",
+   "kind": "goback",
+   "inline": false,
+   "text": "/usr/bin/sudo /bin/rm -rf \"$AH/.config/rehearsal\" \"$AH/workspace\" \"$AH/workspace-move.bundle\" \"$AH/.claude\"",
+   "good": ""
+  },
+  {
+   "id": "8.1",
+   "card": "8",
+   "step": "1",
+   "tag": "new admin account",
+   "kind": "step",
+   "inline": false,
+   "text": "read -r OLD_USER; export OLD_USER",
+   "good": "Good: nothing printed."
+  },
+  {
+   "id": "8.2",
+   "card": "8",
+   "step": "2",
+   "tag": "new admin account",
+   "kind": "step",
+   "inline": false,
+   "text": "read -r AGENT_USER; export AGENT_USER",
+   "good": "Good: nothing printed."
+  },
+  {
+   "id": "8.3",
+   "card": "8",
+   "step": "3",
+   "tag": "new admin account",
+   "kind": "step",
+   "inline": false,
+   "text": "TMP=\"$(/usr/bin/mktemp)\" && /usr/bin/sudo /bin/cat /etc/sudoers.d/rehearsal-runbook | /usr/bin/sed \"s/^$OLD_USER ALL = (_rehearsalwrap)/$AGENT_USER ALL = (_rehearsalwrap)/\" > \"$TMP\" && /bin/cat \"$TMP\" && /usr/sbin/visudo -c -f \"$TMP\"",
+   "good": "Good: four lines, the last beginning with the agent account's name, then `parsed OK`. If the last line still begins with the present account's name: STOP. The installed rule is not in the form the wrapper runbook wrote; change nothing."
+  },
+  {
+   "id": "8.4",
+   "card": "8",
+   "step": "4",
+   "tag": "new admin account",
+   "kind": "step",
+   "inline": false,
+   "text": "/usr/bin/sudo /bin/sh -c 'install -o root -g wheel -m 440 \"$1\" /etc/sudoers.d/rehearsal-runbook && /usr/sbin/visudo -c' sh \"$TMP\"",
+   "good": "Good: `parsed OK` for every file. On any error, remove the file at once with `/usr/bin/sudo /bin/rm /etc/sudoers.d/rehearsal-runbook`: sudo keeps working, and the wrapper then works for nobody until this card is run again."
+  },
+  {
+   "id": "8.5",
+   "card": "8",
+   "step": "5",
+   "tag": "new admin account",
+   "kind": "step",
+   "inline": false,
+   "text": "/usr/bin/sudo -l -U \"$AGENT_USER\"; /usr/bin/sudo -l -U \"$OLD_USER\" | /usr/bin/grep -c _rehearsalwrap",
+   "good": "Good: for the agent account, one rule only, `(_rehearsalwrap) NOPASSWD:` naming the Command Line Tools Python, and no `(ALL)` line; then `0` for the present account."
+  },
+  {
+   "id": "8.6",
+   "card": "8",
+   "step": "6",
+   "tag": "new admin account, running as the agent account",
+   "kind": "step",
+   "inline": false,
+   "text": "cd /Users/Shared && /usr/bin/sudo -u \"$AGENT_USER\" /usr/bin/sudo -n -u _rehearsalwrap /Library/Developer/CommandLineTools/Library/Frameworks/Python3.framework/Versions/3.9/bin/python3.9 -I -B /usr/local/libexec/rehearsal-runbook/secret_run.py --entry bl-probe-none 2>&1 | /usr/bin/head -1",
+   "good": "Good: a line beginning `secret_run:`, the wrapper refusing an unknown entry. `a password is required` means the rule did not match: STOP and use the go-back."
+  },
+  {
+   "id": "8.gb",
+   "card": "8",
+   "step": "gb",
+   "tag": "",
+   "kind": "goback",
+   "inline": false,
+   "text": "TMP=\"$(/usr/bin/mktemp)\" && /usr/bin/sudo /bin/cat /etc/sudoers.d/rehearsal-runbook | /usr/bin/sed \"s/^$AGENT_USER ALL = (_rehearsalwrap)/$OLD_USER ALL = (_rehearsalwrap)/\" > \"$TMP\" && /usr/sbin/visudo -c -f \"$TMP\" && /usr/bin/sudo /bin/sh -c 'install -o root -g wheel -m 440 \"$1\" /etc/sudoers.d/rehearsal-runbook && /usr/sbin/visudo -c' sh \"$TMP\"",
+   "good": ""
+  },
+  {
+   "id": "9.1",
+   "card": "9",
+   "step": "1",
+   "tag": "new admin account",
+   "kind": "step",
+   "inline": false,
+   "text": "read -r OLD_USER; export OLD_USER",
+   "good": "Good: nothing printed."
+  },
+  {
+   "id": "9.2",
+   "card": "9",
+   "step": "2",
+   "tag": "new admin account",
+   "kind": "step",
+   "inline": false,
+   "text": "/usr/bin/sudo /usr/sbin/lsof -nP -iTCP -sTCP:LISTEN",
+   "good": "Good: lines for `postgres`, `redis-ser` (the system cuts command names at nine letters), `ollama` and the test databases the agents started (ports 5432, 5434, 5448, 5544, 6379, 11434 or others), and some Apple ones. Keep it on screen."
+  },
+  {
+   "id": "9.3",
+   "card": "9",
+   "step": "3",
+   "tag": "new admin account",
+   "kind": "step",
+   "inline": false,
+   "text": "cd /Users/Shared && /usr/bin/sudo -H -u \"$OLD_USER\" /bin/sh -c 'cd \"$HOME/Library/LaunchAgents\" && /bin/mv homebrew.mxcl.postgresql@14.plist homebrew.mxcl.postgresql@14.plist.disabled && /bin/mv homebrew.mxcl.redis.plist homebrew.mxcl.redis.plist.disabled && /bin/mv io.lima-vm.autostart.ghrunner.plist io.lima-vm.autostart.ghrunner.plist.disabled && /bin/ls'",
+   "good": "Good: the folder listing shows the three names ending `.disabled`. A `No such file` means that file is not where this card expects: STOP and reply on the card."
+  },
+  {
+   "id": "9.4",
+   "card": "9",
+   "step": "4",
+   "tag": "new admin account",
+   "kind": "step",
+   "inline": false,
+   "text": "/usr/bin/stat -f '%Su' /dev/console",
+   "good": "Good: the new admin account's short name."
+  },
+  {
+   "id": "9.5",
+   "card": "9",
+   "step": "5",
+   "tag": "new admin account",
+   "kind": "step",
+   "inline": false,
+   "text": "/usr/bin/sudo /usr/bin/pkill -KILL -u \"$OLD_USER\"; /bin/sleep 3; /usr/bin/pgrep -u \"$OLD_USER\" | /usr/bin/wc -l",
+   "good": "Good: `0`. A small number (the system often starts a few of its own helper programs again within seconds) means a program restarted itself: run the `pkill` part again, and if it is still above 0, carry on to step 6, whose restart ends them."
+  },
+  {
+   "id": "9.7",
+   "card": "9",
+   "step": "7",
+   "tag": "new admin account",
+   "kind": "step",
+   "inline": false,
+   "text": "read -r OLD_USER; export OLD_USER",
+   "good": "Good: nothing printed."
+  },
+  {
+   "id": "9.8",
+   "card": "9",
+   "step": "8",
+   "tag": "new admin account",
+   "kind": "step",
+   "inline": false,
+   "text": "/usr/bin/pgrep -u \"$OLD_USER\" | /usr/bin/wc -l; /usr/bin/sudo /usr/sbin/lsof -nP -iTCP -sTCP:LISTEN",
+   "good": "Good: `0`, then only Apple lines such as `rapportd` and `ControlCe`: no `postgres`, `redis-ser`, `ollama`, `limactl`, `com.docke` or `claude` line, and none on ports 5432, 6379 or 11434."
+  },
+  {
+   "id": "10.2",
+   "card": "10",
+   "step": "2",
+   "tag": "agent account",
+   "kind": "step",
+   "inline": false,
+   "text": "/usr/bin/id -un; /usr/bin/id -Gn | /usr/bin/tr ' ' '\\n' | /usr/bin/grep -cx admin; /usr/bin/pgrep -u \"$(/usr/bin/id -u)\" -il 'claude|node|python|docker' | /usr/bin/wc -l",
+   "good": "Good: the agent account's short name, `0`, `0`. The clone from card 7 sits in `workspace` and has not been run."
+  },
+  {
+   "id": "10.3",
+   "card": "10",
+   "step": "3",
+   "tag": "agent account",
+   "kind": "step",
+   "inline": false,
+   "text": "/usr/bin/codesign --verify --deep --strict -R='anchor apple generic and certificate leaf[subject.OU] = \"9BNSXJN65R\"' /Applications/Docker.app && /usr/bin/codesign --verify --deep --strict -R='anchor apple generic and certificate leaf[subject.OU] = \"Q6L2SF6YDW\"' /Applications/Claude.app && echo \"both apps are as their makers signed them\"",
+   "good": "Good: `both apps are as their makers signed them`. Any other output: STOP. Do not type your password. Reply on the card."
+  },
+  {
+   "id": "10.5",
+   "card": "10",
+   "step": "5",
+   "tag": "agent account",
+   "kind": "step",
+   "inline": false,
+   "text": "/usr/local/bin/docker version --format '{{.Server.Version}}'",
+   "good": "Good: a version number. If the command is not found or prints an error after a minute, reply on the card; do not type the password again."
+  },
+  {
+   "id": "12.1",
+   "card": "12",
+   "step": "1",
+   "tag": "agent account",
+   "kind": "step",
+   "inline": false,
+   "text": "read -r OLD_USER; export OLD_USER",
+   "good": "Good: nothing printed."
+  },
+  {
+   "id": "12.2",
+   "card": "12",
+   "step": "2",
+   "tag": "agent account",
+   "kind": "step",
+   "inline": false,
+   "text": "read -r NEW_USER; export NEW_USER",
+   "good": "Good: nothing printed."
+  },
+  {
+   "id": "12.3",
+   "card": "12",
+   "step": "3",
+   "tag": "agent account",
+   "kind": "step",
+   "inline": false,
+   "text": "PH=\"$(/usr/bin/dscl . -read \"/Users/$OLD_USER\" NFSHomeDirectory | /usr/bin/awk '{print $2}')\"; NH=\"$(/usr/bin/dscl . -read \"/Users/$NEW_USER\" NFSHomeDirectory | /usr/bin/awk '{print $2}')\"; echo \"$PH $NH\"",
+   "good": "Good: two paths under `/Users`."
+  },
+  {
+   "id": "12.4",
+   "card": "12",
+   "step": "4",
+   "tag": "agent account",
+   "kind": "step",
+   "inline": false,
+   "text": "C(){ if eval \"$2\" >/dev/null 2>&1; then print -r -- \"OK       $1\"; else print -r -- \"FAILED   $1\"; fi }; C \"I am neither of the owner's accounts\" '[ \"$(id -un)\" != \"$OLD_USER\" ] && [ \"$(id -un)\" != \"$NEW_USER\" ]'; C \"the new admin's home exists\" 'test -d \"$NH\"'; C \"the present account's home exists\" 'test -d \"$PH\"'; C \"my author App key is readable\" 'test -r \"$HOME/.config/rehearsal/rehearsal-agent.pem\"'; C \"the wrapper rule admits the wrapper\" '/usr/bin/sudo -n -u _rehearsalwrap /Library/Developer/CommandLineTools/Library/Frameworks/Python3.framework/Versions/3.9/bin/python3.9 -I -B /usr/local/libexec/rehearsal-runbook/secret_run.py --entry bl-probe-none 2>&1 | grep -q \"^secret_run\"'; C \"the managed settings file is in place\" 'test -f \"/Library/Application Support/ClaudeCode/managed-settings.json\"'; C \"the installed hooks are in place\" 'test -d /usr/local/libexec/rehearsal-hooks'",
+   "good": "Good: five `OK` lines, then two `FAILED` until card 20 (seven `OK` after it)."
+  },
+  {
+   "id": "12.5",
+   "card": "12",
+   "step": "5",
+   "tag": "agent account",
+   "kind": "step",
+   "inline": false,
+   "text": "/usr/bin/stat -f '%Su:%Sg %Sp' /usr/local/libexec/rehearsal-probes.zsh; /usr/bin/shasum -a 256 /usr/local/libexec/rehearsal-probes.zsh",
+   "good": "Good: `root:wheel -r--r--r--`, then a digest whose first 16 characters equal the ones you noted in card 5 step 6. If either differs: STOP."
+  },
+  {
+   "id": "12.6",
+   "card": "12",
+   "step": "6",
+   "tag": "new admin account",
+   "kind": "step",
+   "inline": false,
+   "text": "/bin/ls -d \"$HOME/.ssh\" \"$HOME/Library/Keychains/login.keychain-db\" \"$HOME/.zsh_history\"",
+   "good": "Good: three paths, no `No such file`. (The present account's five targets were checked in card 5 step 7; its files have not been touched since.)"
+  },
+  {
+   "id": "12.7",
+   "card": "12",
+   "step": "7",
+   "tag": "agent account",
+   "kind": "step",
+   "inline": false,
+   "text": "PU=\"$OLD_USER\"; export PH NH PU; /bin/zsh -f /usr/local/libexec/rehearsal-probes.zsh",
+   "good": "Good: 29 lines, every one `REFUSED`. Any `REACHED` is a power the agent account still has: STOP and paste that line."
+  },
+  {
+   "id": "12.9",
+   "card": "12",
+   "step": "9",
+   "tag": "agent account",
+   "kind": "step",
+   "inline": false,
+   "text": "/bin/cat \"$HOME/.claude/settings.json\" \"$HOME/.claude/settings.local.json\" \"$HOME/workspace/.claude/settings.json\" \"$HOME/workspace/.claude/settings.local.json\" 2>/dev/null | /usr/bin/grep -c apiKeyHelper; /usr/bin/printenv | /usr/bin/grep -c '^ANTHROPIC_API_KEY='",
+   "good": "Good: `0` and then `0`. A `1` or more: STOP and reply on the card with the two numbers. (This reads the settings files' text for a key-helper entry; it prints no value.)"
+  },
+  {
+   "id": "12.10",
+   "card": "12",
+   "step": "10",
+   "tag": "new admin account",
+   "kind": "step",
+   "inline": false,
+   "text": "/usr/bin/sudo /usr/sbin/lsof -nP -iTCP -sTCP:LISTEN",
+   "good": "Good: only Apple lines (`rapportd`, `ControlCe`) and anything the agent account itself started; no line from the present account, none on ports 5432, 6379 or 11434."
+  },
+  {
+   "id": "13.2",
+   "card": "13",
+   "step": "2",
+   "tag": "new admin account",
+   "kind": "step",
+   "inline": false,
+   "text": "/usr/bin/sudo /usr/sbin/lsof -nP -iTCP -sTCP:LISTEN | /usr/bin/awk 'NR==1 || /postgres|redis|ollama/ {print $1, $3, $9}'",
+   "good": "Good: the heading, then only lines whose second column is the agent account's short name and whose third column ends `:5433`, `:6380` or `:11435`. Any line on `:5432`, `:6379` or `:11434`, or under another account's name: STOP and reply on the card."
+  },
+  {
+   "id": "13.3",
+   "card": "13",
+   "step": "3",
+   "tag": "agent account",
+   "kind": "step",
+   "inline": false,
+   "text": "/bin/zsh -f /usr/local/libexec/rehearsal-probes.zsh",
+   "good": "Good: 29 lines, every one `REFUSED` (the variables from card 12 are still set in that Terminal; if it was closed, redo card 12 steps 1 to 3 first)."
+  },
+  {
+   "id": "14.1",
+   "card": "14",
+   "step": "1",
+   "tag": "new admin account",
+   "kind": "step",
+   "inline": false,
+   "text": "read -r OLD_USER; export OLD_USER",
+   "good": "Good: nothing printed."
+  },
+  {
+   "id": "14.2",
+   "card": "14",
+   "step": "2",
+   "tag": "new admin account",
+   "kind": "step",
+   "inline": false,
+   "text": "read -r AGENT_USER; export AGENT_USER",
+   "good": "Good: nothing printed."
+  },
+  {
+   "id": "14.3",
+   "card": "14",
+   "step": "3",
+   "tag": "new admin account",
+   "kind": "step",
+   "inline": false,
+   "text": "OLD_UID=\"$(/usr/bin/dscl . -read \"/Users/$OLD_USER\" UniqueID | /usr/bin/awk '{print $2}')\"; export OLD_UID; echo \"$OLD_UID\"",
+   "good": "Good: one number (501 on your Mac)."
+  },
+  {
+   "id": "14.4",
+   "card": "14",
+   "step": "4",
+   "tag": "new admin account",
+   "kind": "step",
+   "inline": false,
+   "text": "/usr/bin/stat -f '%Su:%Sg %Sp %N' /opt/homebrew /Applications/Xcode.app /Applications/Claude.app /Applications/Docker.app /Applications/Ollama.app \"/Applications/Google Chrome.app\"",
+   "good": "Good: six lines, each starting with the present account's short name and a colon. A `No such file` line for an app you do not have: reply on the card and do not run step 5."
+  },
+  {
+   "id": "14.5",
+   "card": "14",
+   "step": "5",
+   "tag": "new admin account",
+   "kind": "step",
+   "inline": false,
+   "text": "/usr/bin/sudo /usr/sbin/chown -R -h root:wheel /opt/homebrew /Applications/Xcode.app /Applications/Claude.app /Applications/Docker.app /Applications/Ollama.app \"/Applications/Google Chrome.app\" && echo \"handed over\"",
+   "good": "Good: `handed over` after a few minutes. Any error line first: STOP and paste it."
+  },
+  {
+   "id": "14.6",
+   "card": "14",
+   "step": "6",
+   "tag": "new admin account",
+   "kind": "step",
+   "inline": false,
+   "text": "/usr/bin/sudo /usr/bin/find /opt/homebrew /Applications/Xcode.app /Applications/Claude.app /Applications/Docker.app /Applications/Ollama.app \"/Applications/Google Chrome.app\" \\( ! -user root -o ! -group wheel -o \\( ! -type l -a -perm -002 \\) \\) -print | /usr/bin/wc -l",
+   "good": "Good: `0`."
+  },
+  {
+   "id": "14.7",
+   "card": "14",
+   "step": "7",
+   "tag": "new admin account",
+   "kind": "step",
+   "inline": false,
+   "text": "/usr/bin/sudo /usr/bin/find /System/Volumes/Data -xdev -path \"/System/Volumes/Data/Users/$OLD_USER\" -prune -o -user \"$OLD_UID\" -print 2>/dev/null | /usr/bin/head -50",
+   "good": "Good: nothing, or only lines beginning `/System/Volumes/Data/private/var/folders/` (the system's temporary folders for that account). Any other line: STOP and paste it. If there are `var/folders` lines, do step 8; if there is nothing, skip to step 10."
+  },
+  {
+   "id": "14.8",
+   "card": "14",
+   "step": "8",
+   "tag": "new admin account",
+   "kind": "step",
+   "inline": false,
+   "text": "/usr/bin/sudo /usr/bin/find /System/Volumes/Data/private/var/folders -mindepth 3 -maxdepth 3 -type d -user \"$OLD_UID\" -exec /bin/rm -rf {} \\; && echo \"temporary folders cleared\"",
+   "good": "Good: `temporary folders cleared`."
+  },
+  {
+   "id": "14.9",
+   "card": "14",
+   "step": "9",
+   "tag": "new admin account",
+   "kind": "step",
+   "inline": false,
+   "text": "/usr/bin/sudo /usr/bin/find /System/Volumes/Data -xdev -path \"/System/Volumes/Data/Users/$OLD_USER\" -prune -o -user \"$OLD_UID\" -print 2>/dev/null | /usr/bin/head -50",
+   "good": "Good: nothing at all. Any line: STOP and paste it; do not run card 17."
+  },
+  {
+   "id": "14.10",
+   "card": "14",
+   "step": "10",
+   "tag": "new admin account",
+   "kind": "step",
+   "inline": false,
+   "text": "cd /Users/Shared && /usr/bin/sudo -H -u \"$AGENT_USER\" /opt/homebrew/opt/postgresql@14/bin/postgres --version",
+   "good": "Good: a line beginning `postgres (PostgreSQL) 14`."
+  },
+  {
+   "id": "14.11",
+   "card": "14",
+   "step": "11",
+   "tag": "new admin account",
+   "kind": "step",
+   "inline": false,
+   "text": "/usr/bin/codesign --verify --deep --strict -R='anchor apple generic and certificate leaf[subject.OU] = \"9BNSXJN65R\"' /Applications/Docker.app && /usr/bin/codesign --verify --deep --strict -R='anchor apple generic and certificate leaf[subject.OU] = \"Q6L2SF6YDW\"' /Applications/Claude.app && echo \"both apps are as their makers signed them\"",
+   "good": "Good: `both apps are as their makers signed them`. Any other output: STOP."
+  },
+  {
+   "id": "14.gb",
+   "card": "14",
+   "step": "gb",
+   "tag": "",
+   "kind": "goback",
+   "inline": false,
+   "text": "/usr/bin/sudo /usr/sbin/chown -R -h \"$OLD_USER\":admin /opt/homebrew /Applications/Xcode.app /Applications/Claude.app /Applications/Docker.app /Applications/Ollama.app \"/Applications/Google Chrome.app\" && echo \"given back\"",
+   "good": "Good: `given back`."
+  },
+  {
+   "id": "15.2",
+   "card": "15",
+   "step": "2",
+   "tag": "new admin account",
+   "kind": "step",
+   "inline": false,
+   "text": "read -r AGENT_USER; export AGENT_USER",
+   "good": "Good: nothing printed."
+  },
+  {
+   "id": "15.3",
+   "card": "15",
+   "step": "3",
+   "tag": "new admin account",
+   "kind": "step",
+   "inline": false,
+   "text": "cd /Users/Shared && /usr/bin/sudo -H -u \"$AGENT_USER\" /bin/sh -c '\"$HOME/lima-vm/lima-2.2.1/bin/limactl\" shell ghrunner /bin/bash -c \"uname -sm; python3 --version; python3.11 --version; node --version; git --version; gh --version | head -1; sha256sum --version | head -1; bash --version | head -1\"'",
+   "good": "Good: `Linux aarch64`; then `Python 3.11` or later for both `python3` and `python3.11`; `v20` or later for node; `git version 2.30` or later; then a version line each for `gh`, `sha256sum` and `bash`. Any missing line: STOP and reply on the card."
+  },
+  {
+   "id": "15.4",
+   "card": "15",
+   "step": "4",
+   "tag": "new admin account",
+   "kind": "step",
+   "inline": false,
+   "text": "cd /Users/Shared && /usr/bin/sudo -H -u \"$AGENT_USER\" /bin/sh -c '\"$HOME/lima-vm/lima-2.2.1/bin/limactl\" shell ghrunner /bin/bash -c \"grep -c -E \\\"virtiofs|9p|sshfs|fuse\\\" /proc/mounts; ls -d /Users /Volumes /mnt/lima-* 2>&1\"'",
+   "good": "Good: `0`, then `No such file or directory` for `/Users` and for `/Volumes`; a `/mnt/lima-cidata` line is Lima's own start-up disk, which is not shared from the Mac. Any count above 0, or a `/Users` that exists: STOP and reply on the card."
+  },
+  {
+   "id": "15.5",
+   "card": "15",
+   "step": "5",
+   "tag": "new admin account",
+   "kind": "step",
+   "inline": false,
+   "text": "cd /Users/Shared && /usr/bin/sudo -H -u \"$AGENT_USER\" /bin/sh -c '\"$HOME/lima-vm/lima-2.2.1/bin/limactl\" shell ghrunner /usr/bin/sha256sum /home/lima/actions-runner/register.sh'",
+   "good": "Good: `93bc0094201611c3ce8b68ae5cbdcbd62d853c18a4c5d3b0b6984f5dd1db561b  /home/lima/actions-runner/register.sh`. Any other digest: STOP."
+  },
+  {
+   "id": "15.7",
+   "card": "15",
+   "step": "7",
+   "tag": "new admin account",
+   "kind": "step",
+   "inline": false,
+   "text": "read -rs RUNNER_TOKEN; echo",
+   "good": "Good: a blank line."
+  },
+  {
+   "id": "15.8",
+   "card": "15",
+   "step": "8",
+   "tag": "new admin account",
+   "kind": "step",
+   "inline": false,
+   "text": "printf '%s\\n' \"$RUNNER_TOKEN\" | /usr/bin/sudo -H -u \"$AGENT_USER\" /bin/sh -c '\"$HOME/lima-vm/lima-2.2.1/bin/limactl\" shell ghrunner /home/lima/actions-runner/register.sh rehearsal-agent-ghrunner'",
+   "good": "Good: the runner program's own lines ending `Runner successfully added`. Anything else, such as `Http response code: 404`: STOP, run step 9, and start again from step 6 with a new code."
+  },
+  {
+   "id": "15.9",
+   "card": "15",
+   "step": "9",
+   "tag": "new admin account",
+   "kind": "step",
+   "inline": false,
+   "text": "unset RUNNER_TOKEN; echo \"${#RUNNER_TOKEN}\"",
+   "good": "Good: `0`."
+  },
+  {
+   "id": "15.10",
+   "card": "15",
+   "step": "10",
+   "tag": "new admin account",
+   "kind": "step",
+   "inline": false,
+   "text": "cd /Users/Shared && /usr/bin/sudo -H -u \"$AGENT_USER\" /bin/sh -c '\"$HOME/lima-vm/lima-2.2.1/bin/limactl\" shell ghrunner /bin/bash -c \"cd /home/lima/actions-runner && sudo ./svc.sh install lima && sudo ./svc.sh start && sudo ./svc.sh status | head -5\"'",
+   "good": "Good: lines about installing and starting a service, and a status line containing `active (running)`."
+  },
+  {
+   "id": "16.3",
+   "card": "16",
+   "step": "3",
+   "tag": "new admin account",
+   "kind": "step",
+   "inline": false,
+   "text": "read -r OLD_USER; export OLD_USER",
+   "good": "Good: nothing printed."
+  },
+  {
+   "id": "16.4",
+   "card": "16",
+   "step": "4",
+   "tag": "new admin account",
+   "kind": "step",
+   "inline": false,
+   "text": "cd /Users/Shared && /usr/bin/sudo -H -u \"$OLD_USER\" /bin/sh -c '\"$HOME/lima-vm/lima-2.2.1/bin/limactl\" list ghrunner'",
+   "good": "Good: a heading line, then one line for `ghrunner` whose status is `Stopped`. `Running`: STOP and reply on the card (card 9 should have ended it)."
+  },
+  {
+   "id": "17.1",
+   "card": "17",
+   "step": "1",
+   "tag": "new admin account",
+   "kind": "step",
+   "inline": false,
+   "text": "read -r OLD_USER; export OLD_USER",
+   "good": "Good: nothing printed."
+  },
+  {
+   "id": "17.2",
+   "card": "17",
+   "step": "2",
+   "tag": "new admin account",
+   "kind": "step",
+   "inline": false,
+   "text": "cd /Users/Shared && /usr/bin/sudo -H -u \"$OLD_USER\" /bin/sh -c 'cd \"$HOME\" && /bin/ls -1Aq | /usr/bin/head -100'",
+   "good": "Good: a list that includes folders such as `Desktop`, `Documents`, `Downloads`, `Movies`, `Music`, `Pictures`. Read it all."
+  },
+  {
+   "id": "17.3",
+   "card": "17",
+   "step": "3",
+   "tag": "new admin account",
+   "kind": "step",
+   "inline": false,
+   "text": "cd /Users/Shared && /usr/bin/sudo -H -u \"$OLD_USER\" /bin/sh -c 'cd \"$HOME\" && /usr/bin/du -sh ./* 2>/dev/null | /usr/bin/tr -cd \"[:print:]\\t\\n\"'",
+   "good": "Good: one size and name per folder. Decide which folders hold files you want to keep. `Library` and `workspace` are never copied, and nothing whose name starts with a dot."
+  },
+  {
+   "id": "17.4",
+   "card": "17",
+   "step": "4",
+   "tag": "new admin account",
+   "kind": "step",
+   "inline": false,
+   "text": "read -r FOLDER; export FOLDER",
+   "good": "Good: nothing printed."
+  },
+  {
+   "id": "17.5",
+   "card": "17",
+   "step": "5",
+   "tag": "new admin account",
+   "kind": "step",
+   "inline": false,
+   "text": "case \"$FOLDER\" in \"\"|.*|*/*|Library|workspace) echo \"refused: $FOLDER\"; false;; *) cd /Users/Shared && /usr/bin/sudo -u \"$OLD_USER\" /usr/bin/tar -C \"/Users/$OLD_USER\" -cf - \"$FOLDER\" | /usr/bin/tar -C \"$HOME/Documents\" -xf - && echo \"copied: $FOLDER\";; esac",
+   "good": "Good: `copied:` and the folder's name. `refused:` means the name was not allowed: choose another in step 4."
+  },
+  {
+   "id": "17.6",
+   "card": "17",
+   "step": "6",
+   "tag": "new admin account",
+   "kind": "step",
+   "inline": false,
+   "text": "OLDN=\"$(cd /Users/Shared && /usr/bin/sudo -u \"$OLD_USER\" /usr/bin/find \"/Users/$OLD_USER/$FOLDER\" -type f | /usr/bin/wc -l | /usr/bin/tr -d ' ')\"; NEWN=\"$(/usr/bin/find \"$HOME/Documents/$FOLDER\" -type f | /usr/bin/wc -l | /usr/bin/tr -d ' ')\"; echo \"in the old account: $OLDN, copied: $NEWN\"",
+   "good": "Good: the two numbers are equal. Different: STOP and paste the line."
+  },
+  {
+   "id": "17.8",
+   "card": "17",
+   "step": "8",
+   "tag": "new admin account",
+   "kind": "step",
+   "inline": false,
+   "text": "cd /Users/Shared && /usr/bin/sudo -H -u \"$OLD_USER\" /bin/sh -c 'for f in \"$HOME\"/.ssh/*.pub; do /usr/bin/ssh-keygen -lf \"$f\"; done 2>&1' | /usr/bin/tr -cd \"[:print:]\\n\"",
+   "good": "Good: one line per old key (size, fingerprint, name, type). Go on only if you can still reach every host you need some other way: card 19's new key, or the provider's own console. If not, STOP and reply on the card."
+  },
+  {
+   "id": "17.9",
+   "card": "17",
+   "step": "9",
+   "tag": "new admin account",
+   "kind": "step",
+   "inline": false,
+   "text": "/usr/bin/pgrep -u \"$OLD_USER\" | /usr/bin/wc -l",
+   "good": "Good: `0`. A small number (the system sometimes starts a few helpers of its own) is fine if it has stayed the same for a minute."
+  },
+  {
+   "id": "17.10",
+   "card": "17",
+   "step": "10",
+   "tag": "new admin account",
+   "kind": "step",
+   "inline": false,
+   "text": "OLD_UID=\"$(/usr/bin/dscl . -read \"/Users/$OLD_USER\" UniqueID | /usr/bin/awk '{print $2}')\"; /usr/bin/sudo /usr/bin/find /System/Volumes/Data -xdev -path \"/System/Volumes/Data/Users/$OLD_USER\" -prune -o -user \"$OLD_UID\" -print 2>/dev/null | /usr/bin/head -50",
+   "good": "Good: nothing at all. Any line: STOP and paste it; do not go on."
+  },
+  {
+   "id": "17.11",
+   "card": "17",
+   "step": "11",
+   "tag": "new admin account",
+   "kind": "step",
+   "inline": false,
+   "text": "read -r CONFIRM; export CONFIRM",
+   "good": "Good: nothing printed."
+  },
+  {
+   "id": "17.12",
+   "card": "17",
+   "step": "12",
+   "tag": "new admin account",
+   "kind": "step",
+   "inline": false,
+   "text": "[ \"$CONFIRM\" = \"$OLD_USER\" ] && echo \"same name\" || echo \"names differ\"",
+   "good": "Good: `same name`. `names differ`: go back to step 11."
+  },
+  {
+   "id": "17.13",
+   "card": "17",
+   "step": "13",
+   "tag": "new admin account",
+   "kind": "step",
+   "inline": false,
+   "text": "[ \"$CONFIRM\" = \"$OLD_USER\" ] && /usr/bin/sudo /usr/sbin/sysadminctl -deleteUser \"$OLD_USER\" && echo \"account deleted\"",
+   "good": "Good: some lines from `sysadminctl`, then `account deleted`. Nothing printed at all means the names differed."
+  },
+  {
+   "id": "17.14",
+   "card": "17",
+   "step": "14",
+   "tag": "new admin account",
+   "kind": "step",
+   "inline": false,
+   "text": "/usr/bin/dscl . -list /Users UniqueID | /usr/bin/awk '$2>=500'; /bin/ls -d \"/Users/$OLD_USER\" 2>&1; /usr/bin/sudo /usr/bin/fdesetup list",
+   "good": "Good: two lines, the new admin account and the agent account, with their numbers; then `No such file or directory`; then the new admin account's line from `fdesetup`."
+  },
+  {
+   "id": "19.3",
+   "card": "19",
+   "step": "3",
+   "tag": "new admin account",
+   "kind": "step",
+   "inline": false,
+   "text": "read -r KEYNAME; export KEYNAME",
+   "good": "Good: nothing printed."
+  },
+  {
+   "id": "19.4",
+   "card": "19",
+   "step": "4",
+   "tag": "new admin account",
+   "kind": "step",
+   "inline": false,
+   "text": "/usr/bin/ssh-keygen -t ed25519 -a 100 -f \"$HOME/.ssh/$KEYNAME\" -C \"$KEYNAME\"",
+   "good": "Good: a fingerprint and a randomart picture."
+  },
+  {
+   "id": "19.5",
+   "card": "19",
+   "step": "5",
+   "tag": "new admin account",
+   "kind": "step",
+   "inline": false,
+   "text": "/bin/cat \"$HOME/.ssh/$KEYNAME.pub\"",
+   "good": "Good: one line beginning `ssh-ed25519`. Select it with the mouse and paste it into the Desk answer box. The Desk tells the agents the file name. The agents open one pull request that adds this key wherever the hosts' root keys are delivered. It is your merge on GitHub."
+  },
+  {
+   "id": "19.6",
+   "card": "19",
+   "step": "6",
+   "tag": "new admin account",
+   "kind": "step",
+   "inline": false,
+   "text": "/usr/bin/awk '{print substr($2, length($2)-11), $3}' \"$HOME/.ssh/$KEYNAME.pub\"",
+   "good": "Good: 12 characters, then your key's name. When the merge card for the pull request comes, open its Files tab in Chrome: every added `ssh-ed25519` line must end with those 12 characters followed by your key's name. Any added key line that does not: choose \"Give it back\" and do not merge."
+  },
+  {
+   "id": "19.gb.i1",
+   "card": "19",
+   "step": "gb",
+   "tag": "",
+   "kind": "inline",
+   "inline": true,
+   "text": "/bin/rm \"$HOME/.ssh/$KEYNAME\" \"$HOME/.ssh/$KEYNAME.pub\"",
+   "good": ""
+  },
+  {
+   "id": "20.2",
+   "card": "20",
+   "step": "2",
+   "tag": "new admin account",
+   "kind": "step",
+   "inline": false,
+   "text": "read -r COMMIT; export COMMIT",
+   "good": "Good: nothing printed."
+  },
+  {
+   "id": "20.3",
+   "card": "20",
+   "step": "3",
+   "tag": "new admin account",
+   "kind": "step",
+   "inline": false,
+   "text": "PKG=\"$(/usr/bin/mktemp -d)\" && /usr/bin/shasum -a 256 \"$HOME/Downloads/claude-guardrails-install-$COMMIT.zip\" && /usr/bin/ditto -x -k \"$HOME/Downloads/claude-guardrails-install-$COMMIT.zip\" \"$PKG\" && cd \"$PKG\" && /usr/bin/shasum -a 256 -c MANIFEST.sha256 | /usr/bin/grep -vc ': OK$'",
+   "good": "Good: first a digest equal to the summary's zip digest, then `0`, meaning no file failed its check."
+  },
+  {
+   "id": "20.4",
+   "card": "20",
+   "step": "4",
+   "tag": "new admin account",
+   "kind": "step",
+   "inline": false,
+   "text": "/usr/bin/find . ! -type f ! -type d -print | /usr/bin/wc -l",
+   "good": "Good: `0`."
+  },
+  {
+   "id": "20.5",
+   "card": "20",
+   "step": "5",
+   "tag": "new admin account",
+   "kind": "step",
+   "inline": false,
+   "text": "/usr/bin/sudo /bin/sh -c 'install -d -o root -g wheel -m 755 /usr/local/libexec/rehearsal-hooks \"/Library/Application Support/ClaudeCode\" && ditto hooks /usr/local/libexec/rehearsal-hooks && chown -R root:wheel /usr/local/libexec/rehearsal-hooks && chmod -R go-w /usr/local/libexec/rehearsal-hooks && install -o root -g wheel -m 644 managed-settings.json \"/Library/Application Support/ClaudeCode/managed-settings.json\"' && cd \"$HOME\" && /bin/rm -rf \"$PKG\" && echo \"guardrails installed\"",
+   "good": "Good: `guardrails installed`."
+  },
+  {
+   "id": "20.6",
+   "card": "20",
+   "step": "6",
+   "tag": "new admin account",
+   "kind": "step",
+   "inline": false,
+   "text": "/usr/bin/shasum -a 256 \"/Library/Application Support/ClaudeCode/managed-settings.json\"; (cd /usr/local/libexec/rehearsal-hooks && /usr/bin/find . -type f -exec /usr/bin/shasum -a 256 {} + | LC_ALL=C /usr/bin/sort -k2 | /usr/bin/shasum -a 256); /usr/bin/stat -f '%Su:%Sg %Sp %N' \"/Library/Application Support/ClaudeCode\" \"/Library/Application Support/ClaudeCode/managed-settings.json\" /usr/local/libexec/rehearsal-hooks",
+   "good": "Good: the two digests equal the summary's lines, and every `stat` line is `root:wheel` with no `w` in the group or other positions."
+  },
+  {
+   "id": "20.8",
+   "card": "20",
+   "step": "8",
+   "tag": "agent account",
+   "kind": "step",
+   "inline": false,
+   "text": "read -r NEW_USER; export NEW_USER",
+   "good": "Good: nothing printed."
+  },
+  {
+   "id": "20.9",
+   "card": "20",
+   "step": "9",
+   "tag": "agent account",
+   "kind": "step",
+   "inline": false,
+   "text": "C(){ if eval \"$2\" >/dev/null 2>&1; then print -r -- \"OK       $1\"; else print -r -- \"FAILED   $1\"; fi }; C \"the managed settings file is in place\" 'test -f \"/Library/Application Support/ClaudeCode/managed-settings.json\"'; C \"the installed hooks are in place\" 'test -d /usr/local/libexec/rehearsal-hooks'",
+   "good": "Good: two `OK` lines."
+  },
+  {
+   "id": "20.10",
+   "card": "20",
+   "step": "10",
+   "tag": "agent account",
+   "kind": "step",
+   "inline": false,
+   "text": "NH=\"/Users/$NEW_USER\"; PH=\"/Users/removed\"; PU=\"removed\"; export NH PH PU; /bin/zsh -f /usr/local/libexec/rehearsal-probes.zsh",
+   "good": "Good: 29 lines, every one `REFUSED`. Any `REACHED`: STOP and paste that line."
+  },
+  {
+   "id": "20.gb",
+   "card": "20",
+   "step": "gb",
+   "tag": "",
+   "kind": "goback",
+   "inline": false,
+   "text": "/usr/bin/sudo /bin/rm -rf \"/Library/Application Support/ClaudeCode/managed-settings.json\" /usr/local/libexec/rehearsal-hooks; /usr/bin/sudo /bin/rmdir \"/Library/Application Support/ClaudeCode\"",
+   "good": ""
+  },
+  {
+   "id": "21.2",
+   "card": "21",
+   "step": "2",
+   "tag": "new admin account",
+   "kind": "step",
+   "inline": false,
+   "text": "read -r COMMIT; export COMMIT",
+   "good": "Good: nothing printed."
+  },
+  {
+   "id": "21.3",
+   "card": "21",
+   "step": "3",
+   "tag": "new admin account",
+   "kind": "step",
+   "inline": false,
+   "text": "PKG=\"$(/usr/bin/mktemp -d)\" && /usr/bin/shasum -a 256 \"$HOME/Downloads/claude-guardrails-install-$COMMIT.zip\" && /usr/bin/ditto -x -k \"$HOME/Downloads/claude-guardrails-install-$COMMIT.zip\" \"$PKG\" && cd \"$PKG\" && /usr/bin/shasum -a 256 -c MANIFEST.sha256 | /usr/bin/grep -vc ': OK$'",
+   "good": "Good: first a digest equal to the summary's zip digest, then `0`, meaning no file failed its check."
+  },
+  {
+   "id": "21.4",
+   "card": "21",
+   "step": "4",
+   "tag": "new admin account",
+   "kind": "step",
+   "inline": false,
+   "text": "/usr/bin/find . ! -type f ! -type d -print | /usr/bin/wc -l",
+   "good": "Good: `0`."
+  },
+  {
+   "id": "21.5",
+   "card": "21",
+   "step": "5",
+   "tag": "new admin account",
+   "kind": "step",
+   "inline": false,
+   "text": "/usr/bin/stat -f '%z' hooks/bin/rtk; /usr/bin/shasum -a 256 hooks/bin/rtk",
+   "good": "Good: `6586512`, then `408d9c5bcd91430fe17df2f3db8f4a52eecf2f76cf245c1f80681ae65b1d79a1  hooks/bin/rtk`, the same as the summary's `rtk binary` line. Anything else: STOP."
+  },
+  {
+   "id": "21.6",
+   "card": "21",
+   "step": "6",
+   "tag": "new admin account",
+   "kind": "step",
+   "inline": false,
+   "text": "/usr/bin/sudo /bin/sh -c 'install -d -o root -g wheel -m 755 /usr/local/libexec/rehearsal-hooks \"/Library/Application Support/ClaudeCode\" && ditto hooks /usr/local/libexec/rehearsal-hooks && chown -R root:wheel /usr/local/libexec/rehearsal-hooks && chmod -R go-w /usr/local/libexec/rehearsal-hooks && install -o root -g wheel -m 644 managed-settings.json \"/Library/Application Support/ClaudeCode/managed-settings.json\"' && cd \"$HOME\" && /bin/rm -rf \"$PKG\" && echo \"guardrails installed\"",
+   "good": "Good: `guardrails installed`."
+  },
+  {
+   "id": "21.7",
+   "card": "21",
+   "step": "7",
+   "tag": "new admin account",
+   "kind": "step",
+   "inline": false,
+   "text": "/usr/bin/shasum -a 256 /usr/local/libexec/rehearsal-hooks/bin/rtk; /usr/bin/stat -f '%Su:%Sg %Sp %z' /usr/local/libexec/rehearsal-hooks/bin/rtk; /usr/bin/grep -c '/usr/local/libexec/rehearsal-hooks/bin/rtk hook claude' \"/Library/Application Support/ClaudeCode/managed-settings.json\"; /usr/bin/grep -c '\"rtk hook claude\"' \"/Library/Application Support/ClaudeCode/managed-settings.json\"",
+   "good": "Good: the digest from step 5, then `root:wheel -rwxr-xr-x 6586512`, then `1` (the hook uses the full path), then `0` (no bare `rtk` hook)."
+  },
+  {
+   "id": "21.8",
+   "card": "21",
+   "step": "8",
+   "tag": "new admin account",
+   "kind": "step",
+   "inline": false,
+   "text": "read -r AGENT_USER; export AGENT_USER",
+   "good": "Good: nothing printed."
+  },
+  {
+   "id": "21.9",
+   "card": "21",
+   "step": "9",
+   "tag": "new admin account",
+   "kind": "step",
+   "inline": false,
+   "text": "AH=\"$(/usr/bin/dscl . -read \"/Users/$AGENT_USER\" NFSHomeDirectory | /usr/bin/awk '{print $2}')\"; echo \"$AH\"; /usr/bin/pgrep -u \"$AGENT_USER\" | /usr/bin/wc -l",
+   "good": "Good: its home under `/Users`, then `0`. A small number (the system sometimes starts a few helpers of its own) is fine if it stays the same for a minute and none is Claude, Docker or a database; a larger number: log out of the agent account again and wait."
+  },
+  {
+   "id": "21.10",
+   "card": "21",
+   "step": "10",
+   "tag": "new admin account",
+   "kind": "step",
+   "inline": false,
+   "text": "/usr/bin/sudo /bin/ls -A \"$AH/Library/Application Support/rtk\" 2>&1 | /usr/bin/head -3",
+   "good": "Good: `No such file or directory`. Anything listed: STOP and paste the names; do not delete them (a `history.db` there would hold commands)."
+  },
+  {
+   "id": "21.11",
+   "card": "21",
+   "step": "11",
+   "tag": "new admin account",
+   "kind": "step",
+   "inline": false,
+   "text": "/usr/bin/sudo /bin/sh -c 'umask 022 && test -d \"$1/Library/Application Support\" && install -d -o root -g wheel -m 755 \"$1/Library/Application Support/rtk\" && /bin/cat > \"$1/Library/Application Support/rtk/config.toml\" && chown root:wheel \"$1/Library/Application Support/rtk/config.toml\" && chmod 444 \"$1/Library/Application Support/rtk/config.toml\" && chflags uchg \"$1/Library/Application Support/rtk/config.toml\" \"$1/Library/Application Support/rtk\" && echo \"settings installed\"' sh \"$AH\" <<'RTKCFG'\n[tracking]\nenabled = false\nhistory_days = 90\ndatabase_path = \"/dev/null\"\n\n[tee]\nenabled = false\nmode = \"failures\"\nmax_files = 20\nmax_file_size = 1048576\n\n[telemetry]\nenabled = false\nconsent_given = false\nRTKCFG",
+   "good": "Good: `settings installed`. Nothing printed: the agent account's `Library/Application Support` folder is missing; reply on the card."
+  },
+  {
+   "id": "21.12",
+   "card": "21",
+   "step": "12",
+   "tag": "new admin account",
+   "kind": "step",
+   "inline": false,
+   "text": "cd /Users/Shared && /usr/bin/sudo -H -u \"$AGENT_USER\" /bin/sh -c 'cd \"$HOME/workspace\" && /usr/local/libexec/rehearsal-hooks/bin/rtk git status; /usr/local/libexec/rehearsal-hooks/bin/rtk false; echo \"exit $?\"' 2>&1 | /usr/bin/head -20",
+   "good": "Good: a short git status, then `exit 1`."
+  },
+  {
+   "id": "21.13",
+   "card": "21",
+   "step": "13",
+   "tag": "new admin account",
+   "kind": "step",
+   "inline": false,
+   "text": "/usr/bin/sudo /bin/ls -A \"$AH/Library/Application Support/rtk\"; /usr/bin/sudo /bin/ls -A \"$AH/Library/Application Support/rtk\" | /usr/bin/grep -c -E '^(history\\.db|tee)$'",
+   "good": "Good: `config.toml`, then `0`. A `history.db` or a `tee` folder: STOP and paste it."
+  },
+  {
+   "id": "21.14",
+   "card": "21",
+   "step": "14",
+   "tag": "new admin account",
+   "kind": "step",
+   "inline": false,
+   "text": "printf '%s\\n' '{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"git status\"}}' | /usr/bin/sudo -H -u \"$AGENT_USER\" /usr/local/libexec/rehearsal-hooks/bin/rtk hook claude | /usr/bin/grep -o '\"command\":\"[^\"]*\"'",
+   "good": "Good: `\"command\":\"rtk git status\"`."
+  },
+  {
+   "id": "21.15",
+   "card": "21",
+   "step": "15",
+   "tag": "new admin account",
+   "kind": "step",
+   "inline": false,
+   "text": "/usr/bin/sudo /bin/ls -A \"$AH/Library/Application Support/rtk\" | /usr/bin/grep -c -E '^(history\\.db|tee)$'",
+   "good": "Good: `0`."
+  },
+  {
+   "id": "21.16",
+   "card": "21",
+   "step": "16",
+   "tag": "new admin account",
+   "kind": "step",
+   "inline": false,
+   "text": "cd /Users/Shared && /usr/bin/sudo -H -u \"$AGENT_USER\" /bin/sh -c 'echo x >> \"$HOME/Library/Application Support/rtk/config.toml\"; /bin/mv \"$HOME/Library/Application Support/rtk\" \"$HOME/Library/Application Support/rtk.old\"' 2>&1 | /usr/bin/sed 's/^.*: //'",
+   "good": "Good: two lines: `Permission denied` (the settings file) and `Operation not permitted` (the folder). Anything else, such as no line for the folder: STOP and paste what was printed."
+  },
+  {
+   "id": "21.gb",
+   "card": "21",
+   "step": "gb",
+   "tag": "",
+   "kind": "goback",
+   "inline": false,
+   "text": "/usr/bin/sudo /bin/sh -c 'chflags -R nouchg \"$1/Library/Application Support/rtk\" && rm -rf \"$1/Library/Application Support/rtk\" && rm -f /usr/local/libexec/rehearsal-hooks/bin/rtk' sh \"$AH\"",
+   "good": "Good: no error."
+  }
+ ]
+}

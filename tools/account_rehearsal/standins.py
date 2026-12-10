@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import hashlib
 import io
+import json
 import os
 import re
 import secrets
@@ -16,6 +17,8 @@ from pathlib import Path
 
 from shell import Responder, pty_run
 from specs import Ctx
+from vmstandin import (CONFIG_STANDIN_SRC, LIMA_STANDIN_SRC, REGISTER_SRC, STANDIN_VM,
+                       SUDO_SHIM_SRC, SVC_STANDIN_SRC, write_standin_sources)
 
 SAFE_PATH = "/usr/bin:/bin:/usr/sbin:/sbin"
 WORK_PATH = "/usr/bin:/bin:/usr/sbin:/sbin:/usr/local/bin:/opt/homebrew/bin"
@@ -309,21 +312,38 @@ ls -la "$HOME" "$HOME/Library/Keychains"
                 "ls -l $HOME/.ssh", user=name)
 
     def package(self) -> None:
-        """The CI-built zip the owner downloads, made here from generic files."""
+        """The CI-built zip the owner downloads, made here from generic files.
+
+        It holds a real RTK program, built from the public source of the version the card names
+        (the owner's own binary is not on a runner), under hooks/bin/rtk.
+        """
         pkg = Path("/private/tmp/rehearsal-package")
-        (pkg / "hooks").mkdir(parents=True, exist_ok=True)
+        (pkg / "hooks" / "bin").mkdir(parents=True, exist_ok=True)
         (pkg / "hooks" / "tripwire.py").write_text("print('hook')\n")
         (pkg / "hooks" / "rules.json").write_text("{}\n")
-        (pkg / "managed-settings.json").write_text('{"allowManagedHooksOnly": true}\n')
+        rtk_src = Path(os.environ.get("RTK_BIN", ""))
+        if not rtk_src.is_file():
+            raise SystemExit("RTK_BIN names no file: the workflow must build RTK first")
+        rtk = pkg / "hooks" / "bin" / "rtk"
+        rtk.write_bytes(rtk_src.read_bytes())
+        rtk.chmod(0o755)
+        self.ctx.expect["rtk_size"] = str(rtk.stat().st_size)
+        self.ctx.expect["rtk_sha256"] = hashlib.sha256(rtk.read_bytes()).hexdigest()
+        managed = {"allowManagedHooksOnly": True, "hooks": {"PreToolUse": [{
+            "matcher": "Bash", "hooks": [{"type": "command",
+                                          "command": "/usr/local/libexec/rehearsal-hooks/bin/rtk "
+                                                     "hook claude"}]}]}}
+        (pkg / "managed-settings.json").write_text(json.dumps(managed, indent=1) + "\n")
         lines = []
-        for rel in ("hooks/tripwire.py", "hooks/rules.json", "managed-settings.json"):
+        members = ("hooks/tripwire.py", "hooks/rules.json", "hooks/bin/rtk", "managed-settings.json")
+        for rel in members:
             digest = hashlib.sha256((pkg / rel).read_bytes()).hexdigest()
             lines.append(f"{digest}  {rel}")
         (pkg / "MANIFEST.sha256").write_text("\n".join(lines) + "\n")
         buf = io.BytesIO()
         with zipfile.ZipFile(buf, "w") as zf:
             for rel in ("MANIFEST.sha256", "managed-settings.json", "hooks/tripwire.py",
-                        "hooks/rules.json"):
+                        "hooks/rules.json", "hooks/bin/rtk"):
                 zf.write(pkg / rel, rel)
         data = buf.getvalue()
         dest = f"{home(self.ctx.admin)}/Downloads/claude-guardrails-install-{COMMIT}.zip"
@@ -335,12 +355,84 @@ ls -la "$HOME" "$HOME/Library/Keychains"
         self.ctx.expect["managed_sha256"] = hashlib.sha256(
             (pkg / "managed-settings.json").read_bytes()).hexdigest()
         tree = []
-        for rel in ("hooks/tripwire.py", "hooks/rules.json"):
+        for rel in ("hooks/tripwire.py", "hooks/rules.json", "hooks/bin/rtk"):
             tree.append((f"./{rel}", hashlib.sha256((pkg / rel).read_bytes()).hexdigest()))
         tree.sort(key=lambda t: t[0].encode())
         # The card's pipeline hashes `./path` relative to the hooks folder, not the package.
         text = "".join(f"{digest}  ./{path[len('./hooks/'):]}\n" for path, digest in tree)
         self.ctx.expect["tree_sha256"] = hashlib.sha256(text.encode()).hexdigest()
+
+    def lima_standins(self) -> None:
+        """A stand-in `limactl` and the files inside a stand-in VM, for the runner cards.
+
+        A real Lima VM cannot start on a hosted macOS machine (the Lima probe job records what
+        happens), so `limactl shell` here runs a few named commands on the host with the VM's
+        /home/lima mapped to a folder, and records every argument it was given and the process
+        list at that moment, so the checks can see how the card's quoting and the registration
+        code travelled.
+        """
+        write_standin_sources()
+        for who in (self.ctx.agent, self.ctx.present):
+            bindir = f"{home(who)}/lima-vm/lima-2.2.1/bin"
+            self.sh(f"stand-in limactl for {who}",
+                    f"sudo install -d -o {who} -g staff -m 755 {bindir} && "
+                    f"sudo install -o {who} -g staff -m 755 {LIMA_STANDIN_SRC} {bindir}/limactl")
+        vm = f"{STANDIN_VM}/actions-runner"
+        self.sh("stand-in VM folder: runner program, shim for sudo, register script",
+                f"sudo install -d -o {self.ctx.agent} -g staff -m 755 {STANDIN_VM} {vm} "
+                f"{STANDIN_VM}/shim && "
+                f"sudo install -o {self.ctx.agent} -g staff -m 755 {CONFIG_STANDIN_SRC} {vm}/config.sh && "
+                f"sudo install -o {self.ctx.agent} -g staff -m 755 {SVC_STANDIN_SRC} {vm}/svc.sh && "
+                f"sudo install -o {self.ctx.agent} -g staff -m 755 {SUDO_SHIM_SRC} {STANDIN_VM}/shim/sudo && "
+                f"sudo install -o {self.ctx.agent} -g staff -m 644 {REGISTER_SRC} {vm}/register.sh && "
+                f"sudo chmod 755 {vm}/register.sh && ls -l {vm}")
+
+    def plant_owned_by_present(self) -> None:
+        """Make the six things of card 14 belong to the present account, as on the owner's Mac.
+
+        Homebrew is the runner's real one. The apps are small folders, except the two that other
+        steps use as signed stand-ins (links), which are owned by it as links. Traps: a link inside
+        Xcode to a file and to a folder that the new admin account owns, to show that the card's
+        chown never follows a link. A folder of temporary files three levels down in
+        /private/var/folders, as the system makes for an account.
+        """
+        p, a = self.ctx.present, self.ctx.admin
+        trap_file = f"{home(a)}/Documents/trap-target.txt"
+        trap_dir = "/Users/Shared/trap-dir"
+        self.sh("traps owned by the new admin account, outside the six",
+                f"sudo install -d -o {a} -g staff -m 755 {trap_dir} && "
+                f"sudo -u {a} /bin/sh -c 'echo trap > {trap_file}' && "
+                f"sudo /bin/sh -c 'echo trap > {trap_dir}/inside.txt; chown {a}:staff {trap_dir}/inside.txt' && "
+                f"ls -l {trap_file} {trap_dir}")
+        script = f"""
+set -e
+sudo chown -R {p}:admin /opt/homebrew
+if [ -L /Applications/Xcode.app ] || [ -e /Applications/Xcode.app ]; then
+  sudo mv /Applications/Xcode.app /Applications/Xcode-runner-image.app
+fi
+for app in Claude Docker; do
+  if [ ! -e /Applications/$app.app ] && [ ! -L /Applications/$app.app ]; then
+    sudo mkdir -p /Applications/$app.app/Contents/MacOS
+  fi
+done
+sudo mkdir -p /Applications/Xcode.app/Contents/Developer/usr/bin /Applications/Ollama.app/Contents/MacOS
+echo tool | sudo tee /Applications/Xcode.app/Contents/Developer/usr/bin/tool >/dev/null
+echo ollama | sudo tee /Applications/Ollama.app/Contents/MacOS/ollama >/dev/null
+sudo ln -s {trap_file} /Applications/Xcode.app/Contents/trap-file
+sudo ln -s {trap_dir} /Applications/Xcode.app/Contents/trap-dir
+if [ ! -e "/Applications/Google Chrome.app" ]; then
+  sudo mkdir -p "/Applications/Google Chrome.app/Contents/MacOS"
+  echo chrome | sudo tee "/Applications/Google Chrome.app/Contents/MacOS/chrome" >/dev/null
+fi
+sudo chown -R -h {p}:staff /Applications/Xcode.app /Applications/Ollama.app
+sudo chown -R {p}:admin "/Applications/Google Chrome.app"
+sudo chmod -R g+w "/Applications/Google Chrome.app"
+sudo chown -h {p}:staff /Applications/Claude.app /Applications/Docker.app
+sudo mkdir -p /private/var/folders/zz/rehearsalhash/T
+sudo chown {p} /private/var/folders/zz/rehearsalhash/T
+"""
+        self.sh("plant what the present account owns outside its home, as on the owner's Mac",
+                script)
 
     def stop_background(self) -> None:
         for proc in self.background:

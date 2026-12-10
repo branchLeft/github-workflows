@@ -10,49 +10,60 @@ from __future__ import annotations
 import hashlib
 import os
 import re
+import shutil
+import subprocess
 import sys
 from dataclasses import dataclass, field
 from pathlib import Path
 
 from model import Block, Fixture, Outcome, load_fixture
 from shell import Terminal
-from specs import Check, Ctx, Spec, make_specs
+from specs import Check, Ctx, Spec, empty, exact, has, lacks, make_specs, rc0
 from standins import COMMIT, WORK_PATH, Machine, home, make_password
+from vmstandin import STANDIN_VM
 
 NOT_REHEARSABLE = {
-    "1.1": "Proton Pass entry in a browser",
-    "1.2": "System Settings toggle (Control Center)",
-    "1.3": "System Settings Add Account sheet; the stand-in is made by sysadminctl from a "
+    "1.1": "Proton Pass entry in a browser", "1.2": "Proton Pass web page in a browser",
+    "1.3": "System Settings toggle (Control Center)",
+    "1.4": "System Settings Add Account sheet; the stand-in is made by sysadminctl from a "
            "script, so its home, secure token and UID come from that, not from the pane",
-    "1.7": "Fast User Switching and the first-login setup screens",
+    "1.8": "Fast User Switching and the first-login setup screens",
     "2.6": "System Settings toggle (Control Center)",
     "3.1": "browser download of Chrome", "3.2": "Finder and a disk image",
     "3.3": "Chrome Web Store and a Proton sign-in", "3.4": "claude.ai and Desk sign-in",
     "3.5": "GitHub sign-in",
-    "4.1": "Proton Pass entry in a browser",
+    "4.1": "Proton Pass entry in a browser", "4.2": "Proton Pass web page in a browser",
     "9.6": "a restart: stood in for by closing and reopening the new admin terminal, which "
            "loses its variables; FileVault unlock and launchd respawn are not rehearsable",
     "10.1": "the first GUI login of the agent account; stood in for by a terminal as that "
             "account",
-    "10.4": "Privacy & Security panes and an administrator dialog",
+    "10.4": "System Settings panes and an administrator dialog",
     "10.6": "read-and-acknowledge text only",
     "11.1": "Claude sign-in with an emailed code", "11.2": "a Claude Code session",
     "11.3": "Chrome and Claude in Chrome",
     "12.8": "a Claude session using computer use on a screen",
-    "12.10": "pasting into the Desk answer box",
+    "12.11": "pasting into the Desk answer box",
     "13.1": "a Claude session starting services; stood in for by listeners of the same names "
             "on the three ports, started as the agent account",
-    "14.1": "provider console", "14.2": "provider console", "14.3": "provider console",
-    "14.4": "provider console", "14.5": "provider console", "14.6": "provider console",
-    "14.7": "provider console", "14.8": "provider console",
-    "15.1": "Proton Pass entry in a browser",
-    "15.6": "a later sitting that is a different card",
-    "16.1": "browser download of the CI artifact; stood in for by a zip made from generic "
+    "15.1": "GitHub Settings page in a browser",
+    "15.6": "GitHub's New self-hosted runner page in a browser; the token is made there",
+    "15.11": "GitHub Settings page in a browser",
+    "16.1": "GitHub pull request page in a browser", "16.2": "GitHub job log page in a browser",
+    "16.5": "GitHub Settings page in a browser", "16.6": "GitHub pull request page in a browser",
+    "17.7": "read-and-acknowledge text only",
+    "17.15": "a restart and the FileVault unlock",
+    "18.1": "provider console", "18.2": "provider console", "18.3": "provider console",
+    "18.4": "provider console", "18.5": "provider console", "18.6": "provider console",
+    "18.7": "Claude Console in a browser", "18.8": "provider console",
+    "19.1": "Proton Pass entry in a browser", "19.2": "Proton Pass web page in a browser",
+    "19.7": "a later sitting that is a different card",
+    "20.1": "browser download of the CI artifact; stood in for by a zip made from generic "
             "files in Downloads",
-    "16.7": "a Claude session asked to rename a file and run a command",
-    "17.5": "prose: no command",
+    "20.7": "a Claude session asked to rename a file and run a command",
+    "21.1": "browser download of the CI artifact; stood in for by a zip made from generic "
+            "files in Downloads",
 }
-REHEARSED_AS = {"1.4": "0.shell", "16.8": "the card 12 step 4 and step 7 blocks again"}
+REHEARSED_AS = {"1.5": "0.shell"}
 SPECIAL = {"0.shell", "10.3", "10.5"}
 SESSION_OF = {"present account": "present", "new admin account": "admin", "agent account": "agent"}
 STATUS_ORDER = ("PASS", "PASS*", "FAIL", "NOT REHEARSABLE")
@@ -215,6 +226,7 @@ def scenario(r: Runner) -> None:
     _, uid = m.sh("the present account's UID", f"dscl . -read /Users/{c.present} UniqueID",
                   check=False)
     c.uid_delta = int(uid.split()[-1]) - 501 if uid.split()[-1].isdigit() else 1
+    c.expect["present_uid"] = uid.split()[-1]
     m.xcode()
     m.wrapper()
     m.present_home()
@@ -237,20 +249,19 @@ def scenario(r: Runner) -> None:
     r.record("0.shell", "0", "PASS" if ok else "FAIL", "present",
              "" if ok else f"the clean shell printed {shown!r}, the card says a bare % prompt")
     print(f"[0.shell] clean shell printed {shown!r}", flush=True)
-    r.not_rehearsable("1.1")
-    r.not_rehearsable("1.2")
-    r.not_rehearsable("1.3")
+    for step in ("1.1", "1.2", "1.3", "1.4"):
+        r.not_rehearsable(step)
     m.add_account(c.admin, "rehearsal admin", "admin", admin=True)
     m.admin_home()
-    r.record("1.4", "1", "PASS" if ok else "FAIL", "present",
+    r.record("1.5", "1", "PASS" if ok else "FAIL", "present",
              "the clean shell block of the rules, as 0.shell")
-    r.block("1.5", "present")
     r.block("1.6", "present")
+    r.block("1.7", "present")
     m.add_account("rehearsal-scratch1", "scratch one", "scratch1", admin=True)
     r.block("1.gb", "present", typed="rehearsal-scratch1", label="1.gb (a scratch admin account)")
     r.gone("1.gb.x", "1", "rehearsal-scratch1", "card 1 go-back: deletes the account and its home")
-    r.block("1.5", "present", label="1.5 (typed again after the go-back)", primary=False)
-    r.not_rehearsable("1.7")
+    r.block("1.6", "present", label="1.6 (typed again after the go-back)", primary=False)
+    r.not_rehearsable("1.8")
     r.terminal("admin")
 
     # ---- card 2
@@ -263,22 +274,22 @@ def scenario(r: Runner) -> None:
     _, git = m.sh("which git and python now", "/usr/bin/xcode-select -p; /usr/bin/python3 "
                   "--version; /usr/bin/xcrun --find git", check=False)
     r.side("2.x", "2", "/Library/Developer/CommandLineTools" in git, f"the Mac's developer folder is now Apple's tools: {git!r}")
-    for step in ("3.1", "3.2", "3.3", "3.4", "3.5", "4.1"):
+    for step in ("3.1", "3.2", "3.3", "3.4", "3.5", "4.1", "4.2"):
         r.not_rehearsable(step)
 
     # ---- card 4
-    r.block("4.2")
     r.block("4.3")
     r.block("4.4")
     r.block("4.5")
+    r.block("4.6")
     _, home_view = m.sh("the agent account's home as sysadminctl made it",
                         f"ls -lde {home(c.agent)}", check=False)
     r.side("4.x", "4", True, f"agent home after sysadminctl: {home_view}", note=True)
     r.block("4.gb", label="4.gb (the card's go-back, on the agent account just made)")
     r.gone("4.gb.x", "4", c.agent, "card 4 go-back: deletes the account and its home")
-    r.block("4.2", label="4.2 (typed again after the go-back)", primary=False)
-    r.block("4.4", label="4.4 (again after the go-back)", primary=False)
+    r.block("4.3", label="4.3 (typed again after the go-back)", primary=False)
     r.block("4.5", label="4.5 (again after the go-back)", primary=False)
+    r.block("4.6", label="4.6 (again after the go-back)", primary=False)
 
     # ---- card 5
     r.block("5.1")
@@ -384,44 +395,54 @@ def scenario(r: Runner) -> None:
         r.block(step)
     r.not_rehearsable("12.8")
     r.block("12.9")
-    r.not_rehearsable("12.10")
+    api_key_control(r)
+    r.block("12.10")
+    r.not_rehearsable("12.11")
     r.not_rehearsable("13.1")
     m.services_agent()
     r.block("13.2")
     r.block("13.3")
-    for step in ("14.1", "14.2", "14.3", "14.4", "14.5", "14.6", "14.7", "14.8", "15.1"):
-        r.not_rehearsable(step)
 
-    # ---- card 15, 16, 17
-    for step in ("15.2", "15.3", "15.4", "15.5"):
+    # ---- card 19 (the new SSH key), then 20 (guardrails) and 21 (RTK inside them)
+    r.not_rehearsable("19.1")
+    r.not_rehearsable("19.2")
+    for step in ("19.3", "19.4", "19.5", "19.6"):
         r.block(step)
-    r.not_rehearsable("15.6")
-    r.not_rehearsable("16.1")
+    r.not_rehearsable("19.7")
+    r.not_rehearsable("20.1")
     m.package()
-    for step in ("16.2", "16.3", "16.4", "16.5", "16.6"):
+    for step in ("20.2", "20.3", "20.4", "20.5", "20.6"):
         r.block(step)
-    r.not_rehearsable("16.7")
-    c.phase = "after16"
-    r.block("12.4", "agent", label="16.8 (card 12 step 4 again)", primary=False)
-    r.block("12.7", "agent", label="16.8 (card 12 step 7 again)", primary=False)
-    r.record("16.8", "16", "PASS" if all(x.verdict != "FAIL" for x in r.rows[-2:]) else "FAIL",
-             "agent", REHEARSED_AS["16.8"])
-    for step in ("17.1", "17.2", "17.3", "17.4"):
+    r.not_rehearsable("20.7")
+    c.phase = "after20"
+    for step in ("20.8", "20.9", "20.10"):
         r.block(step)
-    _, listing = m.sh("what arrived in the new admin's Documents",
-                      f"sudo ls -lR {home(c.admin)}/Documents", check=False)
-    r.side("17.x1", "17", "notes.txt" in listing, f"the copied folder holds: {listing!r}")
-    r.gone("17.x2", "17", c.present, "card 17: deletes the present account and its home")
-    r.block("17.v.i1")
-    r.not_rehearsable("17.5")
+    r.block("12.4", "agent", label="12.4 (card 12 step 4 again, after card 20)", primary=False)
+    r.block("12.7", "agent", label="12.7 (card 12 step 7 again, after card 20)", primary=False)
+    rtk_card(r)
+
+    # ---- cards 14 to 17: the hand-over, the runner, and the removal of the present account
+    m.lima_standins()
+    m.plant_owned_by_present()
+    hand_over(r)
+    runner_cards(r)
+    removal(r)
+    uid_reuse(r)
 
     # ---- the go-backs that were not rehearsed in place, in reverse card order
-    r.block("16.gb", "admin", primary=False, label="16.gb (the card's go-back)")
-    _, left16 = m.sh("what the guardrails go-back left",
+    r.block("21.gb", "admin", primary=False, label="21.gb (the card's go-back)")
+    _, left21a = m.sh("what the RTK go-back left in the agent account",
+                      f"sudo ls -A {home(c.agent)}/Library/Application\\ Support", check=False)
+    _, left21b = m.sh("what the RTK go-back left in the hooks folder",
+                      "ls /usr/local/libexec/rehearsal-hooks/bin 2>&1", check=False)
+    r.side("21.x", "21", "rtk" not in left21a.split() and "rtk" not in left21b.split(),
+           f"after the go-back: settings folder holds {left21a!r}, hooks bin holds {left21b!r}")
+    r.block("20.gb", "admin", primary=False, label="20.gb (the card's go-back)")
+    _, left20 = m.sh("what the guardrails go-back left",
                      "ls -ld /usr/local/libexec/rehearsal-hooks /Library/Application\\ Support/"
                      "ClaudeCode 2>&1", check=False)
-    r.side("16.x", "16", left16.count("No such file") == 2, f"after the go-back: {left16!r}")
-    r.block("15.gb.i1", "admin", primary=False, label="15.gb (the card's go-back)")
+    r.side("20.x", "20", left20.count("No such file") == 2, f"after the go-back: {left20!r}")
+    r.block("19.gb.i1", "admin", primary=False, label="19.gb (the card's go-back)")
     r.block("5.gb.i1", "admin", primary=False, label="5.gb (the card's go-back, first command)")
     r.block("5.gb.i2", "admin", primary=False, label="5.gb (the card's go-back, second command)")
     r.block("2.gb.i1", "admin", primary=False, label="2.gb (the card's go-back)")
@@ -430,26 +451,329 @@ def scenario(r: Runner) -> None:
     r.side("2.x2", "2", "Xcode" in back, f"after the go-back xcode-select -p prints {back!r}")
 
 
-def run_codesign(r: Runner) -> None:
+def run_codesign(r: Runner, bid: str = "10.3") -> None:
     c = r.ctx
     team_d, team_c = c.expect.get("team_Docker"), c.expect.get("team_Claude")
-    block = r.fixture.blocks["10.3"]
+    block = r.fixture.blocks[bid]
     if not team_d or not team_c:
-        r.record("10.3", "10", "NOT REHEARSABLE", "agent",
+        r.record(bid, block.card, "NOT REHEARSABLE", "agent",
                  "Docker.app and Claude.app are not on the runner and no other app signed by "
                  "a third party was found to stand in for them")
         return
     text = block.text.replace("9BNSXJN65R", team_d).replace("Q6L2SF6YDW", team_c)
     spec = Spec((lambda o, cc: None if o.lines == ["both apps are as their makers signed them"]
                  else f"printed {o.lines!r}",))
-    r.block("10.3", text=text, spec=spec, label="10.3")
+    r.block(bid, text=text, spec=spec, label=bid)
     r.rows[-1].verdict = "PASS*" if r.rows[-1].verdict == "PASS" else r.rows[-1].verdict
     r.rows[-1].detail = ("stand-in apps signed by other makers; the card's two Team IDs were "
                          "replaced by theirs. " + r.rows[-1].detail)
     wrong = block.text.replace("9BNSXJN65R", "ZZZZZZZZZZ").replace("Q6L2SF6YDW", team_c)
     spec2 = Spec((lambda o, cc: None if "both apps" not in o.out and o.rc != 0
                   else "a wrong Team ID was accepted",))
-    r.block("10.3", text=wrong, spec=spec2, label="10.3 (control: a wrong Team ID)", primary=False)
+    r.block(bid, text=wrong, spec=spec2, label=f"{bid} (control: a wrong Team ID)", primary=False)
+
+
+def api_key_control(r: Runner) -> None:
+    """Card 12 step 9 must be able to say 1: plant a key helper and a key variable, then remove."""
+    c, m = r.ctx, r.machine
+    m.sh("plant a key-helper entry in the agent account's settings (control)",
+         "/bin/mkdir -p $HOME/.claude && print -r -- '{\"apiKeyHelper\": \"x\"}' > "
+         "$HOME/.claude/settings.local.json", user=c.agent)
+    block = r.fixture.blocks["12.9"]
+    text = block.text.replace("/usr/bin/printenv", "ANTHROPIC_API_KEY=x /usr/bin/printenv")
+    r.block("12.9", text=text, spec=Spec((exact(r"^1$", r"^1$"),)),
+            label="12.9 (control: a key helper and a key variable are planted)", primary=False)
+    m.sh("remove the planted settings file", "/bin/rm -f $HOME/.claude/settings.local.json",
+         user=c.agent)
+    r.block("12.9", label="12.9 (again, after the control)", primary=False)
+
+
+def parse_calls(text: str) -> list[dict[str, list[str]]]:
+    """The stand-in limactl's log: one entry per call, its arguments and the process list."""
+    calls: list[dict[str, list[str]]] = []
+    part = ""
+    for line in text.splitlines():
+        if line == "ARGV":
+            calls.append({"argv": [], "ps": []})
+            part = "argv"
+        elif line == "PS":
+            part = "ps"
+        elif line == "END":
+            part = ""
+        elif calls and part == "argv":
+            calls[-1]["argv"].append(line[1:-1] if line.startswith("<") and line.endswith(">")
+                                     else line)
+        elif calls and part == "ps":
+            calls[-1]["ps"].append(line)
+    return calls
+
+
+def lima_log(r: Runner) -> str:
+    _, out = r.machine.sh("what the stand-in limactl logged",
+                          f"sudo cat {home(r.ctx.agent)}/standin-limactl.log 2>&1", check=False,
+                          show=False)
+    return out
+
+
+def clear_lima_log(r: Runner) -> None:
+    r.machine.sh("clear the stand-in limactl log", f"sudo rm -f {home(r.ctx.agent)}/standin-limactl.log",
+                 show=False)
+
+
+def inner_command(block: Block) -> str:
+    found = re.search(r'/bin/bash -c "(.*)"\'$', block.text.strip())
+    return found.group(1).replace('\\"', '"') if found else ""
+
+
+def runner_cards(r: Runner) -> None:
+    """Cards 15 and 16: what can be run on a hosted macOS machine, up to the virtual machine."""
+    c, m = r.ctx, r.machine
+    for step in ("15.1",):
+        r.not_rehearsable(step)
+    r.block("15.2")
+    for step in ("15.3", "15.4"):
+        clear_lima_log(r)
+        r.block(step)
+        calls = parse_calls(lima_log(r))
+        want = ["shell", "ghrunner", "/bin/bash", "-c", inner_command(r.fixture.blocks[step])]
+        got = calls[-1]["argv"] if calls else []
+        r.side(f"{step}.x", "15", got == want,
+               f"limactl was given exactly these arguments, the command as one argument: {got!r}")
+    r.block("15.5")
+    r.not_rehearsable("15.6")
+    clear_lima_log(r)
+    r.block("15.7")
+    r.block("15.8")
+    calls = parse_calls(lima_log(r))
+    leaked = "<throwaway>" in lima_log(r)
+    r.side("15.8.x1", "15", bool(calls) and not leaked,
+           "the registration code was on no command line anywhere on the machine when limactl "
+           f"ran (process list of {len(calls[-1]['ps']) if calls else 0} lines searched)")
+    _, args = m.sh("what the stand-in runner's config.sh was given",
+                   f"sudo cat {STANDIN_VM}/actions-runner/config-args.txt", check=False)
+    digest = hashlib.sha256(c.pw["token"].encode()).hexdigest()
+    want_args = ["arg --unattended", "arg --url", "arg https://github.com/branchLeft/workspace",
+                 "arg --token", f"token-sha256 {digest}", "arg --name",
+                 "arg rehearsal-agent-ghrunner", "arg --no-default-labels", "arg --labels",
+                 "arg self-hosted,Linux,branchleft-workspace", "arg --work", "arg _work"]
+    r.side("15.8.x2", "15", args.splitlines() == want_args,
+           f"config.sh got the card's options and the registration code intact: {args!r}")
+    r.block("15.9")
+    r.block("15.10")
+    r.not_rehearsable("15.11")
+    for step in ("16.1", "16.2"):
+        r.not_rehearsable(step)
+    r.block("16.3")
+    r.block("16.4")
+    for step in ("16.5", "16.6"):
+        r.not_rehearsable(step)
+
+
+def hand_over(r: Runner) -> None:
+    """Card 14, with the traps planted by plant_owned_by_present."""
+    c, m = r.ctx, r.machine
+    for step in ("14.1", "14.2", "14.3", "14.4"):
+        r.block(step)
+    sweep = r.fixture.blocks["14.7"].text.replace(
+        "find /System/Volumes/Data -xdev", "find /System/Volumes/Data/Applications -xdev")
+    r.block("14.7", text=sweep, label="14.7 (control: before the hand-over, on /Applications only)",
+            spec=Spec((rc0(), has(r"^/System/Volumes/Data/Applications/")), ("admin",), None,
+                      1200.0), primary=False)
+    r.block("14.5")
+    r.block("14.6")
+    trap_file = f"{home(c.admin)}/Documents/trap-target.txt"
+    _, owners = m.sh("the link targets outside the six, and the links themselves",
+                     f"sudo stat -f '%Su %N' {trap_file} /Users/Shared/trap-dir "
+                     "/Users/Shared/trap-dir/inside.txt "
+                     "/Applications/Xcode.app/Contents/trap-file "
+                     "/Applications/Xcode.app/Contents/trap-dir", check=False)
+    lines = owners.splitlines()
+    ok = (len(lines) == 5 and all(ln.startswith(f"{c.admin} ") for ln in lines[:3])
+          and all(ln.startswith("root ") for ln in lines[3:]))
+    r.side("14.x1", "14", ok, "chown -h changed the two links in Xcode and not what they point "
+           f"at: {owners!r}")
+    r.block("14.7")
+    r.block("14.8")
+    r.block("14.9")
+    r.block("14.10")
+    run_codesign(r, "14.11")
+    r.block("14.gb", primary=False)
+    _, back = m.sh("who owns what after the go-back",
+                   "sudo stat -f '%Su:%Sg %N' /opt/homebrew /Applications/Xcode.app "
+                   "/Applications/Ollama.app \"/Applications/Google Chrome.app\" "
+                   "/Applications/Xcode.app/Contents/Developer/usr/bin/tool", check=False)
+    r.side("14.x2", "14", all(ln.startswith(f"{c.present}:") for ln in back.splitlines())
+           and len(back.splitlines()) == 5, f"after the go-back the present account owns them "
+           f"again: {back!r}")
+    r.block("14.5", primary=False, label="14.5 (again after the go-back)")
+    r.block("14.6", primary=False, label="14.6 (again after the go-back)")
+    r.block("14.9", primary=False, label="14.9 (again after the go-back)")
+
+
+def removal(r: Runner) -> None:
+    """Card 17, with the refusals of its copy and its confirmation tried first."""
+    c, m = r.ctx, r.machine
+    r.block("17.1")
+    r.block("17.2")
+    r.block("17.3")
+    m.sh("a hidden file and a link in the folder to copy, to count",
+         "print -r -- hidden > $HOME/Documents/.hidden-note && ln -s /etc/hosts "
+         "$HOME/Documents/link-to-hosts", user=c.present)
+    for bad in (".ssh", "Library", "workspace", "a/b"):
+        r.block("17.4", typed=bad, primary=False, label=f"17.4 (control: the name {bad!r})")
+        r.block("17.5", primary=False, label=f"17.5 (control: refuses {bad!r})",
+                spec=Spec((has(r"^refused: "), lacks(r"^copied")), ()))
+    r.block("17.4")
+    r.block("17.5")
+    r.block("17.6")
+    _, listing = m.sh("what arrived in the new admin's Documents",
+                      f"sudo ls -lRA {home(c.admin)}/Documents", check=False)
+    r.side("17.x1", "17", "notes.txt" in listing and ".hidden-note" in listing and
+           "link-to-hosts" in listing, f"the copied folder holds: {listing!r}")
+    r.not_rehearsable("17.7")
+    r.block("17.8")
+    r.block("17.9")
+    r.block("17.10")
+    r.block("17.11", typed="not-the-name", primary=False, label="17.11 (control: a wrong name)")
+    r.block("17.12", primary=False, label="17.12 (control: a wrong name)",
+            spec=Spec((exact(r"^names differ$"),), ()))
+    r.block("17.13", primary=False, label="17.13 (control: a wrong name deletes nothing)",
+            spec=Spec((empty(),), ()))
+    _, still = m.sh("the account is still there after the wrong name",
+                    f"dscl . -read /Users/{c.present} UniqueID", check=False)
+    r.side("17.x2", "17", "UniqueID" in still, f"after the wrong name the account exists: {still!r}")
+    r.block("17.11")
+    r.block("17.12")
+    r.block("17.13")
+    r.gone("17.x3", "17", c.present, "card 17: deletes the present account and its home")
+    r.block("17.14")
+    r.not_rehearsable("17.15")
+    for step in ("18.1", "18.2", "18.3", "18.4", "18.5", "18.6", "18.7", "18.8"):
+        r.not_rehearsable(step)
+
+
+def uid_reuse(r: Runner) -> None:
+    """Show the hazard card 14 prevents, then the card's order closing it, on scratch accounts."""
+    m = r.machine
+
+    def uid_of(name: str) -> str:
+        _, out = m.sh(f"the number of {name}", f"dscl . -read /Users/{name} UniqueID", check=False,
+                      show=False)
+        return out.split()[-1] if out.split() else ""
+
+    def remove(name: str) -> None:
+        m.sh(f"delete the scratch account {name}", f"sudo /usr/sbin/sysadminctl -deleteUser {name}",
+             check=False)
+
+    # the red: nothing handed over, then a new account
+    m.add_account("rehearsal-red1", "red one", "scratch2", admin=False)
+    red1 = uid_of("rehearsal-red1")
+    m.sh("a folder outside the home, owned by the scratch account",
+         f"sudo install -d -o rehearsal-red1 -g staff -m 755 /Users/Shared/red-owned && "
+         f"sudo -u rehearsal-red1 /bin/sh -c 'echo x > /Users/Shared/red-owned/file'")
+    remove("rehearsal-red1")
+    m.add_account("rehearsal-red2", "red two", "scratch2", admin=False)
+    red2 = uid_of("rehearsal-red2")
+    _, who = m.sh("who owns the folder now", "stat -f '%Su %u' /Users/Shared/red-owned",
+                  check=False)
+    reused = red1 == red2 and who.startswith("rehearsal-red2")
+    r.side("17.x4", "17", True, f"RED, no hand-over: first account number {red1}, next account "
+           f"{red2}; the folder the first one owned is now owned by: {who!r}; the next account "
+           f"inherited it: {reused}", note=True)
+    remove("rehearsal-red2")
+    # the green: the card's order, hand over first, then delete, then a new account
+    m.add_account("rehearsal-green1", "green one", "scratch2", admin=False)
+    green1 = uid_of("rehearsal-green1")
+    m.sh("a folder outside the home, owned by the scratch account",
+         "sudo install -d -o rehearsal-green1 -g staff -m 755 /Users/Shared/green-owned")
+    _, swept = m.sh("the sweep of card 14 finds it",
+                    f"sudo find /System/Volumes/Data/Users/Shared -xdev -user {green1} -print "
+                    "2>/dev/null", check=False)
+    m.sh("hand it to root, as card 14 does for its six",
+         "sudo chown -R -h root:wheel /Users/Shared/green-owned")
+    remove("rehearsal-green1")
+    m.add_account("rehearsal-green2", "green two", "scratch2", admin=False)
+    green2 = uid_of("rehearsal-green2")
+    _, who2 = m.sh("who owns the folder now", "stat -f '%Su' /Users/Shared/green-owned",
+                   check=False)
+    _, after = m.sh("the sweep of card 14, for the new account's number, on all of the Data volume",
+                    f"sudo find /System/Volumes/Data -xdev -path /System/Volumes/Data/Users/"
+                    f"rehearsal-green2 -prune -o -user {green2} -print 2>/dev/null | head -20",
+                    check=False)
+    r.side("17.x5", "17", "green-owned" in swept and who2.strip() == "root" and not after.strip(),
+           f"GREEN, the card's order: the sweep found the folder ({swept.strip()!r}); after the "
+           f"hand-over and deletion the next account (number {green2}, first was {green1}) owns "
+           f"nothing outside its home: owner now {who2.strip()!r}, sweep {after.strip()!r}")
+    remove("rehearsal-green2")
+    m.sh("clean up the scratch folders", "sudo rm -rf /Users/Shared/red-owned "
+         "/Users/Shared/green-owned", check=False)
+
+
+def rtk_card(r: Runner) -> None:
+    """Card 21. The agent account is logged out first, as the card says."""
+    c, m = r.ctx, r.machine
+    r.not_rehearsable("21.1")
+    r.end_terminal("agent")
+    m.sh("log the agent account out: end its programs (the stand-in services)",
+         f"sudo pkill -KILL -u {c.agent}; sleep 3; pgrep -u {c.agent} | wc -l", check=False)
+    m.sh("Library/Application Support, which the agent account's first login makes",
+         "/bin/mkdir -p \"$HOME/Library/Application Support\"", user=c.agent)
+    r.block("21.2")
+    r.block("21.3")
+    r.block("21.4")
+    r.block("21.5")
+    good = r.fixture.blocks["21.5"].good
+    found = re.search(r"`(\d+)`, then `([0-9a-f]{64})  hooks/bin/rtk`", good)
+    out = r.machine.sh("the unpacked package's program, again, for the control",
+                       "cd /private/tmp/rehearsal-package && wc -c < hooks/bin/rtk && shasum -a 256 "
+                       "hooks/bin/rtk", check=False)[1]
+    mine = [ln.strip() for ln in out.splitlines()]
+    card_values = [found.group(1), f"{found.group(2)}  hooks/bin/rtk"] if found else []
+    r.side("21.x1", "21", bool(found) and mine[:1] != card_values[:1] and
+           mine[1:2] != card_values[1:2],
+           "control: the card's own size and digest do not match the program built here, so the "
+           "card's step 5 would say STOP if it were given a different program "
+           f"(this run: {mine!r}; the card: {card_values!r})", note=True)
+    r.block("21.6")
+    r.block("21.7")
+    r.block("21.8")
+    r.block("21.9")
+    r.block("21.10")
+    r.block("21.11")
+    r.block("21.12")
+    r.block("21.13")
+    r.block("21.14")
+    r.block("21.15")
+    r.block("21.16")
+    rtk_control(r)
+
+
+def rtk_control(r: Runner) -> None:
+    """The check of step 13 must be able to fail: RTK with a partial settings file keeps history."""
+    block = r.fixture.blocks["21.11"]
+    lines = block.text.splitlines()
+    start = next(i for i, ln in enumerate(lines) if ln.endswith("<<'RTKCFG'"))
+    full = "\n".join(lines[start + 1:-1]) + "\n"
+    partial = "[tracking]\nenabled = false\n"
+    rtk = "/usr/local/libexec/rehearsal-hooks/bin/rtk"
+    results: dict[str, bool] = {}
+    for kind, cfg in (("partial", partial), ("complete", full)):
+        base = Path(f"/private/tmp/rtk-control-{kind}")
+        shutil.rmtree(base, ignore_errors=True)
+        (base / "Library" / "Application Support" / "rtk").mkdir(parents=True)
+        (base / "repo").mkdir()
+        (base / "Library" / "Application Support" / "rtk" / "config.toml").write_text(cfg)
+        env = {"HOME": str(base), "PATH": "/usr/bin:/bin"}
+        subprocess.run(["/usr/bin/git", "init", "-q", str(base / "repo")], check=False, env=env)
+        subprocess.run([rtk, "git", "status"], cwd=base / "repo", env=env, check=False,
+                       capture_output=True, timeout=120)
+        names = sorted(p.name for p in (base / "Library" / "Application Support" / "rtk").iterdir())
+        results[kind] = "history.db" in names
+        print(f"[21.x2] {kind} settings: files in the folder after one run: {names}", flush=True)
+    r.side("21.x2", "21", results == {"partial": True, "complete": False},
+           "control for step 13: with a settings file whose section is incomplete RTK silently "
+           f"keeps a history database (found: {results['partial']}); with the card's complete one "
+           f"it does not (found: {results['complete']})", note=True)
 
 
 # ===================================================================== check and main
@@ -475,12 +799,14 @@ def coverage_problems(fixture: Fixture, specs: dict[str, Spec]) -> list[str]:
 def new_ctx() -> Ctx:
     names = {"present": "rehearsal-present", "admin": "rehearsal-admin", "agent": "rehearsal-agent"}
     pw = {k: make_password() for k in ("present", "admin", "agent", "pp", "scratch1", "scratch2")}
+    pw["token"] = make_password(29)
     xcode = "/Applications/Xcode.app"
     return Ctx(present=names["present"], admin=names["admin"], agent=names["agent"],
                xcode=xcode, pw=pw,
                values={"NEW_USER": names["admin"], "OLD_USER": names["present"],
                        "AGENT_USER": names["agent"], "KEYNAME": "rehearsal-key",
-                       "COMMIT": COMMIT, "FOLDER": "Documents"})
+                       "COMMIT": COMMIT, "FOLDER": "Documents", "CONFIRM": names["present"],
+                       "RUNNER_TOKEN": pw["token"]})
 
 
 def summary(r: Runner, fixture: Fixture) -> int:

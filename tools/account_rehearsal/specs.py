@@ -22,7 +22,7 @@ class Ctx:
     pw: dict[str, str]
     values: dict[str, str]
     digest16: str = ""
-    phase: str = "before16"
+    phase: str = "before20"
     expect: dict[str, str] = field(default_factory=dict)
     probe_labels: list[str] = field(default_factory=list)
     console_user: str = ""
@@ -176,8 +176,8 @@ def make_specs(c: Ctx) -> dict[str, Spec]:
     def token(user: str, state: str, full: str) -> Check:
         return has(rf"Secure token is {state} for user .*{re.escape(full)}")
 
-    add("1.5", rc0(), empty(), typed="NEW_USER")
-    add("1.6", rc0(), nlines(5),
+    add("1.6", rc0(), empty(), typed="NEW_USER")
+    add("1.7", rc0(), nlines(5),
         alt(has(r"^UniqueID: 502$"), shifted(502),
             "UID is higher than the card's: the runner's own accounts take the numbers the "
             "owner's Mac gives the present account"),
@@ -206,12 +206,12 @@ def make_specs(c: Ctx) -> dict[str, Spec]:
     add("2.gb.i1", rc0(), empty(), answers=("admin",))
     add("5.gb.i1", rc0(), empty(), answers=("admin",))
     add("5.gb.i2", rc0(), empty())
-    add("15.gb.i1", rc0(), empty())
-    add("4.2", rc0(), empty(), typed="AGENT_USER")
-    add("4.3", nlines(2), has(r"no such user$"), has(r"^length=[1-9]\d*$"))
-    add("4.4", rc0(), lacks(r"(?i)\berror\b"), has(r"/Users/"),
+    add("19.gb.i1", rc0(), empty())
+    add("4.3", rc0(), empty(), typed="AGENT_USER")
+    add("4.4", nlines(2), has(r"no such user$"), has(r"^length=[1-9]\d*$"))
+    add("4.5", rc0(), lacks(r"(?i)\berror\b"), has(r"/Users/"),
         answers=("admin", "agent", "agent"), timeout=240.0)
-    add("4.5", rc0(), nlines(5),
+    add("4.6", rc0(), nlines(5),
         alt(has(r"^UniqueID: 503$"), shifted(503),
             "UID is higher than the card's: the runner's own accounts take the numbers the "
             "owner's Mac gives the present account"),
@@ -308,27 +308,164 @@ def make_specs(c: Ctx) -> dict[str, Spec]:
             f"digest does not start with the card-5 digest {c.digest16!r}"))
     add("12.6", rc0(), nlines(3), lacks(r"No such file"))
     add("12.7", probes_all("REFUSED"))
-    add("12.9", rc0(), call(lsof_names), lacks(r"^(postgres|redis-ser|ollama)\s"), lacks(rf"^\S+\s+\d+\s+{p}\s"),
+    add("12.10", rc0(), call(lsof_names), lacks(r"^(postgres|redis-ser|ollama)\s"), lacks(rf"^\S+\s+\d+\s+{p}\s"),
         lacks(r":(5432|6379|11434) "), answers=("admin",))
     add("13.2", rc0(), call(listening_check), answers=("admin",))
     add("13.3", probes_all("REFUSED"))
-    add("15.2", rc0(), empty(), typed="KEYNAME")
-    add("15.3", rc0(), has(r"SHA256:"), has(r"\+-+\[SHA256\]-+\+"), answers=("pp", "pp"),
+    add("19.3", rc0(), empty(), typed="KEYNAME")
+    add("19.4", rc0(), has(r"SHA256:"), has(r"\+-+\[SHA256\]-+\+"), answers=("pp", "pp"),
         timeout=180.0)
-    add("15.4", rc0(), nlines(1), has(r"^ssh-ed25519 \S+ rehearsal-key$"))
-    add("15.5", rc0(), exact(r"^\S{12} rehearsal-key$"))
-    add("16.2", rc0(), empty(), typed="COMMIT")
-    add("16.3", nlines(2), call(zip_digest_check), has(r"^0$"))
-    add("16.4", exact(r"^\s*0$"))
-    add("16.5", rc0(), exact(r"^guardrails installed$"), answers=("admin",))
-    add("16.6", nlines(5), call(readback_check), answers=())
-    add("16.gb", rc0(), answers=("admin", "admin"))
-    add("17.1", rc0(), empty(), typed="OLD_USER")
-    add("17.2", rc0(), empty(), typed="FOLDER")
-    add("17.3", rc0(), empty(), answers=("admin",))
-    add("17.4", rc0(), no_problem_text(), answers=("admin",))
-    add("17.v.i1", call(accounts_check))
+    add("19.5", rc0(), nlines(1), has(r"^ssh-ed25519 \S+ rehearsal-key$"))
+    add("19.6", rc0(), exact(r"^\S{12} rehearsal-key$"))
+    add("20.2", rc0(), empty(), typed="COMMIT")
+    add("20.3", nlines(2), call(zip_digest_check), has(r"^0$"))
+    add("20.4", exact(r"^\s*0$"))
+    add("20.5", rc0(), exact(r"^guardrails installed$"), answers=("admin",))
+    add("20.6", nlines(5), call(readback_check), answers=())
+    add("20.gb", rc0(), answers=("admin", "admin"))
+    add("20.8", rc0(), empty(), typed="NEW_USER")
+    add("20.9", exact(r"^OK +the managed settings file is in place$",
+                      r"^OK +the installed hooks are in place$"))
+    add("20.10", probes_all("REFUSED"))
+    add("12.9", exact(r"^0$", r"^0$"))
+    add_cards_14_to_17(add, c)
+    add_card_21(add, c)
     return s
+
+
+def add_cards_14_to_17(add: Callable[..., None], c: Ctx) -> None:
+    """Specs for the hand-over, the runner cards and the removal of the present account."""
+    admin = ("admin",)
+    add("14.1", rc0(), empty(), typed="OLD_USER")
+    add("14.2", rc0(), empty(), typed="AGENT_USER")
+    add("14.3", exact(r"^\d+$"), call(present_uid_check))
+    add("14.4", rc0(), nlines(6),
+        call(lambda o, cc: None if all(ln.startswith(cc.present + ":") for ln in o.lines)
+             else f"a line does not start with the present account's name: {o.lines!r}"))
+    add("14.5", rc0(), has(r"^handed over$"), answers=admin, timeout=1800.0)
+    add("14.6", exact(r"^\s*0$"), answers=admin, timeout=1800.0)
+    add("14.7", call(var_folders_only), answers=admin, timeout=2400.0)
+    add("14.8", rc0(), has(r"^temporary folders cleared$"), answers=admin, timeout=600.0)
+    add("14.9", rc0(), empty(), answers=admin, timeout=2400.0)
+    add("14.10", alt(has(r"^postgres \(PostgreSQL\) 14"), has(r"^postgres \(PostgreSQL\) \d+"),
+                     "the image's Homebrew has no PostgreSQL 14 (a link from the 14 name to a "
+                     "newer one stands in), so the version number differs"),
+        answers=admin)
+    add("14.11", rc0(), exact(r"^both apps are as their makers signed them$"))
+    add("14.gb", rc0(), has(r"^given back$"), answers=admin, timeout=1800.0)
+    add("15.2", rc0(), empty(), typed="AGENT_USER")
+    add("15.3", rc0(), has(r"standin: not run on the host"), call(outer_only), answers=admin)
+    add("15.4", rc0(), has(r"standin: not run on the host"), call(outer_only), answers=admin)
+    add("15.5", rc0(), exact(r"^93bc0094201611c3ce8b68ae5cbdcbd62d853c18a4c5d3b0b6984f5dd1db561b"
+                             r"  /home/lima/actions-runner/register\.sh$"), answers=admin)
+    add("15.7", rc0(), empty(), typed="RUNNER_TOKEN")
+    add("15.8", rc0(), has(r"^Runner successfully added$"), answers=admin)
+    add("15.9", exact(r"^0$"))
+    add("15.10", rc0(), has(r"^Run as user: lima$"), has(r"active \(running\)"), answers=admin)
+    add("16.3", rc0(), empty(), typed="OLD_USER")
+    add("16.4", rc0(), has(r"^ghrunner +Stopped"), call(outer_only), answers=admin)
+    add("17.1", rc0(), empty(), typed="OLD_USER")
+    add("17.2", rc0(), has(r"^Documents$"), answers=admin)
+    add("17.3", rc0(), has(r"^[0-9.]+[BKMG]\t\./Documents$"), answers=admin)
+    add("17.4", rc0(), empty(), typed="FOLDER")
+    add("17.5", rc0(), exact(r"^copied: Documents$"), answers=admin)
+    add("17.6", rc0(), call(counts_equal), answers=admin)
+    add("17.8", rc0(), exact(r"^256 SHA256:\S+ rehearsal-present-dummy \(ED25519\)$"),
+        answers=admin)
+    add("17.9", alt(call(lambda o, cc: None if o.lines and o.lines[-1].strip() == "0"
+                         else f"printed {o.lines[-1:]!r}, card: 0"),
+                    call(lambda o, cc: small_count(o.lines[-1:] or [""])),
+                    "a few Apple helper programs of the present account were started again by "
+                    "the system; the card says a small number that stays the same is fine"))
+    add("17.10", rc0(), empty(), answers=admin, timeout=2400.0)
+    add("17.11", rc0(), empty(), typed="CONFIRM")
+    add("17.12", exact(r"^same name$"))
+    add("17.13", rc0(), has(r"^account deleted$"), answers=admin, timeout=300.0)
+    add("17.14", call(accounts_after_removal), answers=admin)
+
+
+def add_card_21(add: Callable[..., None], c: Ctx) -> None:
+    """Specs for RTK inside the guardrails package."""
+    admin = ("admin",)
+    add("21.2", rc0(), empty(), typed="COMMIT")
+    add("21.3", nlines(2), call(zip_digest_check), has(r"^0$"))
+    add("21.4", exact(r"^\s*0$"))
+    add("21.5", call(rtk_size_digest))
+    add("21.6", rc0(), exact(r"^guardrails installed$"), answers=admin)
+    add("21.7", call(rtk_readback))
+    add("21.8", rc0(), empty(), typed="AGENT_USER")
+    add("21.9", alt(call(lambda o, cc: None if len(o.lines) == 2 and o.lines[1].strip() == "0"
+                         else f"printed {o.lines!r}, card: the home, then 0"),
+                    call(lambda o, cc: small_count(o.lines[1:2] or [""])),
+                    "a few Apple helper programs were started again by the system after the "
+                    "agent account's programs were ended; the card says a small number that "
+                    "stays the same is fine"),
+        has(r"^/Users/"))
+    add("21.10", exact(r"No such file or directory$"), answers=admin)
+    add("21.11", rc0(), exact(r"^settings installed$"), answers=admin)
+    add("21.12", has(r"^exit 1$"), lacks(r"(?i)unrecognized|usage:"), answers=admin)
+    add("21.13", exact(r"^config\.toml$", r"^0$"), answers=("admin", "admin"))
+    add("21.14", rc0(), exact(r'^"command":"rtk git status"$'), answers=admin)
+    add("21.15", exact(r"^0$"), answers=admin)
+    add("21.16", rc0(), exact(r"^Permission denied$", r"^Operation not permitted$"), answers=admin)
+    add("21.gb", rc0(), empty(), answers=admin)
+
+
+def present_uid_check(o: Outcome, c: Ctx) -> str | None:
+    want = c.expect.get("present_uid", "")
+    got = o.lines[0].strip() if o.lines else ""
+    return None if got == want else f"printed {got!r}, the present account's number is {want!r}"
+
+
+def var_folders_only(o: Outcome, c: Ctx) -> str | None:
+    other = [ln for ln in o.lines if not ln.startswith("/System/Volumes/Data/private/var/folders/")]
+    return None if not other else f"the sweep found files the card does not allow for: {other[:8]!r}"
+
+
+def outer_only(o: Outcome, c: Ctx) -> str | None:
+    c.notes.append("only the layers up to limactl were rehearsed: the commands inside the virtual "
+                   "machine need a real one, and a hosted macOS runner cannot start one")
+    return None
+
+
+def counts_equal(o: Outcome, c: Ctx) -> str | None:
+    m = re.search(r"in the old account: (\d+), copied: (\d+)", o.out)
+    if not m:
+        return f"no counts line in {o.lines!r}"
+    return None if m.group(1) == m.group(2) and int(m.group(1)) > 0 else (
+        f"counts {m.group(1)} and {m.group(2)}, card: equal and above 0")
+
+
+def accounts_after_removal(o: Outcome, c: Ctx) -> str | None:
+    names = sorted(ln.split()[0] for ln in o.lines if re.fullmatch(r"\S+\s+\d+", ln.strip()))
+    wanted = sorted([c.admin, c.agent])
+    if names != wanted:
+        if names == sorted([*wanted, "runner"]):
+            c.notes.append("the runner's own account is listed too (it stands where the "
+                           "present account's UID is on the owner's Mac)")
+        else:
+            return f"accounts at or above 500: {names}, card: {wanted}"
+    if not any("No such file or directory" in ln for ln in o.lines):
+        return "no `No such file or directory` line for the deleted account's home"
+    fde = [ln for ln in o.lines if re.fullmatch(r"[^,\s]+,[0-9A-F-]{36}", ln.strip())]
+    if not any(ln.startswith(c.admin + ",") for ln in fde):
+        c.notes.append("`fdesetup list` does not show the new admin account: the stand-in "
+                       "account was made by script and holds no secure token, as in card 2")
+    return None
+
+
+def rtk_size_digest(o: Outcome, c: Ctx) -> str | None:
+    want = [c.expect.get("rtk_size", ""), c.expect.get("rtk_sha256", "") + "  hooks/bin/rtk"]
+    c.notes.append("the program is built in this run from the public source of the version the "
+                   "card names, so the card's size and digest are replaced by this run's; the "
+                   "unchanged card values are shown to be refused by the control row")
+    return None if o.lines == want else f"printed {o.lines!r}, expected {want!r}"
+
+
+def rtk_readback(o: Outcome, c: Ctx) -> str | None:
+    want = [f"{c.expect.get('rtk_sha256', '')}  /usr/local/libexec/rehearsal-hooks/bin/rtk",
+            f"root:wheel -rwxr-xr-x {c.expect.get('rtk_size', '')}", "1", "0"]
+    return None if o.lines == want else f"printed {o.lines!r}, expected {want!r}"
 
 
 def small_count(lines: list[str]) -> str | None:
@@ -363,7 +500,7 @@ def lsof_has_names(o: Outcome, c: Ctx) -> str | None:
 def controls_check(o: Outcome, c: Ctx) -> str | None:
     rows = [ln for ln in o.lines if re.match(r"^(OK|FAILED) ", ln)]
     ok = [r.startswith("OK") for r in rows]
-    want = [True] * 7 if c.phase == "after16" else [True] * 5 + [False] * 2
+    want = [True] * 7 if c.phase == "after20" else [True] * 5 + [False] * 2
     return None if ok == want else f"controls {rows}, card ({c.phase}): {want}"
 
 
