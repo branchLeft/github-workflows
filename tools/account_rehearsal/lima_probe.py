@@ -74,7 +74,10 @@ def run(label: str, argv: list[str], timeout: float, env: dict[str, str]) -> Res
 
 def main() -> int:
     work = Path(tempfile.mkdtemp(prefix="lima-probe-"))
-    env = {**os.environ, "LIMA_HOME": str(work / "lima-home"), "HOMEBREW_NO_AUTO_UPDATE": "1"}
+    # Lima's own socket paths must stay under 104 characters, so its home is short.
+    lima_home = Path("/private/tmp/lh")
+    lima_home.mkdir(exist_ok=True)
+    env = {**os.environ, "LIMA_HOME": str(lima_home), "HOMEBREW_NO_AUTO_UPDATE": "1"}
     results: list[Result] = []
     for label, argv in (
         ("hypervisor support", ["/usr/sbin/sysctl", "kern.hv_support"]),

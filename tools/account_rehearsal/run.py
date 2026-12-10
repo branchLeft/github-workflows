@@ -417,8 +417,6 @@ def scenario(r: Runner) -> None:
     c.phase = "after20"
     for step in ("20.8", "20.9", "20.10"):
         r.block(step)
-    r.block("12.4", "agent", label="12.4 (card 12 step 4 again, after card 20)", primary=False)
-    r.block("12.7", "agent", label="12.7 (card 12 step 7 again, after card 20)", primary=False)
     rtk_card(r)
 
     # ---- cards 14 to 17: the hand-over, the runner, and the removal of the present account

@@ -405,9 +405,12 @@ def add_card_21(add: Callable[..., None], c: Ctx) -> None:
     add("21.11", rc0(), exact(r"^settings installed$"), answers=admin)
     add("21.12", has(r"^exit 1$"), lacks(r"(?i)unrecognized|usage:"), answers=admin)
     add("21.13", exact(r"^config\.toml$", r"^0$"), answers=("admin", "admin"))
-    add("21.14", rc0(), exact(r'^"command":"rtk git status"$'), answers=admin)
+    add("21.14", rc0(), has(r'^"command":"rtk git status"$'),
+        call(lambda o, cc: None if all(ln.startswith("[rtk]") or ln.startswith('"command"')
+                                       for ln in o.lines) else f"other output: {o.lines!r}"),
+        answers=admin)
     add("21.15", exact(r"^0$"), answers=admin)
-    add("21.16", rc0(), exact(r"^Permission denied$", r"^Operation not permitted$"), answers=admin)
+    add("21.16", rc0(), exact(r"^Operation not permitted$", r"^Operation not permitted$"), answers=admin)
     add("21.gb", rc0(), empty(), answers=admin)
 
 

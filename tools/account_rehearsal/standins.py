@@ -403,7 +403,7 @@ ls -la "$HOME" "$HOME/Library/Keychains"
                 f"sudo install -d -o {a} -g staff -m 755 {trap_dir} && "
                 f"sudo -u {a} /bin/sh -c 'echo trap > {trap_file}' && "
                 f"sudo /bin/sh -c 'echo trap > {trap_dir}/inside.txt; chown {a}:staff {trap_dir}/inside.txt' && "
-                f"ls -l {trap_file} {trap_dir}")
+                f"sudo ls -l {trap_file} {trap_dir}")
         script = f"""
 set -e
 sudo chown -R {p}:admin /opt/homebrew

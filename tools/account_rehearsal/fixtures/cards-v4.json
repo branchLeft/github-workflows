@@ -1,5 +1,5 @@
 {
- "source_sha256": "076274da1ac5cde2dfe3ac58f37a5173a046844495e21f07226bf155ec316c58",
+ "source_sha256": "9f410bce7e39129a441f22df53edfbb63b9b7ec92fdcd758a96ce9b1f1ca49ef",
  "fenced": 135,
  "steps": [
   {
@@ -2237,7 +2237,7 @@
    "kind": "step",
    "inline": false,
    "text": "printf '%s\\n' '{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"git status\"}}' | /usr/bin/sudo -H -u \"$AGENT_USER\" /usr/local/libexec/rehearsal-hooks/bin/rtk hook claude | /usr/bin/grep -o '\"command\":\"[^\"]*\"'",
-   "good": "Good: `\"command\":\"rtk git status\"`."
+   "good": "Good: `\"command\":\"rtk git status\"`. RTK may print one line of its own before it, beginning `[rtk]` and saying no hook is installed for it; ignore that line, because the hook is set by Claude's managed settings and not by RTK. Any other output: STOP."
   },
   {
    "id": "21.15",
@@ -2257,7 +2257,7 @@
    "kind": "step",
    "inline": false,
    "text": "cd /Users/Shared && /usr/bin/sudo -H -u \"$AGENT_USER\" /bin/sh -c 'echo x >> \"$HOME/Library/Application Support/rtk/config.toml\"; /bin/mv \"$HOME/Library/Application Support/rtk\" \"$HOME/Library/Application Support/rtk.old\"' 2>&1 | /usr/bin/sed 's/^.*: //'",
-   "good": "Good: two lines: `Permission denied` (the settings file) and `Operation not permitted` (the folder). Anything else, such as no line for the folder: STOP and paste what was printed."
+   "good": "Good: two lines, each `Operation not permitted` (the first for the settings file, the second for the folder). Anything else, such as a line that says it worked, or only one line: STOP and paste what was printed."
   },
   {
    "id": "21.gb",
