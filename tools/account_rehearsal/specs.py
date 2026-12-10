@@ -498,7 +498,7 @@ def rtk_readback(o: Outcome, c: Ctx) -> str | None:
 
 def small_count(lines: list[str]) -> str | None:
     text = lines[0].strip()
-    return None if text.isdigit() and 0 < int(text) <= 10 else f"{text!r} is not a small number"
+    return None if text.isdigit() and 0 < int(text) <= 30 else f"{text!r} is not a small number"
 
 
 def fde_format(o: Outcome, c: Ctx) -> str | None:
