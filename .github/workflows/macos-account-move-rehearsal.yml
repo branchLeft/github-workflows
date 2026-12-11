@@ -8,8 +8,7 @@ name: DO NOT MERGE macOS account-move cards rehearsal
 # names and random throwaway passwords made at run time. The pull request that carries it is
 # never merged and is closed when the rehearsal is done.
 #
-# The RTK program the cards install is built here from the public source of the version the
-# cards name, because the owner's own copy is not on a runner. A second job tries to start a
+# A second job tries to start a
 # Lima virtual machine on the hosted runner (the test runner's machine) and records the answer.
 
 on:
@@ -21,9 +20,6 @@ concurrency:
 
 permissions:
   contents: read
-
-env:
-  RTK_VERSION: v0.44.2
 
 jobs:
   rehearse:
@@ -62,20 +58,6 @@ jobs:
 
       - name: Every typed or derived value is tested before it is used (and the check can fail)
         run: python3 -B tools/account_rehearsal/guards.py "$FIXTURE"
-
-      - name: Build RTK from the public source of the version the cards name
-        timeout-minutes: 20
-        run: |
-          rustc --version
-          cargo --version
-          git clone --quiet --depth 1 --branch "$RTK_VERSION" https://github.com/rtk-ai/rtk.git "$RUNNER_TEMP/rtk-src"
-          cd "$RUNNER_TEMP/rtk-src"
-          cargo build --release --locked
-          install -m 755 target/release/rtk "$RUNNER_TEMP/rtk-built"
-          "$RUNNER_TEMP/rtk-built" --version
-          shasum -a 256 "$RUNNER_TEMP/rtk-built"
-          stat -f '%z' "$RUNNER_TEMP/rtk-built"
-          echo "RTK_BIN=$RUNNER_TEMP/rtk-built" >> "$GITHUB_ENV"
 
       - name: "Setup of the stand-in machine, the rules block and card 1"
         id: setup1
@@ -118,21 +100,9 @@ jobs:
         timeout-minutes: 10
         run: python3 -B tools/account_rehearsal/run.py section "$FIXTURE" card19
 
-      - name: "Card 20"
-        id: card20
-        if: ${{ !cancelled() && steps.setup1.outcome == 'success' }}
-        timeout-minutes: 15
-        run: python3 -B tools/account_rehearsal/run.py section "$FIXTURE" card20
-
-      - name: "Card 21"
-        id: card21
-        if: ${{ !cancelled() && steps.setup1.outcome == 'success' }}
-        timeout-minutes: 25
-        run: python3 -B tools/account_rehearsal/run.py section "$FIXTURE" card21
-
-      # The go-backs of cards 21, 20, 19, 5 and 2 come before the hand-over, which replaces the
+      # The go-backs of cards 19, 5 and 2 come before the hand-over, which replaces the
       # stand-in Xcode folder that card 2's go-back points the developer tools at.
-      - name: "Go-backs not rehearsed in place (cards 21, 20, 19, 5, 2)"
+      - name: "Go-backs not rehearsed in place (cards 19, 5, 2)"
         id: gobacks
         if: ${{ !cancelled() && steps.setup1.outcome == 'success' }}
         timeout-minutes: 15

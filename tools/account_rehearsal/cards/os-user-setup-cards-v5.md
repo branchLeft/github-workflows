@@ -1,6 +1,6 @@
 # Setup cards v5: move the agents into their own macOS account, and you into a fresh admin account
 
-Status: draft for the card poster to put on the Desk, one card at a time. Replaces `os-user-setup-cards-v4.md`: an independent review of v4 found five blocking faults and eight lesser ones, all fixed here. Cards 20 and 21 (guardrails and RTK) are in `os-user-setup-cards-v5-held.md` and are not posted until the guardrails package exists. Written 10 Dec 2026 with your answers of 8 to 10 Dec applied: a fresh admin account, no repository code in your own accounts, the three local services stopped and removed, one admin-password entry in the agent account before anything runs there, root installs of GitHub-built checksum-checked packages allowed, changes to `AUTHORISATIONS.md` by pull request that you merge on GitHub, your present account removed straight after the proof, the test runner rebuilt in the agent account, RTK copied, overflow sessions dropped. There are no either/or variants left in this file.
+Status: draft for the card poster to put on the Desk, one card at a time. Replaces `os-user-setup-cards-v4.md`: an independent review of v4 found five blocking faults and eight lesser ones, all fixed here. The root-owned guardrails and RTK cards of v4 are dropped from this set: a guardrails package built elsewhere replaces them, and its cards will be written when it is built (see `os-user-setup-cards-v5-held.md`). Written 10 Dec 2026 with your answers of 8 to 10 Dec applied: a fresh admin account, no repository code in your own accounts, the three local services stopped and removed, one admin-password entry in the agent account before anything runs there, root installs of GitHub-built checksum-checked packages allowed, changes to `AUTHORISATIONS.md` by pull request that you merge on GitHub, your present account removed straight after the proof, the test runner rebuilt in the agent account, RTK copied, overflow sessions dropped. There are no either/or variants left in this file.
 
 Companion file: `os-user-setup-cards-v5-notes.md` (what changed against v4, the order and why it is safe, open questions).
 
@@ -17,7 +17,7 @@ Each card repeats the account definitions and the main rule in one line, so it r
 - Copy each command by hand, exactly. A value you must supply is typed into a `read` line before the command that uses it. Nothing uses the clipboard commands.
 - Every step says which account to run it in, in square brackets.
 - `sudo` asks for your password every time (your Mac has `timestamp_timeout=0`). Every step that makes you type a password names the Proton Pass entry and field it comes from, in the form `entry name`, field `Password`. Type it only in the new admin account, with one exception: card 10, once, in the agent account, before anything from Claude or a repository has run there.
-- **Never run a program file that came from a repository or from an agent in your own accounts**: no `python3 file`, `bash file`, `sh file`, `make`, `npm run`, `./anything`, no `git clone` or `git apply` on a checkout. Run only the commands printed on the card, which call programs in `/usr/bin`, `/bin`, `/usr/sbin` and `/sbin`, and, in cards 15 to 17 only, the virtual machine's `limactl` and Apple's `git`, run as the agent account or the present account and never in your own. You decided on 10 Dec that installing a GitHub-built, checksum-checked package as root with a card's fixed commands is allowed; the held guardrails cards say which checks to make first. A card that asks for anything else is wrong: give it back.
+- **Never run a program file that came from a repository or from an agent in your own accounts**: no `python3 file`, `bash file`, `sh file`, `make`, `npm run`, `./anything`, no `git clone` or `git apply` on a checkout. Run only the commands printed on the card, which call programs in `/usr/bin`, `/bin`, `/usr/sbin` and `/sbin`, and, in cards 15 to 17 only, the virtual machine's `limactl` and Apple's `git`, run as the agent account or the present account and never in your own. You decided on 10 Dec that installing a GitHub-built, checksum-checked package as root with a card's fixed commands is allowed. A card that asks for anything else is wrong: give it back.
 - Every command that uses a name or number you typed starts with a check that prints `STOP: ...` and runs nothing if the value is empty, is your own name, is the wrong account, or does not match the number you typed with it. The checks are defined in the first `read` step of a card. In a Terminal window you open later, type that card's first `read` step again before any other step; until you do, those commands print `command not found` and run nothing.
 - In the **present account** (card 1 only), start every Terminal in the clean shell, so a planted shell function cannot see what you type:
 
@@ -29,20 +29,25 @@ Good: a prompt that is the Mac's name followed by `%`, and nothing else printed.
 
 - Changes to `AUTHORISATIONS.md` reach `main` as a pull request that an agent opens from the agent account. You read its Files tab just before you merge, and you merge on GitHub. No card asks you to apply a patch file.
 
-## Order, and the two sittings
+## Order, and the sittings
 
-The order is load-bearing; see the notes. The cards fall into two sittings and an afterwards.
+The order is load-bearing; see the notes. The cards fall into four sittings, each ending in a state you can leave for days, and an afterwards. Do sitting A first.
 
-**Sitting A: the agents are still running in the present account (cards 1 to 6).** Cards 5 and 6 need the present account's Postgres, Redis and Ollama still running, so the "before" picture is real.
+**Sitting A: the agents are still running in the present account (cards 1 to 6).** Cards 5 and 6 need the present account's Postgres, Redis and Ollama still running, so the "before" picture is real. It ends with the present account working as before.
 
-**Before sitting B the agents must have done these (they are agent work, not your steps):**
+**Before sitting B (card 7) and sitting C (cards 8 to 16) the agents must have done these (they are agent work, not your steps):**
 1. Pushed every branch worth keeping from every worktree. Worktrees do not move.
 2. Committed the handover to a branch and pushed it, so it travels in the bundle (untracked files do not).
 3. Made the bundle, as the present account, with a command whose whole text is `git -C "$HOME/branchLeft" bundle create "$HOME/workspace-move.bundle" --all`, and printed `git -C "$HOME/branchLeft" bundle verify "$HOME/workspace-move.bundle"` ending `is okay`.
 4. Closed down with a handover, with no sub-agent running.
 5. Posted cards 10 to 13 on the Desk already, because after card 9 no agent runs until card 11 has finished.
+6. Landed every workspace pull request that is waiting for the test runner, because from card 9 until card 16 is done the runner does not run.
 
-**Sitting B (cards 7 to 13): the agents have closed down.** Cards 7, 8 and 9 are one sitting. Cards 14 to 21 follow, each behind the proof in card 12.
+**Sitting B (card 7): the agents have closed down.** It copies the agent account's starting set and changes nothing in the present account.
+
+**Sitting C (cards 8 to 16), in one go.** Cards 8 to 16 are one sitting: card 8 moves the wrapper's sudo rule, card 9 stops the present account's programs and restarts, and the workspace's tests do not run until card 16 is done. Allow most of a day. After card 16 the new test runner serves and nothing else is pending. Each card from 14 on starts by checking a fact the card before it recorded.
+
+**Sitting D (card 17), on its own day:** removes the present account, with its own restart. **Sitting E (cards 18 and 19):** the old logins and the new SSH key.
 
 | Card | Account | What it does |
 |---|---|---|
@@ -65,11 +70,10 @@ The order is load-bearing; see the notes. The cards fall into two sittings and a
 | 17 | new admin | Remove the present account |
 | 18 | new admin | Revoke the old logins at their providers |
 | 19 | new admin | A new SSH key with a passphrase |
-| 20, 21 | new admin | Held, in `os-user-setup-cards-v5-held.md`: root-owned guardrails and RTK, posted only when the guardrails package exists. Nothing in cards 1 to 19 depends on them except two expected `FAILED` controls in card 12 |
 
 **Why the order is safe.** macOS gives a deleted account's user number to the next account made. Everything the present account owns outside its own home (Homebrew, Xcode, Claude, Docker, Ollama and Chrome) would then belong to that next account. So card 14 hands all of it to your new admin account (not to root, so Homebrew and your apps keep updating for you), removes write permission for everyone else from it, and proves nothing outside the home is left in the present account's name; only then does card 17 delete the account. Each later card starts by checking a fact the earlier one left behind and stops if it is missing: card 14 checks cards 12 and 13, card 16 checks card 15, card 17 checks cards 9, 14 and 16 and that the Mac restarted. No card makes another account after card 17.
 
-**Going back.** Until card 9 the present account is untouched apart from one thing: its home folder's mode (card 6). Card 9 renames three autostart files in it and ends its running programs. Each card ends with its own go-back, except card 17, which cannot be undone. The present account is your fallback for logging in until card 17: do not run card 17 before the new admin account has unlocked the Mac from a cold restart (card 9 step 6). A go-back uses the values you typed in its own card's `read` steps: if you open a new Terminal window to go back, repeat those `read` steps of that card first (on card 21, steps 8 and 9 as well).
+**Going back.** Until card 9 the present account is untouched apart from one thing: its home folder's mode (card 6). Card 9 renames three autostart files in it and ends its running programs. Each card ends with its own go-back, except card 17, which cannot be undone. The present account is your fallback for logging in until card 17: do not run card 17 before the new admin account has unlocked the Mac from a cold restart (card 9 step 6). A go-back uses the values you typed in its own card's `read` steps: if you open a new Terminal window to go back, repeat those `read` steps of that card first.
 
 ---
 
@@ -432,7 +436,7 @@ Good: no error. Delete the Proton Pass entry too.
     old_ok && agent_ok && need AH K_NEW K_OLD OH && { /usr/bin/sudo /bin/sh -c 'umask 077 && cd /Users/Shared && /usr/bin/sudo -u "$4" /bin/mkdir -p "$5/.claude/projects/$6" && /usr/bin/sudo -u "$1" /usr/bin/tar -C "$2/.claude/projects/$3" -cf - memory | /usr/bin/sudo -u "$4" /usr/bin/tar -C "$5/.claude/projects/$6" -xf -' sh "$OLD_USER" "$OH" "$K_OLD" "$AGENT_USER" "$AH" "$K_NEW"; }
     ```
     Good: nothing printed.
-13. [new admin account] Copy your Claude user notes and skills. Your user `settings.json` is deliberately **not** copied: it holds hook settings and could hold a key helper, and the agent account gets neither from it (RTK arrives with the guardrails package, a held card; overflow sessions are dropped, so there is no API key helper here). Password prompt: `macos / owner-admin-account / login-password`, field `Password`.
+13. [new admin account] Copy your Claude user notes and skills. Your user `settings.json` is deliberately **not** copied: it holds hook settings and could hold a key helper, and the agent account gets neither from it (RTK comes with the guardrails package, which is installed outside this set of cards; overflow sessions are dropped, so there is no API key helper here). Password prompt: `macos / owner-admin-account / login-password`, field `Password`.
     ```
     old_ok && agent_ok && need AH OH && { /usr/bin/sudo /bin/sh -c 'umask 077 && cd /Users/Shared && /usr/bin/sudo -u "$1" /usr/bin/tar -C "$2/.claude" -cf - CLAUDE.md RTK.md skills | /usr/bin/sudo -u "$3" /usr/bin/tar -C "$4/.claude" -xf -' sh "$OLD_USER" "$OH" "$AGENT_USER" "$AH"; }
     ```
@@ -625,7 +629,7 @@ old_ok && agent_ok && { TMP="$(/usr/bin/mktemp)" && /usr/bin/sudo /bin/cat /etc/
 **Ask:** In the agent account, run the controls and the same 29 probes as card 5. Every control must say OK and every probe REFUSED. Also check that the agent account holds no API key.
 **Why yours:** The proof must not be run by the thing it tests.
 **Changes:** One one-word file, `/var/db/branchleft-cards/card-12-done`, owned by root, that records this card was done (step 12). The one write, to `/Applications`, is refused, or else immediately removed.
-**When:** first now, after card 11. Two controls (the managed settings and the installed hooks) say `FAILED` until the guardrails card (held in its own file until the package exists) installs them: they count only after it, and that card runs them again. Run this card once now: it is the proof that lets card 17 delete the present account.
+**When:** first now, after card 11. Two controls (the managed settings and the installed hooks) say `FAILED` here: the guardrails package, which is installed outside this set of cards, provides them, and until then they are expected to fail and do not count. Run this card once now: it is the proof that lets card 17 delete the present account.
 **Where:** steps 1 to 5, 7 and 9 in the agent account's Terminal; steps 6, 10 and 11 in the new admin account; step 8 uses both.
 **Passwords on this card:** only step 10 (the list of listening programs) asks for one: `macos / owner-admin-account / login-password`, field `Password`.
 
@@ -648,7 +652,7 @@ old_ok && agent_ok && { TMP="$(/usr/bin/mktemp)" && /usr/bin/sudo /bin/cat /etc/
    ```
    old_ok && need NEW_USER NH PH && { C(){ if eval "$2" >/dev/null 2>&1; then print -r -- "OK       $1"; else print -r -- "FAILED   $1"; fi }; C "I am neither of the owner's accounts" '[ "$(id -un)" != "$OLD_USER" ] && [ "$(id -un)" != "$NEW_USER" ]'; C "the new admin's home exists" 'test -d "$NH"'; C "the present account's home exists" 'test -d "$PH"'; C "my author App key is readable" 'test -r "$HOME/.config/branchleft/branchleft-agent.pem"'; C "the wrapper rule admits the wrapper" '/usr/bin/sudo -n -u _branchleftrunbook /Library/Developer/CommandLineTools/Library/Frameworks/Python3.framework/Versions/3.9/bin/python3.9 -I -B /usr/local/libexec/branchleft-runbook/secret_run.py --entry bl-probe-none 2>&1 | grep -q "^secret_run"'; C "the managed settings file is in place" 'test -f "/Library/Application Support/ClaudeCode/managed-settings.json"'; C "the installed hooks are in place" 'test -d /usr/local/libexec/branchleft-hooks'; }
    ```
-   Good: five `OK` lines, then two `FAILED` until the guardrails card (seven `OK` after it).
+   Good: five `OK` lines, then two `FAILED` (the managed settings and the installed hooks, expected here).
 5. [agent account] Check the probe file is root's, read-only, and the same bytes as in card 5.
    ```
    /usr/bin/stat -f '%Su:%Sg %Sp' /usr/local/libexec/branchleft-probes.zsh; /usr/bin/shasum -a 256 /usr/local/libexec/branchleft-probes.zsh
@@ -683,7 +687,7 @@ old_ok && agent_ok && { TMP="$(/usr/bin/mktemp)" && /usr/bin/sudo /bin/cat /etc/
     /usr/bin/sudo /bin/sh -c 'mkdir -p /var/db/branchleft-cards && echo done > /var/db/branchleft-cards/card-12-done' && echo "card 12 recorded as done"
     ```
     Good: `card 12 recorded as done`.
-**Verify:** step 4 five `OK` and two `FAILED` (all seven `OK` after the guardrails card), step 5 matches, step 7 all `REFUSED`, step 9 `0` and `0`.
+**Verify:** step 4 five `OK` and two `FAILED` (expected here), step 5 matches, step 7 all `REFUSED`, step 9 `0` and `0`.
 **Go back:** `/usr/bin/sudo /bin/rm -f /var/db/branchleft-cards/card-12-done` removes the mark; nothing else changed.
 **Not proven by this card:** that no one can `su` into the present account with its password (card 17 deletes the account, which ends that), and what the agent account can still reach by design: the two App keys, its own Claude session and the wrapper's allowlisted entries.
 
@@ -730,12 +734,12 @@ old_ok && agent_ok && { TMP="$(/usr/bin/mktemp)" && /usr/bin/sudo /bin/cat /etc/
 **Ask:** Make the new admin account the owner of every file outside the present account's home that the present account owns today (Homebrew, Xcode, Claude, Docker, Ollama, Chrome, the other apps, Python's framework folder, shared folders), and prove nothing is left in its name.
 **Why yours:** It changes who owns programs for the whole Mac and needs sudo.
 **Why before card 17:** macOS gives a deleted account's user number to the next account made. Anything still owned by the present account's number would then belong to that next account. Doing this first, and proving it, means that cannot happen.
-**Why to the new admin account and not to root:** you keep updating Homebrew and your apps yourself, and they keep working. The agent account is a different, standard account: it can run them but not change them (step 10 proves it). Files the agents could change today and that anyone could write (step 7) lose that write permission.
+**Why to the new admin account and not to root:** you keep updating Homebrew and your apps yourself, and they keep working. The agent account is a different, standard account: it can run them but not change them (step 8 proves it). Files the agents could change today and that anyone could write lose that write permission in step 6.
 **Changes:** The owner of every item in step 5's list becomes the new admin account and its group becomes `admin`; any item that anyone on the Mac could write loses that permission. Each program's own updater now needs an administrator: if one asks for an administrator's password in the agent account, click Cancel (card 10 step 6) and update from the new admin account instead.
-**Irreversible:** the owner and group go back by the go-back, from a list saved in step 4. The removal of write permission for everyone (step 7) is not put back.
-**Where:** the new admin account, a Terminal. Steps 4, 6, 7, 8 and 9 print nothing while they work and each takes minutes: your Mac holds millions of entries, so expect 5 to 30 minutes each (the test machine, which holds about a hundred, takes seconds, so your time is an estimate, not a measurement). Do not press any key and do not close the Terminal.
+**Irreversible:** the owner and group go back by the go-back, from a list saved in step 4. The removal of write permission for everyone (step 6) is not put back.
+**Where:** the new admin account, a Terminal. Steps 4, 6 and 7 print nothing while they work and each takes minutes: only steps 4 and 7 search the whole disk; step 6 works from the list step 4 saved. Your Mac holds millions of entries, so expect several minutes each. Do not press any key and do not close the Terminal.
 **Passwords on this card:** every `sudo` prompt takes `macos / owner-admin-account / login-password`, field `Password`.
-1. [new admin account] In System Settings, open Privacy & Security. Under Full Disk Access click `+` and add Terminal (Applications, then Utilities), then do the same under App Management. Quit Terminal and open it again. macOS can refuse to change files inside an app unless Terminal has these; whether it does on your Mac is not known from here, and step 8 shows if anything was refused.
+1. [new admin account] In System Settings, open Privacy & Security. Under Full Disk Access click `+` and add Terminal (Applications, then Utilities), then do the same under App Management. Quit Terminal and open it again. macOS can refuse to change files inside an app unless Terminal has these; whether it does on your Mac is not known from here, and steps 6 and 7 show if anything was refused.
    Good: Terminal is listed and on in both lists.
 2. [new admin account] Type the present account's short name and press Return, type its user number (the one card 1 step 7 printed) and press Return, then type the agent account's short name (card 4) and press Return.
    ```
@@ -757,54 +761,44 @@ old_ok && agent_ok && { TMP="$(/usr/bin/mktemp)" && /usr/bin/sudo /bin/cat /etc/
    /usr/bin/gzip -dc "$HOME/Documents/ownership-before-card-14.gz" | /usr/bin/awk -F/ '{ k = "/" $5 "/" $6; n[k]++; t++ } END { for (k in n) printf "%10d %s\n", n[k], k; printf "%10d TOTAL\n", t }' | /usr/bin/sort -rn
    ```
    Good: first the `TOTAL` line, then one line per folder, such as `/opt/homebrew`, `/Applications/Xcode.app`, other `/Applications/...` apps, `/Library/Frameworks`, `/Users/Shared`. A folder you do not recognise is still handed over; if it worries you, reply on the card before step 6.
-6. [new admin account] Hand them all to the new admin account. `-h` changes a link itself and never what it points at. Password prompt: `macos / owner-admin-account / login-password`, field `Password`.
+6. [new admin account] Hand them all to the new admin account, from the list saved in step 4 (this step does not search the disk again). `-h` changes a link itself and never what it points at. The same step takes away write permission from everyone else on each item, because agents ran as the present account until now and after the move they are a different account, and an item anyone can write would let them change a program you run. Password prompt: `macos / owner-admin-account / login-password`, field `Password`.
    ```
-   old_ok && { /usr/bin/sudo /usr/bin/find /System/Volumes/Data -xdev -path "/System/Volumes/Data/Users/$OLD_USER" -prune -o -user "$OLD_UID" -exec /usr/sbin/chown -h "$(/usr/bin/id -un)":admin {} + 2>"$HOME/Documents/chown-errors-card-14.txt"; echo "handed over; error lines: $(/usr/bin/wc -l < "$HOME/Documents/chown-errors-card-14.txt" | /usr/bin/tr -d ' ')"; }
+   old_ok && { L="$HOME/Documents/ownership-before-card-14.gz"; E="$HOME/Documents/chown-errors-card-14.txt"; [ -s "$L" ] && : > "$E" && /usr/bin/gzip -dc "$L" | /usr/bin/sed 's/^[0-9]* //' | /usr/bin/tr '\n' '\0' | /usr/bin/sudo /usr/bin/xargs -0 -n 4000 /bin/sh -c 'o="$1"; e="$2"; shift 2; /usr/sbin/chown -h "$o" "$@" 2>>"$e"; /bin/chmod -h o-w "$@" 2>/dev/null' sh "$(/usr/bin/id -un)":admin "$E"; echo "handed over; error lines: $(/usr/bin/wc -l < "$E" | /usr/bin/tr -d ' ')"; }
    ```
    Good: nothing is printed while it works (minutes), then `handed over; error lines: 0`. A number above 0: read the first lines with `/usr/bin/head -5 "$HOME/Documents/chown-errors-card-14.txt"`; `Operation not permitted` for a path in an app means step 1 is missing: do step 1, then run this step again (it is safe to run twice).
-7. [new admin account] Take away write permission from everyone else on what you now own outside your home. Before the move, agents ran as the present account; after it they are a different account, and an item that anyone can write would let them change a program you run. Password prompt: `macos / owner-admin-account / login-password`, field `Password`.
+7. [new admin account] Look once over the whole disk for two things: anything the present account's number still owns outside its home, and anything you now own outside your home that anyone else can write. Password prompt: `macos / owner-admin-account / login-password`, field `Password`.
    ```
-   old_ok && { /usr/bin/sudo /usr/bin/find /System/Volumes/Data -xdev -path "/System/Volumes/Data$HOME" -prune -o -user "$(/usr/bin/id -u)" -perm -002 ! -type l -exec /bin/chmod o-w {} + 2>/dev/null; echo "write permission for everyone removed"; }
+   old_ok && { /usr/bin/sudo /usr/bin/find /System/Volumes/Data -xdev \( -path "/System/Volumes/Data/Users/$OLD_USER" -o -path "/System/Volumes/Data$HOME" \) -prune -o \( -user "$OLD_UID" -o \( -user "$(/usr/bin/id -u)" -perm -002 ! -type l \) \) -print 2>/dev/null | /usr/bin/awk -F/ '{ k = "/" $5 "/" $6; n[k]++; t++ } END { for (k in n) printf "%10d %s\n", n[k], k; printf "%10d TOTAL\n", t }' | /usr/bin/sort -rn | /usr/bin/tee "$HOME/Documents/left-after-card-14.txt"; }
    ```
-   Good: `write permission for everyone removed` (minutes, nothing printed before it).
-8. [new admin account] Look again for anything the present account's number still owns outside its home. Password prompt: `macos / owner-admin-account / login-password`, field `Password`.
-   ```
-   old_ok && { /usr/bin/sudo /usr/bin/find /System/Volumes/Data -xdev -path "/System/Volumes/Data/Users/$OLD_USER" -prune -o -user "$OLD_UID" -print 2>/dev/null | /usr/bin/awk -F/ '{ k = "/" $5 "/" $6; n[k]++; t++ } END { for (k in n) printf "%10d %s\n", n[k], k; printf "%10d TOTAL\n", t }' | /usr/bin/sort -rn | /usr/bin/tee "$HOME/Documents/left-after-card-14.txt"; }
-   ```
-   Good: exactly one line: `0 TOTAL`. Any folder line: STOP, paste it, and do not run card 17 (a refused change inside an app is the usual cause: do step 1, run step 6 again, then this step).
-9. [new admin account] Check that nothing you now own outside your home can be written by anyone else. Password prompt: `macos / owner-admin-account / login-password`, field `Password`.
-   ```
-   /usr/bin/sudo /usr/bin/find /System/Volumes/Data -xdev -path "/System/Volumes/Data$HOME" -prune -o -user "$(/usr/bin/id -u)" -perm -002 ! -type l -print 2>/dev/null | /usr/bin/awk -F/ '{ k = "/" $5 "/" $6; n[k]++; t++ } END { for (k in n) printf "%10d %s\n", n[k], k; printf "%10d TOTAL\n", t }' | /usr/bin/sort -rn
-   ```
-   Good: exactly one line: `0 TOTAL`. Any folder line: STOP and paste it.
-10. [new admin account] Check the agent account cannot change them. It runs as a standard account that is not in `admin`. Password prompt: `macos / owner-admin-account / login-password`, field `Password`.
+   Good: nothing is printed while it works (minutes), then exactly one line: `0 TOTAL`. Any folder line: STOP, paste it, and do not run card 17 (a refused change inside an app is the usual cause: do step 1, run step 6 again, then this step).
+8. [new admin account] Check the agent account cannot change them. It runs as a standard account that is not in `admin`. Password prompt: `macos / owner-admin-account / login-password`, field `Password`.
     ```
     agent_ok && { cd /Users/Shared && /usr/bin/sudo -H -u "$AGENT_USER" /bin/sh -c 'for p in /opt/homebrew/bin /opt/homebrew/Cellar /Applications /Applications/Xcode.app/Contents /Applications/Claude.app/Contents /Library/Frameworks; do if [ -w "$p" ]; then echo "WRITABLE $p"; else echo "refused   $p"; fi; done'; }
     ```
     Good: every line starts `refused`. A `WRITABLE` line: STOP and paste it.
-11. [new admin account] Check Homebrew still belongs to you and works. `brew --version` runs Homebrew's own program, which agents could change until step 6; the two settings stop it updating or sending anything.
+9. [new admin account] Check Homebrew still belongs to you and works. `brew --version` runs Homebrew's own program, which agents could change until step 6; the two settings stop it updating or sending anything.
     ```
     /usr/bin/stat -f '%Su:%Sg' /opt/homebrew /opt/homebrew/bin/brew; /bin/test -w /opt/homebrew/Cellar && echo "Homebrew is yours to write"; HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_ANALYTICS=1 /opt/homebrew/bin/brew --version | /usr/bin/head -1
     ```
     Good: two lines `NEWNAME:admin` where NEWNAME is the new admin account's short name, then `Homebrew is yours to write`, then a line beginning `Homebrew`. Anything else: reply on the card.
-12. [new admin account] Check the agent account can still run Homebrew's programs. Password prompt: `macos / owner-admin-account / login-password`, field `Password`.
+10. [new admin account] Check the agent account can still run Homebrew's programs. Password prompt: `macos / owner-admin-account / login-password`, field `Password`.
     ```
     agent_ok && { cd /Users/Shared && /usr/bin/sudo -H -u "$AGENT_USER" /opt/homebrew/opt/postgresql@14/bin/postgres --version; }
     ```
     Good: a line beginning `postgres (PostgreSQL) 14`.
-13. [new admin account] Check Claude and Docker are still exactly as their makers signed them (the same check as card 10 step 3).
+11. [new admin account] Check Claude and Docker are still exactly as their makers signed them (the same check as card 10 step 3).
     ```
     /usr/bin/codesign --verify --deep --strict -R='anchor apple generic and certificate leaf[subject.OU] = "9BNSXJN65R"' /Applications/Docker.app && /usr/bin/codesign --verify --deep --strict -R='anchor apple generic and certificate leaf[subject.OU] = "Q6L2SF6YDW"' /Applications/Claude.app && echo "both apps are as their makers signed them"
     ```
     Good: `both apps are as their makers signed them`. Any other output: STOP.
-14. [new admin account] Record that card 14 is done. It writes the mark only if step 8 printed `0 TOTAL`. Password prompt: `macos / owner-admin-account / login-password`, field `Password`.
+12. [new admin account] Record that card 14 is done. It writes the mark only if step 7 printed `0 TOTAL`. Password prompt: `macos / owner-admin-account / login-password`, field `Password`.
     ```
-    [ "$(/usr/bin/head -1 "$HOME/Documents/left-after-card-14.txt" 2>/dev/null | /usr/bin/awk '{print $1 " " $2}')" = "0 TOTAL" ] && /usr/bin/sudo /bin/sh -c 'mkdir -p /var/db/branchleft-cards && echo done > /var/db/branchleft-cards/card-14-done' && echo "card 14 recorded as done" || { echo "STOP: step 8 did not print 0 TOTAL. Nothing recorded."; false; }
+    [ "$(/usr/bin/head -1 "$HOME/Documents/left-after-card-14.txt" 2>/dev/null | /usr/bin/awk '{print $1 " " $2}')" = "0 TOTAL" ] && /usr/bin/sudo /bin/sh -c 'mkdir -p /var/db/branchleft-cards && echo done > /var/db/branchleft-cards/card-14-done' && echo "card 14 recorded as done" || { echo "STOP: step 7 did not print 0 TOTAL. Nothing recorded."; false; }
     ```
     Good: `card 14 recorded as done`.
 
-**Verify:** step 8 printed `0 TOTAL`, step 9 printed `0 TOTAL`, step 10 `refused` lines, steps 12 and 13 as above, step 14 recorded.
-**Go back** (gives the owner and group of every item back to the present account from the list saved in step 4; it does not put back the permission removed in step 7; run it before card 17 only; one password prompt for each group in the list, usually two or three):
+**Verify:** step 7 printed `0 TOTAL`, step 8 `refused` lines, steps 9 to 11 as above, step 12 recorded.
+**Go back** (gives the owner and group of every item back to the present account from the list saved in step 4; it does not put back the permission removed in step 6; run it before card 17 only; one password prompt for each group in the list, usually two or three):
 ```
 old_ok && { L="$HOME/Documents/ownership-before-card-14.gz"; [ -s "$L" ] && for g in $(/usr/bin/gzip -dc "$L" | /usr/bin/awk '{print $1}' | /usr/bin/sort -u); do /usr/bin/gzip -dc "$L" | /usr/bin/awk -v g="$g" '{ i = index($0, " "); if (substr($0, 1, i - 1) == g) print substr($0, i + 1) }' | /usr/bin/tr '\n' '\0' | /usr/bin/sudo /usr/bin/xargs -0 /usr/sbin/chown -h "$OLD_UID:$g"; done && echo "given back"; }
 ```
@@ -1005,7 +999,7 @@ Good: `given back`. Afterwards remove the mark with `/usr/bin/sudo /bin/rm -f /v
     old_ok && { /usr/bin/pgrep -l -u "$OLD_USER" | /usr/bin/awk 'BEGIN { split("cfprefsd distnoted lsd secd trustd usernoted usernotificatio mdworker mdworker_shared secinitd tccd useractivityd sharedfilelistd csnameddatad containermanage", a, " "); for (i in a) ok[a[i]] = 1 } { name = $2; if (!(name in ok) && name !~ /^com[.]apple[.]/) { print "LOOK " name; bad = 1 } } END { if (!bad) print "nothing besides Apple helpers" }'; }
     ```
     Good: `nothing besides Apple helpers`. A `LOOK` line: STOP and reply on the card with the name; the present account is still running something.
-14. [new admin account] One last look for anything outside its home that its number owns (card 14 steps 5 and 8). Password prompt: `macos / owner-admin-account / login-password`, field `Password`.
+14. [new admin account] One last look for anything outside its home that its number owns (card 14 steps 5 and 7). Password prompt: `macos / owner-admin-account / login-password`, field `Password`.
     ```
     old_ok && { /usr/bin/sudo /usr/bin/find /System/Volumes/Data -xdev -path "/System/Volumes/Data/Users/$OLD_USER" -prune -o -user "$OLD_UID" -print 2>/dev/null | /usr/bin/awk -F/ '{ k = "/" $5 "/" $6; n[k]++; t++ } END { for (k in n) printf "%10d %s\n", n[k], k; printf "%10d TOTAL\n", t }' | /usr/bin/sort -rn; }
     ```

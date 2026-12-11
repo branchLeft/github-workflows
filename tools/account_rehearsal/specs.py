@@ -318,22 +318,11 @@ def make_specs(c: Ctx) -> dict[str, Spec]:
         timeout=180.0)
     add("19.5", rc0(), nlines(1), has(r"^ssh-ed25519 \S+ rehearsal-key$"))
     add("19.6", rc0(), exact(r"^\S{12} rehearsal-key$"))
-    add("20.2", rc0(), empty(), typed="COMMIT")
-    add("20.3", nlines(2), call(zip_digest_check), has(r"^0$"))
-    add("20.4", exact(r"^\s*0$"))
-    add("20.5", rc0(), exact(r"^guardrails installed$"), answers=("admin",))
-    add("20.6", nlines(5), call(readback_check), answers=())
-    add("20.gb", rc0(), answers=("admin", "admin"))
-    add("20.8", rc0(), empty(), typed="NEW_USER")
-    add("20.9", exact(r"^OK +the managed settings file is in place$",
-                      r"^OK +the installed hooks are in place$"))
-    add("20.10", probes_all("REFUSED"))
     add("12.9", exact(r"^0$", r"^0$"))
     add("12.12", rc0(), exact(r"^card 12 recorded as done$"), answers=("admin",))
     add("12.gb.i1", rc0(), empty(), answers=("admin",))
     add("13.4", rc0(), exact(r"^card 13 recorded as done$"), answers=("admin",))
     add_cards_14_to_17(add, c)
-    add_card_21(add, c)
     return s
 
 
@@ -347,20 +336,17 @@ def add_cards_14_to_17(add: Callable[..., None], c: Ctx) -> None:
         answers=admin, timeout=2400.0)
     add("14.5", call(lambda o, cc: summary_has(o, cc, *HANDOVER_FOLDERS)), answers=())
     add("14.6", rc0(), exact(r"^handed over; error lines: 0$"), answers=admin, timeout=2400.0)
-    add("14.7", rc0(), exact(r"^write permission for everyone removed$"), answers=admin,
-        timeout=2400.0)
-    add("14.8", rc0(), exact(r"^\s*0 TOTAL$"), answers=admin, timeout=2400.0)
-    add("14.9", rc0(), exact(r"^\s*0 TOTAL$"), answers=admin, timeout=2400.0)
-    add("14.10", rc0(), nlines(6), lacks(r"^WRITABLE"), has(r"^refused   /Applications/Xcode\.app/Contents$"),
+    add("14.7", rc0(), exact(r"^\s*0 TOTAL$"), answers=admin, timeout=2400.0)
+    add("14.8", rc0(), nlines(6), lacks(r"^WRITABLE"), has(r"^refused   /Applications/Xcode\.app/Contents$"),
         answers=admin)
-    add("14.11", rc0(), exact(rf"^{n}:admin$", rf"^{n}:admin$", r"^Homebrew is yours to write$",
-                              r"^Homebrew "))
-    add("14.12", alt(has(r"^postgres \(PostgreSQL\) 14"), has(r"^postgres \(PostgreSQL\) \d+"),
+    add("14.9", rc0(), exact(rf"^{n}:admin$", rf"^{n}:admin$", r"^Homebrew is yours to write$",
+                             r"^Homebrew "))
+    add("14.10", alt(has(r"^postgres \(PostgreSQL\) 14"), has(r"^postgres \(PostgreSQL\) \d+"),
                      "the image's Homebrew has no PostgreSQL 14 (a link from the 14 name to a "
                      "newer one stands in), so the version number differs"),
         answers=admin)
-    add("14.13", rc0(), exact(r"^both apps are as their makers signed them$"))
-    add("14.14", rc0(), exact(r"^card 14 recorded as done$"), answers=admin)
+    add("14.11", rc0(), exact(r"^both apps are as their makers signed them$"))
+    add("14.12", rc0(), exact(r"^card 14 recorded as done$"), answers=admin)
     add("14.gb", rc0(), has(r"^given back$"), answers=admin, timeout=2400.0)
     add("15.1", rc0(), exact(r"^card 14 is recorded as done$"))
     add("15.2", rc0(), empty(), typed="AGENT_USER")
@@ -415,34 +401,6 @@ def add_cards_14_to_17(add: Callable[..., None], c: Ctx) -> None:
         has(r"^ghrunner +Running"), call(outer_only), answers=admin)
 
 
-def add_card_21(add: Callable[..., None], c: Ctx) -> None:
-    """Specs for RTK inside the guardrails package."""
-    admin = ("admin",)
-    add("21.2", rc0(), empty(), typed="COMMIT")
-    add("21.3", nlines(2), call(zip_digest_check), has(r"^0$"))
-    add("21.4", exact(r"^\s*0$"))
-    add("21.5", call(rtk_size_digest))
-    add("21.6", rc0(), exact(r"^guardrails installed$"), answers=admin)
-    add("21.7", call(rtk_readback))
-    add("21.8", rc0(), empty(), typed="AGENT_USER")
-    add("21.9", rc0(), exact(r"^/Users/", r"^nothing besides Apple helpers$"))
-    add("21.10", exact(r"No such file or directory$"), answers=admin)
-    add("21.11", rc0(), exact(r"^settings installed$"), answers=admin)
-    add("21.12", has(r"^exit 1$"), lacks(r"(?i)unrecognized|usage:"), answers=admin)
-    add("21.13", exact(r"^config\.toml$", r"^0$"), answers=("admin", "admin"))
-    add("21.14", rc0(), has(r'^"command":"rtk git status"$'),
-        call(lambda o, cc: None if all(ln.startswith("[rtk]") or ln.startswith('"command"')
-                                       for ln in o.lines) else f"other output: {o.lines!r}"),
-        answers=admin)
-    add("21.15", exact(r"^0$"), answers=admin)
-    add("21.16", rc0(), exact(r"^Operation not permitted$", r"^Operation not permitted$"), answers=admin)
-    add("21.gb", rc0(), empty(), answers=admin)
-    add("21.17", rc0(), exact(r"^link made$"), answers=admin)
-    add("21.18", exact(r"^root:wheel drwxr-xr-x /usr/local/bin$",
-                       r"^root:wheel lrwxr-xr-x /usr/local/bin/rtk$"))
-    add("21.19", call(rtk_path_proof), answers=admin)
-
-
 def present_uid_check(o: Outcome, c: Ctx) -> str | None:
     want = c.expect.get("present_uid", "")
     got = o.lines[0].strip() if o.lines else ""
@@ -486,27 +444,6 @@ def accounts_after_removal(o: Outcome, c: Ctx) -> str | None:
         c.notes.append("`fdesetup list` does not show the new admin account: the stand-in "
                        "account was made by script and holds no secure token, as in card 2")
     return None
-
-
-def rtk_size_digest(o: Outcome, c: Ctx) -> str | None:
-    want = [c.expect.get("rtk_size", ""), c.expect.get("rtk_sha256", "") + "  hooks/bin/rtk"]
-    c.notes.append("the program is built in this run from the public source of the version the "
-                   "card names, so the card's size and digest are replaced by this run's; the "
-                   "unchanged card values are shown to be refused by the control row")
-    return None if o.lines == want else f"printed {o.lines!r}, expected {want!r}"
-
-
-def rtk_path_proof(o: Outcome, c: Ctx) -> str | None:
-    want = ["/usr/local/bin/rtk", f"{c.expect.get('rtk_sha256', '')}  /usr/local/bin/rtk"]
-    if o.lines[:2] != want or len(o.lines) != 3 or not re.fullmatch(r"rtk \d+\.\d+\.\d+", o.lines[2]):
-        return f"printed {o.lines!r}, expected {want!r} and a version line"
-    return None
-
-
-def rtk_readback(o: Outcome, c: Ctx) -> str | None:
-    want = [f"{c.expect.get('rtk_sha256', '')}  /usr/local/libexec/rehearsal-hooks/bin/rtk",
-            f"root:wheel -rwxr-xr-x {c.expect.get('rtk_size', '')}", "1", "0"]
-    return None if o.lines == want else f"printed {o.lines!r}, expected {want!r}"
 
 
 HANDOVER_FOLDERS = ("/opt/homebrew", "/Applications/Xcode.app", "/Applications/Ollama.app",
@@ -603,25 +540,6 @@ def listening_check(o: Outcome, c: Ctx) -> str | None:
             return f"line {line!r} is not the agent account's on 5433, 6380 or 11435"
         ports.add(cols[2].rsplit(":", 1)[1])
     return None if ports == {"5433", "6380", "11435"} else f"ports seen {sorted(ports)}"
-
-
-def zip_digest_check(o: Outcome, c: Ctx) -> str | None:
-    want = c.expect.get("zip_sha256", "")
-    first = o.lines[0].split()[0] if o.lines else ""
-    return None if first == want else f"zip digest {first!r}, the summary's: {want!r}"
-
-
-def readback_check(o: Outcome, c: Ctx) -> str | None:
-    lines = o.lines
-    if lines[0].split()[0] != c.expect.get("managed_sha256"):
-        return "managed settings digest differs from the summary's"
-    if lines[1].split()[0] != c.expect.get("tree_sha256"):
-        return "hooks tree digest differs from the summary's"
-    for line in lines[2:]:
-        m = re.match(r"^root:wheel (\S+) ", line)
-        if not m or "w" in m.group(1)[4:]:
-            return f"stat line {line!r} is not root:wheel with no w in group or other"
-    return None
 
 
 def accounts_check(o: Outcome, c: Ctx) -> str | None:

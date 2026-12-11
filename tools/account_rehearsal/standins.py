@@ -13,6 +13,7 @@ import shlex
 import string
 import subprocess
 import sys
+import time
 import zipfile
 from pathlib import Path
 
@@ -329,57 +330,6 @@ ls -la "$HOME" "$HOME/Library/Keychains"
                 "-f $HOME/.ssh/rehearsal-agent-signing -C rehearsal-agent-signing && "
                 "ls -l $HOME/.ssh", user=name)
 
-    def package(self) -> None:
-        """The CI-built zip the owner downloads, made here from generic files.
-
-        It holds a real RTK program, built from the public source of the version the card names
-        (the owner's own binary is not on a runner), under hooks/bin/rtk.
-        """
-        pkg = Path("/private/tmp/rehearsal-package")
-        (pkg / "hooks" / "bin").mkdir(parents=True, exist_ok=True)
-        (pkg / "hooks" / "tripwire.py").write_text("print('hook')\n")
-        (pkg / "hooks" / "rules.json").write_text("{}\n")
-        rtk_src = Path(os.environ.get("RTK_BIN", ""))
-        if not rtk_src.is_file():
-            raise SystemExit("RTK_BIN names no file: the workflow must build RTK first")
-        rtk = pkg / "hooks" / "bin" / "rtk"
-        rtk.write_bytes(rtk_src.read_bytes())
-        rtk.chmod(0o755)
-        self.ctx.expect["rtk_size"] = str(rtk.stat().st_size)
-        self.ctx.expect["rtk_sha256"] = hashlib.sha256(rtk.read_bytes()).hexdigest()
-        managed = {"allowManagedHooksOnly": True, "hooks": {"PreToolUse": [{
-            "matcher": "Bash", "hooks": [{"type": "command",
-                                          "command": "/usr/local/libexec/rehearsal-hooks/bin/rtk "
-                                                     "hook claude"}]}]}}
-        (pkg / "managed-settings.json").write_text(json.dumps(managed, indent=1) + "\n")
-        lines = []
-        members = ("hooks/tripwire.py", "hooks/rules.json", "hooks/bin/rtk", "managed-settings.json")
-        for rel in members:
-            digest = hashlib.sha256((pkg / rel).read_bytes()).hexdigest()
-            lines.append(f"{digest}  {rel}")
-        (pkg / "MANIFEST.sha256").write_text("\n".join(lines) + "\n")
-        buf = io.BytesIO()
-        with zipfile.ZipFile(buf, "w") as zf:
-            for rel in ("MANIFEST.sha256", "managed-settings.json", "hooks/tripwire.py",
-                        "hooks/rules.json", "hooks/bin/rtk"):
-                zf.write(pkg / rel, rel)
-        data = buf.getvalue()
-        dest = f"{home(self.ctx.admin)}/Downloads/claude-guardrails-install-{COMMIT}.zip"
-        Path("/private/tmp/rehearsal-package.zip").write_bytes(data)
-        self.sh("the downloaded zip, as the browser leaves it in Downloads",
-                f"sudo install -o {self.ctx.admin} -g staff -m 644 /private/tmp/rehearsal-package.zip "
-                f"'{dest}' && sudo ls -l '{dest}'")
-        self.ctx.expect["zip_sha256"] = hashlib.sha256(data).hexdigest()
-        self.ctx.expect["managed_sha256"] = hashlib.sha256(
-            (pkg / "managed-settings.json").read_bytes()).hexdigest()
-        tree = []
-        for rel in ("hooks/tripwire.py", "hooks/rules.json", "hooks/bin/rtk"):
-            tree.append((f"./{rel}", hashlib.sha256((pkg / rel).read_bytes()).hexdigest()))
-        tree.sort(key=lambda t: t[0].encode())
-        # The card's pipeline hashes `./path` relative to the hooks folder, not the package.
-        text = "".join(f"{digest}  ./{path[len('./hooks/'):]}\n" for path, digest in tree)
-        self.ctx.expect["tree_sha256"] = hashlib.sha256(text.encode()).hexdigest()
-
     def lima_standins(self) -> None:
         """A stand-in `limactl` and the files inside a stand-in VM, for the runner cards.
 
@@ -465,9 +415,20 @@ sudo chown {p}:staff /Users/Shared/shared-by-present/note.txt
 echo loose | sudo tee /Users/Shared/loose-file.txt >/dev/null
 sudo chown {p}:staff /Users/Shared/loose-file.txt
 sudo chmod 666 /Users/Shared/loose-file.txt
+sudo install -d -o {p} -g staff -m 755 /Users/Shared/bulk
+sudo -u {p} /bin/sh -c 'cd /Users/Shared/bulk && for d in $(seq 1 100); do mkdir $d && (cd $d && seq 1 1000 | xargs touch); done'
 """
         self.sh("plant what the present account owns outside its home, as on the owner's Mac",
                 script, timeout=1800.0)
+
+    def start_background(self, user: str, argv: list[str]) -> None:
+        """Start a long program as a stand-in account and leave it running (a control)."""
+        cmd = ["sudo", "-n", "-H", "-u", user, *argv]
+        print(f"[stand-in] start in the background as {user}: {' '.join(argv)}", flush=True)
+        self.background.append(subprocess.Popen(cmd, stdin=subprocess.DEVNULL,
+                                                stdout=subprocess.DEVNULL,
+                                                stderr=subprocess.DEVNULL, start_new_session=True))
+        time.sleep(2)
 
     def plant_repos(self) -> None:
         """Git checkouts in the present account's home, as the card 17 table must find them.
@@ -477,6 +438,9 @@ sudo chmod 666 /Users/Shared/loose-file.txt
         stash). Only `clean` is fine; the table must show the other four, and `heal_repos` makes
         them fine to show the table can also say all five are OK.
         """
+        self.sh("point the developer tools at Apple's (card 2's go-back, run earlier in this "
+                "rehearsal, pointed them at a stand-in Xcode with no tools in it)",
+                "sudo xcode-select -s /Library/Developer/CommandLineTools")
         script = """
 export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null
 G="/usr/bin/git -c user.name=rehearsal -c user.email=rehearsal@example.invalid"

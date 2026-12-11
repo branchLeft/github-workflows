@@ -15,6 +15,7 @@ import shlex
 import shutil
 import subprocess
 import sys
+import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -23,7 +24,7 @@ import guards
 from model import Block, Fixture, Outcome, load_fixture
 from shell import Terminal
 from specs import (Check, Ctx, Spec, call, empty, exact, has, lacks, make_specs,
-                   nonzero_total, rc0, stopped)
+                   nonzero_total, rc0, stopped, total_of)
 from standins import COMMIT, WORK_PATH, Machine, home, make_password
 from vmstandin import STANDIN_VM
 
@@ -64,11 +65,9 @@ NOT_REHEARSABLE = {
     "18.7": "Claude Console in a browser", "18.8": "provider console",
     "19.1": "Proton Pass entry in a browser", "19.2": "Proton Pass web page in a browser",
     "19.7": "a later sitting that is a different card",
-    "20.1": "browser download of the CI artifact; stood in for by a zip made from generic "
-            "files in Downloads",
-    "20.7": "a Claude session asked to rename a file and run a command",
-    "21.1": "browser download of the CI artifact; stood in for by a zip made from generic "
-            "files in Downloads",
+
+
+
 }
 REHEARSED_AS = {"1.5": "0.shell"}
 SPECIAL = {"0.shell", "10.3", "10.5"}
@@ -397,8 +396,7 @@ def sec_8_9(r: Runner) -> None:
     r.terminal("admin")
     for step in ("9.7", "9.8"):
         r.block(step)
-    m.sh("a program of the present account that is not an Apple helper (control)",
-         "nohup /bin/sleep 600 >/dev/null 2>&1 &", user=c.present)
+    m.start_background(c.present, ["/bin/sleep", "600"])
     r.block("9.8", label="9.8 (control: a program that is not an Apple helper must be named)",
             primary=False, spec=Spec((has(r"^LOOK sleep$"), lacks(r"nothing besides")),
                                      ("admin",), None, 120.0))
@@ -466,7 +464,7 @@ def sec_guards(r: Runner) -> None:
 
     def attempt(ident: str, card: str, which: str, text: str, note: str) -> None:
         before = m.fingerprint()
-        out = term(which).run(text, timeout=120.0)
+        out = term(which).run(text, typed="" if "read -r" in text else None, timeout=120.0)
         after = m.fingerprint()
         problems = []
         if out.rc == 0:
@@ -523,24 +521,6 @@ def sec_19(r: Runner) -> None:
     r.not_rehearsable("19.7")
 
 
-def sec_20(r: Runner) -> None:
-    """Card 20, the guardrails package."""
-    c, m = r.ctx, r.machine
-    r.not_rehearsable("20.1")
-    m.package()
-    for step in ("20.2", "20.3", "20.4", "20.5", "20.6"):
-        r.block(step)
-    r.not_rehearsable("20.7")
-    c.phase = "after20"
-    for step in ("20.8", "20.9", "20.10"):
-        r.block(step)
-
-
-def sec_21(r: Runner) -> None:
-    """Card 21, RTK."""
-    rtk_card(r)
-
-
 def sec_14(r: Runner) -> None:
     """Card 14, the hand-over."""
     m = r.machine
@@ -563,25 +543,6 @@ def sec_17_18(r: Runner) -> None:
 def sec_gobacks(r: Runner) -> None:
     """The go-backs that were not rehearsed in place, in reverse card order."""
     c, m = r.ctx, r.machine
-    # a new Terminal window: the card's own read steps first, as the Going back paragraph says
-    r.block("21.8", "admin", primary=False, label="21.8 (typed again for the go-back)")
-    r.block("21.9", "admin", primary=False, label="21.9 (again for the go-back)")
-    r.block("21.gb", "admin", primary=False, label="21.gb (the card's go-back)")
-    _, left21a = m.sh("what the RTK go-back left in the agent account",
-                      f"sudo ls -A {home(c.agent)}/Library/Application\\ Support", check=False)
-    _, left21b = m.sh("what the RTK go-back left in the hooks folder",
-                      "ls /usr/local/libexec/rehearsal-hooks/bin 2>&1", check=False)
-    _, left21c = m.sh("what the RTK go-back left in /usr/local/bin",
-                      "ls -l /usr/local/bin/rtk 2>&1", check=False)
-    r.side("21.x", "21", "rtk" not in left21a.split() and "rtk" not in left21b.split()
-           and "No such file" in left21c,
-           f"after the go-back: settings folder holds {left21a!r}, hooks bin holds {left21b!r}, "
-           f"the link: {left21c!r}")
-    r.block("20.gb", "admin", primary=False, label="20.gb (the card's go-back)")
-    _, left20 = m.sh("what the guardrails go-back left",
-                     "ls -ld /usr/local/libexec/rehearsal-hooks /Library/Application\\ Support/"
-                     "ClaudeCode 2>&1", check=False)
-    r.side("20.x", "20", left20.count("No such file") == 2, f"after the go-back: {left20!r}")
     r.block("19.3", "admin", primary=False, label="19.3 (typed again for the go-back)")
     r.block("19.gb.i1", "admin", primary=False, label="19.gb (the card's go-back)")
     r.block("5.gb.i1", "admin", primary=False, label="5.gb (the card's go-back, first command)")
@@ -662,7 +623,7 @@ def clear_lima_log(r: Runner) -> None:
 
 
 def inner_command(block: Block) -> str:
-    found = re.search(r'/bin/bash -c "(.*)"\'$', block.text.strip())
+    found = re.search(r'/bin/bash -c "(.*)"\'(?:; \})?$', block.text.strip())
     return found.group(1).replace('\\"', '"') if found else ""
 
 
@@ -761,8 +722,22 @@ def runner_cards(r: Runner) -> None:
     r.block("16.7")
 
 
+def small_root(text: str) -> str:
+    """The same command over a small prepared tree instead of the whole disk (a control)."""
+    return text.replace("find /System/Volumes/Data -xdev",
+                        "find /Applications /Library/Frameworks /Users/Shared -xdev")
+
+
+def timed(r: Runner, ident: str, fn: Callable[[], object]) -> float:
+    start = time.monotonic()
+    fn()
+    seconds = time.monotonic() - start
+    print(f"[{ident}] took {seconds:.0f} s", flush=True)
+    return seconds
+
+
 def hand_over(r: Runner) -> None:
-    """Card 14, with the traps and the reds planted first."""
+    """Card 14: two whole-disk searches (steps 4 and 7); the controls search a small tree."""
     c, m = r.ctx, r.machine
     a, p = c.admin, c.present
     big = 2400.0
@@ -772,50 +747,58 @@ def hand_over(r: Runner) -> None:
         "14.3", label="14.3 (control: card 13 is not recorded)", primary=False,
         spec=Spec((stopped(),), ())))
     r.block("14.3")
-    # the reds, before anything changes: the agent account can write in Xcode, the sweep finds
-    # items, and so does the check for items anyone can write
-    r.block("14.10", label="14.10 (control, before the hand-over: Xcode is writable by the "
+    # the reds before anything changes (a small tree): Xcode is writable by the agent account,
+    # and the check finds items
+    r.block("14.8", label="14.8 (control, before the hand-over: Xcode is writable by the "
             "agent account)", primary=False,
             spec=Spec((has(r"^WRITABLE /Applications/Xcode\.app/Contents$"),), ("admin",)))
-    r.block("14.8", label="14.8 (control, before the hand-over: the sweep finds items)",
+    r.block("14.7", text=small_root(r.fixture.blocks["14.7"].text),
+            label="14.7 (control, before the hand-over, small tree: the check finds items)",
             primary=False, spec=Spec((call(nonzero_total),), ("admin",), None, big))
-    r.block("14.4")
+    # how big the disk is, for the notes: one whole-disk count
+    seconds_count = timed(r, "count", lambda: m.sh(
+        "count every entry on the data volume (a measurement, not a card step)",
+        "sudo find /System/Volumes/Data -xdev 2>/dev/null | wc -l > /private/tmp/entries.txt",
+        check=False, timeout=2400.0))
+    _, entries = m.sh("the count", "cat /private/tmp/entries.txt", check=False)
+    # step 4: the first whole-disk search
+    seconds_save = timed(r, "14.4", lambda: r.block("14.4"))
     _, listed = m.sh("the saved list: its first lines and the count",
                      f"sudo /usr/bin/gzip -dc {home(a)}/Documents/ownership-before-card-14.gz "
                      "| head -3; sudo /usr/bin/gzip -dc "
                      f"{home(a)}/Documents/ownership-before-card-14.gz | wc -l", check=False)
     r.side("14.x0", "14", re.search(r"^\d+ /System/Volumes/Data/", listed, re.MULTILINE)
            is not None, f"the saved list holds a group number and a path per line: {listed!r}")
-    r.block("14.5")
+    summary = r.block("14.5")
+    listed_n = total_of(summary) or 0
     # the refused change: an immutable file stands in for App Management's refusal
     m.sh("make one file the present account owns immutable, as a refused change inside an app "
          "(control)", "sudo chflags uchg /Applications/Ollama.app/Contents/MacOS/ollama")
-    r.block("14.6", label="14.6 (control: one change is refused, so the error count is above 0)",
-            primary=False, spec=Spec((rc0(), has(r"^handed over; error lines: [1-9]\d*$")),
-                                     ("admin",), None, big))
-    _, errs = m.sh("what the error file holds", f"cat {home(a)}/Documents/chown-errors-card-14.txt",
-                   check=False)
+    seconds_hand = timed(r, "14.6", lambda: r.block(
+        "14.6", label="14.6 (control: one change is refused, so the error count is above 0)",
+        primary=False, spec=Spec((rc0(), has(r"^handed over; error lines: [1-9]\d*$")),
+                                 ("admin",), None, big)))
+    _, errs = m.sh("what the error file holds",
+                   f"sudo cat {home(a)}/Documents/chown-errors-card-14.txt", check=False)
     r.side("14.x1", "14", "Operation not permitted" in errs,
            f"the refused change is written to the error file: {errs!r}")
-    r.block("14.9", label="14.9 (control, before step 7: items anyone can write are now the "
-            "new admin account's)", primary=False,
-            spec=Spec((call(nonzero_total),), ("admin",), None, big))
-    r.block("14.7", label="14.7 (with the refused change still in place)", primary=False)
-    r.block("14.8", label="14.8 (control: the refused change is still in the present account's "
-            "name, so the sweep is not 0)", primary=False,
-            spec=Spec((call(nonzero_total),), ("admin",), None, big))
-    r.block("14.14", label="14.14 (control: refuses to record while the sweep is not 0)",
+    # the whole-disk red: the refused change is still in the present account's name
+    seconds_red = timed(r, "14.7 red", lambda: r.block(
+        "14.7", label="14.7 (control, whole disk: the refused change is still in the present "
+        "account's name, so the search is not 0)", primary=False,
+        spec=Spec((call(nonzero_total),), ("admin",), None, big)))
+    r.block("14.12", label="14.12 (control: refuses to record while the search is not 0)",
             primary=False, spec=Spec((stopped(),), ("admin",)))
     _, mark = m.sh("the mark is absent after the refusal",
                    f"sudo ls {MARKS}/card-14-done 2>&1", check=False)
     r.side("14.x2", "14", "No such file" in mark, f"no card-14-done mark after a non-zero "
-           f"sweep: {mark!r}")
+           f"search: {mark!r}")
     m.sh("take the immutable flag off (what step 1's permissions do on the owner's Mac)",
          "sudo chflags nouchg /Applications/Ollama.app/Contents/MacOS/ollama")
     r.block("14.6")
-    r.block("14.7")
-    r.block("14.8")
-    r.block("14.9")
+    m.sh("what the error file holds after the working run",
+         f"sudo cat {home(a)}/Documents/chown-errors-card-14.txt", check=False)
+    seconds_green = timed(r, "14.7", lambda: r.block("14.7"))
     trap_file = f"{home(a)}/Documents/trap-target.txt"
     _, owners = m.sh("the link targets outside the six, and the links themselves",
                      f"sudo stat -f '%Su:%Sg %N' {trap_file} /Users/Shared/trap-dir "
@@ -833,11 +816,25 @@ def hand_over(r: Runner) -> None:
     r.side("14.x4", "14", not bad, "the extra apps, the framework folder, the shared folder, "
            "the loose file and Xcode all belong to the new admin account, group admin, and none "
            f"is writable by everyone: {bad!r}")
+    r.block("14.8")
+    r.block("14.9")
     r.block("14.10")
-    r.block("14.11")
+    run_codesign(r, "14.11")
     r.block("14.12")
-    run_codesign(r, "14.13")
-    r.block("14.14")
+    # the check for items anyone can write can fail too (small tree)
+    m.sh("make one item the new admin account owns writable by everyone (control)",
+         "sudo chmod o+w /Users/Shared/loose-file.txt")
+    r.block("14.7", text=small_root(r.fixture.blocks["14.7"].text),
+            label="14.7 (control, small tree: an item anyone can write is found)", primary=False,
+            spec=Spec((call(nonzero_total),), ("admin",), None, big))
+    m.sh("take the permission off again", "sudo chmod o-w /Users/Shared/loose-file.txt")
+    # what it cost, for the notes
+    r.side("14.t1", "14", True,
+           f"TIMING on the runner: the data volume holds {entries.strip()} entries; one whole-disk "
+           f"count took {seconds_count:.0f} s; step 4 (whole-disk search, save the list of "
+           f"{listed_n} entries) took {seconds_save:.0f} s; step 6 (hand over the same "
+           f"{listed_n} entries from the list) took {seconds_hand:.0f} s; step 7 (whole-disk "
+           f"check) took {seconds_green:.0f} s ({seconds_red:.0f} s in the red case)", note=True)
     r.block("14.gb", primary=False)
     back = stat_items(r, "owners after the go-back")
     bad_back = [f"{path}: {back.get(path)!r}" for path, grp in OLD_ITEMS.items()
@@ -847,9 +844,10 @@ def hand_over(r: Runner) -> None:
     m.sh("remove the mark, as the card says after the go-back",
          f"sudo rm -f {MARKS}/card-14-done")
     r.block("14.6", primary=False, label="14.6 (again after the go-back)")
-    r.block("14.7", primary=False, label="14.7 (again after the go-back)")
-    r.block("14.8", primary=False, label="14.8 (again after the go-back)")
-    r.block("14.14", primary=False, label="14.14 (again after the go-back)")
+    r.block("14.7", text=small_root(r.fixture.blocks["14.7"].text), primary=False,
+            label="14.7 (again after the go-back, small tree)",
+            spec=Spec((rc0(), exact(r"^\s*0 TOTAL$")), ("admin",), None, big))
+    r.block("14.12", primary=False, label="14.12 (again after the go-back)")
 
 
 def try_secure_token(r: Runner) -> bool:
@@ -955,8 +953,7 @@ def removal(r: Runner) -> None:
     r.block("17.10")
     r.block("17.12")
     # M3: the allow-list, red then green
-    m.sh("a program of the present account that is not an Apple helper (control)",
-         "nohup /bin/sleep 600 >/dev/null 2>&1 &", user=c.present)
+    m.start_background(c.present, ["/bin/sleep", "600"])
     r.block("17.13", label="17.13 (control: a program that is not an Apple helper must be "
             "named)", primary=False,
             spec=Spec((has(r"^LOOK sleep$"), lacks(r"nothing besides")), ("admin",)))
@@ -967,10 +964,13 @@ def removal(r: Runner) -> None:
     # H3: the final sweep, red then green
     m.sh("an item left in the present account's name outside its home (control)",
          f"sudo install -d -o {c.present} -m 755 /Users/Shared/left-behind")
-    r.block("17.14", label="17.14 (control: something is still in the present account's name)",
+    r.block("17.14", text=small_root(r.fixture.blocks["17.14"].text),
+            label="17.14 (control, small tree: something is still in the present account's name)",
             primary=False, spec=Spec((call(nonzero_total),), ("admin",), None, 2400.0))
     m.sh("remove the control item", "sudo rmdir /Users/Shared/left-behind")
-    r.block("17.14")
+    seconds_final = timed(r, "17.14", lambda: r.block("17.14"))
+    r.side("17.t1", "17", True, f"TIMING on the runner: step 14's whole-disk search took "
+           f"{seconds_final:.0f} s", note=True)
     # the confirmation: a wrong name, then the right one
     r.block("17.15", typed="not-the-name", primary=False, label="17.15 (control: a wrong name)")
     r.block("17.16", primary=False, label="17.16 (control: a wrong name)",
@@ -1084,81 +1084,6 @@ def uid_reuse(r: Runner) -> None:
          "/Users/Shared/green-owned", check=False)
 
 
-def rtk_card(r: Runner) -> None:
-    """Card 21. The agent account is logged out first, as the card says."""
-    c, m = r.ctx, r.machine
-    r.not_rehearsable("21.1")
-    r.end_terminal("agent")
-    m.sh("log the agent account out: end its programs (the stand-in services)",
-         f"sudo pkill -KILL -u {c.agent}; sleep 3; pgrep -u {c.agent} | wc -l", check=False)
-    m.sh("Library/Application Support, which the agent account's first login makes",
-         "/bin/mkdir -p \"$HOME/Library/Application Support\"", user=c.agent)
-    r.block("21.2")
-    r.block("21.3")
-    r.block("21.4")
-    r.block("21.5")
-    good = r.fixture.blocks["21.5"].good
-    found = re.search(r"`(\d+)`, then `([0-9a-f]{64})  hooks/bin/rtk`", good)
-    out = r.machine.sh("the unpacked package's program, again, for the control",
-                       "cd /private/tmp/rehearsal-package && wc -c < hooks/bin/rtk && shasum -a 256 "
-                       "hooks/bin/rtk", check=False)[1]
-    mine = [ln.strip() for ln in out.splitlines()]
-    card_values = [found.group(1), f"{found.group(2)}  hooks/bin/rtk"] if found else []
-    r.side("21.x1", "21", bool(found) and mine[:1] != card_values[:1] and
-           mine[1:2] != card_values[1:2],
-           "control: the card's own size and digest do not match the program built here, so the "
-           "card's step 5 would say STOP if it were given a different program "
-           f"(this run: {mine!r}; the card: {card_values!r})", note=True)
-    r.block("21.6")
-    r.block("21.7")
-    r.block("21.8")
-    r.block("21.9")
-    r.block("21.10")
-    r.block("21.11")
-    r.block("21.12")
-    r.block("21.13")
-    r.block("21.14")
-    r.block("21.15")
-    r.block("21.16")
-    r.block("21.19", primary=False, label="21.19 (control: before the link exists the proof must "
-            "not print the root-owned path)",
-            spec=Spec((lambda o, cc: None if "/usr/local/bin/rtk" not in o.out
-                       else "the path resolved before the link was made",), ("admin",)))
-    r.block("21.17")
-    r.block("21.18")
-    r.block("21.19")
-    rtk_control(r)
-
-
-def rtk_control(r: Runner) -> None:
-    """The check of step 13 must be able to fail: RTK with a partial settings file keeps history."""
-    block = r.fixture.blocks["21.11"]
-    lines = block.text.splitlines()
-    start = next(i for i, ln in enumerate(lines) if ln.endswith("<<'RTKCFG'"))
-    full = "\n".join(lines[start + 1:-1]) + "\n"
-    partial = "[tracking]\nenabled = false\n"
-    rtk = "/usr/local/libexec/rehearsal-hooks/bin/rtk"
-    results: dict[str, bool] = {}
-    for kind, cfg in (("partial", partial), ("complete", full)):
-        base = Path(f"/private/tmp/rtk-control-{kind}")
-        shutil.rmtree(base, ignore_errors=True)
-        (base / "Library" / "Application Support" / "rtk").mkdir(parents=True)
-        (base / "repo").mkdir()
-        (base / "Library" / "Application Support" / "rtk" / "config.toml").write_text(cfg)
-        env = {"HOME": str(base), "PATH": "/usr/bin:/bin"}
-        subprocess.run(["/usr/bin/git", "init", "-q", str(base / "repo")], check=False, env=env,
-                       stdin=subprocess.DEVNULL)
-        subprocess.run([rtk, "git", "status"], cwd=base / "repo", env=env, check=False,
-                       capture_output=True, timeout=120, stdin=subprocess.DEVNULL)
-        names = sorted(p.name for p in (base / "Library" / "Application Support" / "rtk").iterdir())
-        results[kind] = "history.db" in names
-        print(f"[21.x2] {kind} settings: files in the folder after one run: {names}", flush=True)
-    r.side("21.x2", "21", results == {"partial": True, "complete": False},
-           "control for step 13: with a settings file whose section is incomplete RTK silently "
-           f"keeps a history database (found: {results['partial']}); with the card's complete one "
-           f"it does not (found: {results['complete']})", note=True)
-
-
 # ===================================================================== check and main
 def coverage_problems(fixture: Fixture, specs: dict[str, Spec]) -> list[str]:
     problems: list[str] = []
@@ -1225,8 +1150,7 @@ def summary(rows: list[Row], fixture: Fixture) -> int:
 # (throwaway names and passwords, digests, rows) passes between them through a folder.
 SECTIONS = {
     "setup1": sec_setup1, "cards2to4": sec_2_4, "cards5to6": sec_5_6, "card7": sec_7,
-    "cards8to9": sec_8_9, "cards10to13": sec_10_13, "guards": sec_guards, "card19": sec_19, "card20": sec_20,
-    "card21": sec_21, "card14": sec_14, "cards15to16": sec_15_16, "cards17to18": sec_17_18,
+    "cards8to9": sec_8_9, "cards10to13": sec_10_13, "guards": sec_guards, "card19": sec_19, "card14": sec_14, "cards15to16": sec_15_16, "cards17to18": sec_17_18,
     "gobacks": sec_gobacks,
 }
 
