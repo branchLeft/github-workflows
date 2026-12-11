@@ -1,0 +1,1226 @@
+"""Rehearse the account-move cards' command blocks, in card order, against stand-ins.
+
+  run.py check FIXTURE          every block has a check, every step without a command a reason
+  run.py rehearse FIXTURE       the rehearsal, on a throwaway macOS machine only
+"""
+# ruff: noqa: TRY003
+
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import re
+import shlex
+import shutil
+import subprocess
+import sys
+import time
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from pathlib import Path
+
+import guards
+from model import Block, Fixture, Outcome, load_fixture
+from shell import Terminal
+from specs import (Check, Ctx, Spec, call, empty, exact, has, lacks, make_specs,
+                   nonzero_total, rc0, stopped, total_of)
+from standins import COMMIT, WORK_PATH, Machine, home, make_password
+from vmstandin import STANDIN_VM
+
+NOT_REHEARSABLE = {
+    "1.1": "Proton Pass entry in a browser", "1.2": "Proton Pass web page in a browser",
+    "1.3": "System Settings toggle (Control Center)",
+    "1.4": "System Settings Add Account sheet; the stand-in is made by sysadminctl from a "
+           "script, so its home, secure token and UID come from that, not from the pane",
+    "1.8": "Fast User Switching and the first-login setup screens",
+    "2.6": "System Settings toggle (Control Center)",
+    "3.1": "browser download of Chrome", "3.2": "Finder and a disk image",
+    "3.3": "Chrome Web Store and a Proton sign-in", "3.4": "claude.ai and Desk sign-in",
+    "3.5": "GitHub sign-in",
+    "4.1": "Proton Pass entry in a browser", "4.2": "Proton Pass web page in a browser",
+    "9.6": "a restart: stood in for by closing and reopening the new admin terminal, which "
+           "loses its variables; FileVault unlock and launchd respawn are not rehearsable",
+    "14.1": "System Settings panes (Full Disk Access and App Management); a hosted runner has "
+            "neither. What they guard against, a refused change inside an app, is rehearsed by "
+            "making one file immutable (the rows marked control in card 14)",
+    "10.1": "the first GUI login of the agent account; stood in for by a terminal as that "
+            "account",
+    "10.4": "System Settings panes and an administrator dialog",
+    "10.6": "read-and-acknowledge text only",
+    "11.1": "Claude sign-in with an emailed code", "11.2": "a Claude Code session",
+    "11.3": "Chrome and Claude in Chrome",
+    "12.8": "a Claude session using computer use on a screen",
+    "12.11": "pasting into the Desk answer box",
+    "13.1": "a Claude session starting services; stood in for by listeners of the same names "
+            "on the three ports, started as the agent account",
+    "15.6": "GitHub's New self-hosted runner page in a browser; the token is made there",
+    "15.11": "GitHub Settings page in a browser",
+    "16.2": "GitHub job log page in a browser",
+    "16.5": "GitHub Settings page in a browser", "16.6": "GitHub pull request page in a browser",
+    "17.11": "read-and-acknowledge text only",
+    "17.19": "a restart and the FileVault unlock",
+    "18.1": "provider console", "18.2": "provider console", "18.3": "provider console",
+    "18.4": "provider console", "18.5": "provider console", "18.6": "provider console",
+    "18.7": "Claude Console in a browser", "18.8": "provider console",
+    "19.1": "Proton Pass entry in a browser", "19.2": "Proton Pass web page in a browser",
+    "19.7": "a later sitting that is a different card",
+
+
+
+}
+REHEARSED_AS = {"1.5": "0.shell"}
+SPECIAL = {"0.shell", "10.3", "10.5"}
+SESSION_OF = {"present account": "present", "new admin account": "admin", "agent account": "agent"}
+STATUS_ORDER = ("PASS", "PASS*", "FAIL", "NOT REHEARSABLE")
+
+
+@dataclass
+class Row:
+    ident: str
+    card: str
+    verdict: str
+    account: str
+    detail: str
+    primary: bool = True
+
+
+@dataclass
+class Runner:
+    fixture: Fixture
+    ctx: Ctx
+    specs: dict[str, Spec]
+    machine: Machine
+    terminals: dict[str, Terminal] = field(default_factory=dict)
+    rows: list[Row] = field(default_factory=list)
+
+    # ------------------------------------------------------------------ sessions
+    def terminal(self, which: str) -> Terminal:
+        user = {"present": self.ctx.present, "admin": self.ctx.admin, "agent": self.ctx.agent}[which]
+        existing = self.terminals.get(which)
+        if existing is not None and existing.alive():
+            return existing
+        term = Terminal(user, home(user), self.ctx.pw[which], self.ctx.admin,
+                        self.ctx.secrets, WORK_PATH)
+        self.terminals[which] = term
+        return term
+
+    def end_terminal(self, which: str) -> None:
+        term = self.terminals.pop(which, None)
+        if term is not None:
+            term.close()
+
+    # ------------------------------------------------------------------ recording
+    def record(self, ident: str, card: str, verdict: str, account: str, detail: str,
+               primary: bool = True) -> None:
+        self.rows.append(Row(ident, card, verdict, account, detail, primary))
+
+    def judge(self, outcome: Outcome, checks: tuple[Check, ...]) -> tuple[str, str]:
+        self.ctx.notes.clear()
+        problems: list[str] = []
+        if outcome.timed_out:
+            problems.append("timed out waiting for the next prompt")
+        if outcome.dead:
+            problems.append("the terminal closed")
+        for check in checks:
+            problem = check(outcome, self.ctx)
+            if problem:
+                problems.append(problem)
+        if problems:
+            return "FAIL", "; ".join(problems)
+        if self.ctx.notes:
+            return "PASS*", "; ".join(self.ctx.notes)
+        return "PASS", ""
+
+    def show(self, ident: str, account: str, block: Block | None, text: str,
+             outcome: Outcome, verdict: str, detail: str) -> None:
+        print(f"::group::[{ident}] as {account}: {verdict}", flush=True)
+        if block is not None and block.good:
+            print(f"card says: {block.good}", flush=True)
+        print(f"$ {text}", flush=True)
+        for line in outcome.out.splitlines()[:120]:
+            print(f"  | {line}", flush=True)
+        print(f"  exit={outcome.rc} prompts answered={outcome.prompts}", flush=True)
+        if detail:
+            print(f"  {verdict}: {detail}", flush=True)
+        print("::endgroup::", flush=True)
+        if verdict == "FAIL":
+            print(f"::error::[{ident}] {detail}", flush=True)
+
+    # ------------------------------------------------------------------ blocks
+    def account_of(self, block: Block, forced: str | None) -> str:
+        if forced:
+            return forced
+        for key, which in SESSION_OF.items():
+            if block.tag.startswith(key):
+                return which
+        return "admin"
+
+    def block(self, bid: str, account: str | None = None, *, typed: str | None = None,
+              key: str | None = None, label: str | None = None, primary: bool = True,
+              text: str | None = None, spec: Spec | None = None) -> Outcome:
+        block = self.fixture.blocks[bid]
+        which = self.account_of(block, account)
+        use = spec or self.specs[key or bid]
+        body = text if text is not None else block.text
+        value = None
+        if use.typed is not None or typed is not None:
+            name = typed or use.typed or ""
+            value = "\n".join(self.ctx.values.get(part, part) for part in name.split("+"))
+        answers = tuple(self.ctx.pw[a] for a in use.answers)
+        ident = label or bid
+        print(f"\n=== [{ident}] card {block.card} step {block.step}, as {which} ===", flush=True)
+        print(f"block text:\n{body}", flush=True)
+        outcome = self.terminal(which).run(body, answers=answers, typed=value,
+                                           timeout=use.timeout)
+        self.ctx.good = block.good
+        verdict, detail = self.judge(outcome, use.checks)
+        self.show(ident, which, block, body, outcome, verdict, detail)
+        self.record(ident, block.card, verdict, which, detail or " ".join(outcome.prompts), primary)
+        return outcome
+
+    def not_rehearsable(self, step: str) -> None:
+        card = step.split(".", maxsplit=1)[0]
+        self.record(step, card, "NOT REHEARSABLE", "-", NOT_REHEARSABLE[step])
+        print(f"[{step}] NOT REHEARSABLE: {NOT_REHEARSABLE[step]}", flush=True)
+
+    def side(self, ident: str, card: str, passed: bool, detail: str, note: bool = False) -> None:
+        verdict = "PASS*" if (passed and note) else ("PASS" if passed else "FAIL")
+        print(f"[{ident}] extra check: {verdict}: {detail}", flush=True)
+        if not passed:
+            print(f"::error::[{ident}] {detail}", flush=True)
+        self.record(ident, card, verdict, "-", detail, primary=False)
+
+    # ------------------------------------------------------------------ helpers for checks
+    def gone(self, ident: str, card: str, name: str, text: str) -> None:
+        _, out = self.machine.sh(f"is {name} gone", f"dscl . -read /Users/{name} 2>&1 | head -2; "
+                                 f"ls -ld /Users/{name} 2>&1; dscl . -list /Groups | grep -c "
+                                 f"'^{name}$'", check=False)
+        no_record = "does not exist" in out or "eDSRecordNotFound" in out
+        no_home = "No such file" in out
+        self.side(ident, card, no_record and no_home,
+                   f"{text}: account record gone={no_record}, home gone={no_home}")
+
+
+def heredoc_digest(text: str) -> str:
+    lines = text.splitlines()
+    body = lines[1:-1]
+    return hashlib.sha256(("\n".join(body) + "\n").encode()).hexdigest()
+
+
+def visible_prompt(raw: str) -> list[str]:
+    lines = []
+    for ln in raw.replace("\r\n", "\n").split("\n"):
+        seg = ln.split("\r")[-1].rstrip()
+        if seg.strip():
+            lines.append(seg)
+    return lines
+
+
+def probe_labels(block: Block) -> list[str]:
+    return re.findall(r'^P "([^"]+)"', block.text, re.MULTILINE)
+
+
+# ===================================================================== the scenario
+def sec_setup1(r: Runner) -> None:
+    """The stand-in machine, the rules block and card 1."""
+    c, m = r.ctx, r.machine
+    m.facts()
+    m.developer_modes()
+    m.sudo_rules()
+    m.add_account(c.present, "rehearsal present", "present", admin=True)
+    _, uid = m.sh("the present account's UID", f"dscl . -read /Users/{c.present} UniqueID",
+                  check=False)
+    c.uid_delta = int(uid.split()[-1]) - 501 if uid.split()[-1].isdigit() else 1
+    c.expect["present_uid"] = uid.split()[-1]
+    c.values["OLD_UID"] = uid.split()[-1]
+    m.xcode()
+    m.wrapper()
+    m.present_home()
+    m.services_present()
+    m.signed_apps()
+    _, ctl = m.sh("control: an admin account is asked for a password, as on the owner's Mac",
+                  f"sudo -n -u {c.present} /usr/bin/sudo -n true; echo rc=$?", check=False)
+    if "password is required" not in ctl:
+        raise SystemExit("stand-in broken: an admin account was not asked for a password")
+    _, console = m.sh("who owns the console", "/usr/bin/stat -f '%Su' /dev/console", check=False)
+    c.console_user = console.strip()
+    c.probe_labels = probe_labels(r.fixture.blocks["5.5"])
+
+    # ---- the rules block and card 1
+    present = r.terminal("present")
+    shown = visible_prompt(present.run_nested(r.fixture.blocks["0.shell"].text))
+    bare = "bare `%`" in r.fixture.blocks["0.shell"].good
+    ok = shown == ["%"] if bare else (
+        len(shown) == 1 and re.fullmatch(r"\S+%", shown[0]) is not None)
+    r.record("0.shell", "0", "PASS" if ok else "FAIL", "present",
+             "" if ok else f"the clean shell printed {shown!r}, the card says a bare % prompt")
+    print(f"[0.shell] clean shell printed {shown!r}", flush=True)
+    for step in ("1.1", "1.2", "1.3", "1.4"):
+        r.not_rehearsable(step)
+    m.add_account(c.admin, "rehearsal admin", "admin", admin=True)
+    m.admin_home()
+    r.record("1.5", "1", "PASS" if ok else "FAIL", "present",
+             "the clean shell block of the rules, as 0.shell")
+    r.block("1.6", "present")
+    r.block("1.7", "present")
+    m.add_account("rehearsal-scratch1", "scratch one", "scratch1", admin=True)
+    r.block("1.gb", "present", typed="rehearsal-scratch1", label="1.gb (a scratch admin account)")
+    r.gone("1.gb.x", "1", "rehearsal-scratch1", "card 1 go-back: deletes the account and its home")
+    r.block("1.6", "present", label="1.6 (typed again after the go-back)", primary=False)
+    r.not_rehearsable("1.8")
+
+
+def sec_2_4(r: Runner) -> None:
+    """Cards 2, 3 and 4."""
+    c, m = r.ctx, r.machine
+    r.terminal("admin")
+    r.block("2.1")
+    r.block("2.2")
+    r.block("2.3")
+    r.block("2.4")
+    r.block("2.5")
+    r.not_rehearsable("2.6")
+    _, git = m.sh("which git and python now", "/usr/bin/xcode-select -p; /usr/bin/python3 "
+                  "--version; /usr/bin/xcrun --find git", check=False)
+    r.side("2.x", "2", "/Library/Developer/CommandLineTools" in git, f"the Mac's developer folder is now Apple's tools: {git!r}")
+    for step in ("3.1", "3.2", "3.3", "3.4", "3.5", "4.1", "4.2"):
+        r.not_rehearsable(step)
+
+    # ---- card 4
+    r.block("4.3")
+    r.block("4.4")
+    r.block("4.5")
+    r.block("4.6")
+    _, home_view = m.sh("the agent account's home as sysadminctl made it",
+                        f"ls -lde {home(c.agent)}", check=False)
+    r.side("4.x", "4", True, f"agent home after sysadminctl: {home_view}", note=True)
+    r.block("4.gb", label="4.gb (the card's go-back, on the agent account just made)")
+    r.gone("4.gb.x", "4", c.agent, "card 4 go-back: deletes the account and its home")
+    r.block("4.3", label="4.3 (typed again after the go-back)", primary=False)
+    r.block("4.5", label="4.5 (again after the go-back)", primary=False)
+    r.block("4.6", label="4.6 (again after the go-back)", primary=False)
+
+
+def sec_5_6(r: Runner) -> None:
+    """Cards 5 and 6."""
+    c, m = r.ctx, r.machine
+    r.block("5.1")
+    r.block("5.2")
+    r.block("5.3")
+    r.block("5.4")
+    r.block("5.5")
+    out = r.block("5.6")
+    digest = next((ln.split()[0] for ln in out.lines if re.match(r"^[0-9a-f]{64}\s", ln)), "")
+    c.digest16 = digest[:16]
+    want = heredoc_digest(r.fixture.blocks["5.5"].text)
+    r.side("5.x", "5", digest == want,
+            f"the file written by the pasted heredoc has the digest of the card's lines: "
+            f"{digest[:16]} against {want[:16]}")
+    r.block("5.7")
+    r.block("5.8")
+    r.block("5.9")
+
+    # ---- card 6
+    r.block("6.1")
+    r.block("6.2")
+    r.block("6.3")
+    r.block("6.4")
+    r.block("6.5")
+    r.block("6.gb.i1", "admin", label="6.gb (the card's go-back)", primary=False)
+    _, modes6 = m.sh("the two homes after the card 6 go-back",
+                     f"ls -ld {home(c.admin)} {home(c.present)}", check=False)
+    r.side("6.x", "6", all(ln.startswith("drwxr-xr-x") for ln in modes6.splitlines()
+                           if ln.startswith("d")) and modes6.count("drwxr-xr-x") == 2,
+           f"after the go-back both homes are 755: {modes6!r}")
+    r.block("6.4", label="6.4 (sealed again)", primary=False)
+
+
+def sec_7(r: Runner) -> None:
+    """Card 7."""
+    c, m = r.ctx, r.machine
+    for step in ("7.1", "7.2", "7.3", "7.4", "7.5", "7.6", "7.7", "7.8"):
+        r.block(step)
+    _, modes = m.sh("modes and owners of what the pipes wrote",
+                    f"sudo find {home(c.agent)}/.config {home(c.agent)}/workspace-move.bundle "
+                    f"-maxdepth 2 -exec stat -f '%Su:%Sg %Sp %N' {{}} +", check=False)
+    bad = [ln for ln in modes.splitlines() if not ln.startswith(f"{c.agent}:")]
+    files = [ln for ln in modes.splitlines() if " -rw" in ln or " -r" in ln]
+    r.side("7.x1", "7", not bad and all(" -rw-------" in ln for ln in files) and bool(files),
+            f"files made by `sudo -u A cat | sudo -u B tee` under umask 077: {modes!r}")
+    for step in ("7.9", "7.10", "7.11", "7.12", "7.13", "7.v"):
+        r.block(step)
+    _, modes2 = m.sh("modes of the tar-copied folders",
+                     f"sudo find {home(c.agent)}/.claude -maxdepth 4 -exec stat -f "
+                     f"'%Su:%Sg %Sp %N' {{}} +", check=False)
+    bad2 = [ln for ln in modes2.splitlines() if not ln.startswith(f"{c.agent}:")]
+    r.side("7.x2", "7", not bad2 and "memory" in modes2,
+            f"files made by `sudo -u A tar | sudo -u B tar`: {modes2!r}")
+    r.block("7.gb", "admin", label="7.gb (the card's go-back)", primary=False)
+    _, left = m.sh("what the go-back left", f"sudo ls -A {home(c.agent)}", check=False)
+    _, config_left = m.sh("what the go-back left in .config", f"sudo ls -A {home(c.agent)}/.config",
+                          check=False)
+    r.side("7.x3", "7", all(x not in left for x in ("workspace", ".claude")) and not
+           config_left.strip(),
+           f"after the go-back the agent home holds: {left!r}; its .config holds: {config_left!r}")
+    for step in ("7.5", "7.6", "7.7", "7.8", "7.9", "7.10", "7.11", "7.12", "7.13"):
+        r.block(step, label=f"{step} (again after the go-back)", primary=False)
+
+
+def sec_8_9(r: Runner) -> None:
+    """Cards 8 and 9."""
+    c, m = r.ctx, r.machine
+    for step in ("8.1", "8.2", "8.3", "8.4", "8.5", "8.6"):
+        r.block(step)
+    r.block("8.gb", "admin", label="8.gb (the card's go-back)", primary=False)
+    _, rule = m.sh("the rule after the go-back", "sudo cat /etc/sudoers.d/rehearsal-runbook",
+                   check=False)
+    r.side("8.x", "8", re.search(rf"^{re.escape(c.present)} ALL = \(_rehearsalwrap\)", rule, re.MULTILINE)
+            is not None, f"the present account holds the rule again: {rule.splitlines()[-1:]!r}")
+    for step in ("8.3", "8.4", "8.5", "8.6"):
+        r.block(step, label=f"{step} (again after the go-back)", primary=False)
+
+    # ---- card 9
+    for step in ("9.1", "9.2", "9.3", "9.4", "9.5"):
+        r.block(step)
+    m.sh("what still runs as the present account after the kill",
+         f"/bin/ps -U {c.present} -o pid,ppid,stat,etime,command; "
+         f"/usr/bin/pgrep -l -u {c.present}", check=False)
+    _, mark = m.sh("the stopped mark card 9 step 5 left", "sudo cat /var/db/rehearsal-cards/"
+                   "card-9-stopped; sudo ls -l /var/db/rehearsal-cards/card-9-stopped", check=False)
+    r.side("9.x1", "9", re.match(r"^\d{10}\n-rw-r--r--\s+1 root\s+wheel", mark) is not None,
+           f"the mark holds the time in seconds and belongs to root: {mark!r}")
+    r.not_rehearsable("9.6")
+    r.end_terminal("present")
+    r.end_terminal("admin")
+    r.terminal("admin")
+    for step in ("9.7", "9.8"):
+        r.block(step)
+    m.start_background(c.present, ["/bin/sleep", "600"])
+    r.block("9.8", label="9.8 (control: a program that is not an Apple helper must be named)",
+            primary=False, spec=Spec((has(r"^LOOK sleep$"), lacks(r"nothing besides")),
+                                     ("admin",), None, 120.0))
+    m.sh("end the control program", f"sudo pkill -KILL -u {c.present} sleep", check=False)
+
+
+def sec_10_13(r: Runner) -> None:
+    """Cards 10 to 13."""
+    c, m = r.ctx, r.machine
+    r.not_rehearsable("10.1")
+    r.terminal("agent")
+    r.block("10.2")
+    run_codesign(r)
+    r.not_rehearsable("10.4")
+    docker = r.block("10.5", spec=Spec((lambda o, cc: None,)))
+    if docker.out.strip()[:1].isdigit():
+        r.rows[-1].verdict = "PASS"
+    else:
+        r.rows[-1].verdict = "NOT REHEARSABLE"
+        r.rows[-1].detail = (f"Docker is not installed on the runner; the command printed "
+                             f"{docker.out!r}")
+    r.not_rehearsable("10.6")
+    for step in ("11.1", "11.2", "11.3"):
+        r.not_rehearsable(step)
+    m.agent_work()
+    for step in ("12.1", "12.2", "12.3", "12.4", "12.5", "12.6", "12.7"):
+        r.block(step)
+    r.not_rehearsable("12.8")
+    r.block("12.9")
+    api_key_control(r)
+    r.block("12.10")
+    r.not_rehearsable("12.11")
+    r.block("12.12")
+    r.block("12.gb.i1", primary=False, label="12.gb (the go-back removes the mark)")
+    r.block("12.12", primary=False, label="12.12 (again after the go-back)")
+    r.not_rehearsable("13.1")
+    m.services_agent()
+    r.block("13.2")
+    r.block("13.3")
+    r.block("13.4")
+
+
+def fresh_terminal(r: Runner, which: str) -> Terminal:
+    """A new shell as one account that has typed nothing yet: no values, no definitions."""
+    user = {"present": r.ctx.present, "admin": r.ctx.admin, "agent": r.ctx.agent}[which]
+    return Terminal(user, home(user), r.ctx.pw[which], r.ctx.admin, r.ctx.secrets, WORK_PATH)
+
+
+def sec_guards(r: Runner) -> None:
+    """Every block that uses a typed value, run once with every value empty; then the wrong accounts.
+
+    A block that passes is one that printed a STOP line, ended with a failure, and left the
+    fingerprint of the machine (accounts, owners, modes, the marks, the homes) as it was.
+    """
+    c, m = r.ctx, r.machine
+    first = r.fixture.blocks["1.6"].text
+    definitions = first[:first.index("read -r")]
+    terms: dict[str, Terminal] = {}
+
+    def term(which: str) -> Terminal:
+        if which not in terms:
+            terms[which] = fresh_terminal(r, which)
+            terms[which].run(definitions, timeout=60.0)
+        return terms[which]
+
+    def attempt(ident: str, card: str, which: str, text: str, note: str) -> None:
+        before = m.fingerprint()
+        out = term(which).run(text, typed="" if "read -r" in text else None, timeout=120.0)
+        after = m.fingerprint()
+        problems = []
+        if out.rc == 0:
+            problems.append("the block ended with success")
+        if "STOP: " not in out.out:
+            problems.append(f"no STOP line (printed {out.lines[:2]!r})")
+        if "command not found" in out.out:
+            problems.append("the guard was not defined")
+        if not before or before != after:
+            problems.append("the machine's fingerprint changed")
+        verdict = "FAIL" if problems else "PASS"
+        detail = "; ".join(problems) or f"{note}: STOP line printed, nothing changed"
+        print(f"[{ident}] {verdict}: {detail}", flush=True)
+        if problems:
+            print(f"::error::[{ident}] {detail}", flush=True)
+        r.record(ident, card, verdict, which, detail, primary=False)
+
+    try:
+        # H5: every value empty
+        todo = guards.blocks_needing_empty_run(r.fixture)
+        print(f"{len(todo)} blocks use a typed or derived value", flush=True)
+        for block, names in todo:
+            attempt(f"{block.id} (empty)", block.card, r.account_of(block, None), block.text,
+                    "every value empty: " + " ".join(names))
+        # H1: the blocks that change or delete, with the wrong account named
+        ids = {n: m.sh(f"the number of {n}", f"id -u {n}", show=False)[1].strip()
+               for n in (c.admin, c.agent, c.present)}
+        cases = [("empty", "", "", c.agent),
+                 ("its own account", c.admin, ids[c.admin], c.agent),
+                 ("the agent account", c.agent, ids[c.agent], c.agent),
+                 ("the agent account, not typed in this window", c.agent, ids[c.agent], ""),
+                 ("an account that does not exist", "no-such-account-xyz", "999", c.agent),
+                 ("the present account with another account's number", c.present, ids[c.admin],
+                  c.agent)]
+        for case, name, number, agent in cases:
+            term("admin").run(f"OLD_USER='{name}'; OLD_UID='{number}'; AGENT_USER='{agent}'; "
+                              f"NEW_USER='{c.admin}'; CONFIRM='{name}'; "
+                              "export OLD_USER OLD_UID AGENT_USER NEW_USER CONFIRM", timeout=60.0)
+            for target in ("6.4", "9.5", "14.6", "17.17"):
+                block = r.fixture.blocks[target]
+                attempt(f"{target} (H1 control: {case})", block.card, "admin", block.text,
+                        f"the present account's name is {case}")
+    finally:
+        for t in terms.values():
+            t.close()
+
+
+def sec_19(r: Runner) -> None:
+    """Card 19, the new SSH key."""
+    r.not_rehearsable("19.1")
+    r.not_rehearsable("19.2")
+    for step in ("19.3", "19.4", "19.5", "19.6"):
+        r.block(step)
+    r.not_rehearsable("19.7")
+
+
+def sec_14(r: Runner) -> None:
+    """Card 14, the hand-over."""
+    m = r.machine
+    m.lima_standins()
+    m.plant_owned_by_present()
+    hand_over(r)
+
+
+def sec_15_16(r: Runner) -> None:
+    """Cards 15 and 16, the runner."""
+    runner_cards(r)
+
+
+def sec_17_18(r: Runner) -> None:
+    """Cards 17 and 18, the removal of the present account, and the hazard it must not cause."""
+    removal(r)
+    uid_reuse(r)
+
+
+def sec_gobacks(r: Runner) -> None:
+    """The go-backs that were not rehearsed in place, in reverse card order."""
+    c, m = r.ctx, r.machine
+    r.block("19.3", "admin", primary=False, label="19.3 (typed again for the go-back)")
+    r.block("19.gb.i1", "admin", primary=False, label="19.gb (the card's go-back)")
+    r.block("5.gb.i1", "admin", primary=False, label="5.gb (the card's go-back, first command)")
+    r.block("5.gb.i2", "admin", primary=False, label="5.gb (the card's go-back, second command)")
+    r.block("2.gb.i1", "admin", primary=False, label="2.gb (the card's go-back)")
+    _, back = m.sh("developer folder after the card 2 go-back", "/usr/bin/xcode-select -p",
+                   check=False)
+    r.side("2.x2", "2", "Xcode" in back, f"after the go-back xcode-select -p prints {back!r}")
+
+
+def run_codesign(r: Runner, bid: str = "10.3") -> None:
+    c = r.ctx
+    team_d, team_c = c.expect.get("team_Docker"), c.expect.get("team_Claude")
+    block = r.fixture.blocks[bid]
+    if not team_d or not team_c:
+        r.record(bid, block.card, "NOT REHEARSABLE", "agent",
+                 "Docker.app and Claude.app are not on the runner and no other app signed by "
+                 "a third party was found to stand in for them")
+        return
+    text = block.text.replace("9BNSXJN65R", team_d).replace("Q6L2SF6YDW", team_c)
+    spec = Spec((lambda o, cc: None if o.lines == ["both apps are as their makers signed them"]
+                 else f"printed {o.lines!r}",))
+    r.block(bid, text=text, spec=spec, label=bid)
+    r.rows[-1].verdict = "PASS*" if r.rows[-1].verdict == "PASS" else r.rows[-1].verdict
+    r.rows[-1].detail = ("stand-in apps signed by other makers; the card's two Team IDs were "
+                         "replaced by theirs. " + r.rows[-1].detail)
+    wrong = block.text.replace("9BNSXJN65R", "ZZZZZZZZZZ").replace("Q6L2SF6YDW", team_c)
+    spec2 = Spec((lambda o, cc: None if "both apps" not in o.out and o.rc != 0
+                  else "a wrong Team ID was accepted",))
+    r.block(bid, text=wrong, spec=spec2, label=f"{bid} (control: a wrong Team ID)", primary=False)
+
+
+def api_key_control(r: Runner) -> None:
+    """Card 12 step 9 must be able to say 1: plant a key helper and a key variable, then remove."""
+    c, m = r.ctx, r.machine
+    m.sh("plant a key-helper entry in the agent account's settings (control)",
+         "/bin/mkdir -p $HOME/.claude && print -r -- '{\"apiKeyHelper\": \"x\"}' > "
+         "$HOME/.claude/settings.local.json", user=c.agent)
+    block = r.fixture.blocks["12.9"]
+    text = block.text.replace("/usr/bin/printenv", "ANTHROPIC_API_KEY=x /usr/bin/printenv")
+    r.block("12.9", text=text, spec=Spec((exact(r"^1$", r"^1$"),)),
+            label="12.9 (control: a key helper and a key variable are planted)", primary=False)
+    m.sh("remove the planted settings file", "/bin/rm -f $HOME/.claude/settings.local.json",
+         user=c.agent)
+    r.block("12.9", label="12.9 (again, after the control)", primary=False)
+
+
+def parse_calls(text: str) -> list[dict[str, list[str]]]:
+    """The stand-in limactl's log: one entry per call, its arguments and the process list."""
+    calls: list[dict[str, list[str]]] = []
+    part = ""
+    for line in text.splitlines():
+        if line == "ARGV":
+            calls.append({"argv": [], "ps": []})
+            part = "argv"
+        elif line == "PS":
+            part = "ps"
+        elif line == "END":
+            part = ""
+        elif calls and part == "argv":
+            calls[-1]["argv"].append(line[1:-1] if line.startswith("<") and line.endswith(">")
+                                     else line)
+        elif calls and part == "ps":
+            calls[-1]["ps"].append(line)
+    return calls
+
+
+def lima_log(r: Runner) -> str:
+    _, out = r.machine.sh("what the stand-in limactl logged",
+                          f"sudo cat {home(r.ctx.agent)}/standin-limactl.log 2>&1", check=False,
+                          show=False)
+    return out
+
+
+def clear_lima_log(r: Runner) -> None:
+    r.machine.sh("clear the stand-in limactl log", f"sudo rm -f {home(r.ctx.agent)}/standin-limactl.log",
+                 show=False)
+
+
+def inner_command(block: Block) -> str:
+    found = re.search(r'/bin/bash -c "(.*)"\'(?:; \})?$', block.text.strip())
+    return found.group(1).replace('\\"', '"') if found else ""
+
+
+MARKS = "/var/db/rehearsal-cards"
+# What card 14 hands over, as planted: owner is the present account; the group is what the
+# owner's Mac gives it (Xcode: staff with group write; Homebrew, Chrome, frameworks: admin).
+OLD_ITEMS = {
+    "/opt/homebrew": "admin",
+    "/Applications/Xcode.app/Contents/Developer/usr/bin/tool": "staff",
+    "/Applications/Ollama.app": "staff",
+    "/Applications/Slack.app": "staff",
+    "/Applications/Zoom.app": "staff",
+    "/Applications/Google Chrome.app": "admin",
+    "/Library/Frameworks/Rehearsal.framework": "admin",
+    "/Users/Shared/shared-by-present": "staff",
+    "/Users/Shared/loose-file.txt": "staff",
+}
+
+
+def hide_marker(r: Runner, name: str, action: Callable[[], object]) -> None:
+    """Move one mark away, run the action (a control that must stop), put the mark back."""
+    r.machine.sh(f"hide the mark {name} for a control",
+                 f"sudo mv {MARKS}/{name} {MARKS}/{name}.hold")
+    try:
+        action()
+    finally:
+        r.machine.sh(f"put the mark {name} back", f"sudo mv {MARKS}/{name}.hold {MARKS}/{name}")
+
+
+def stat_items(r: Runner, label: str) -> dict[str, tuple[str, str]]:
+    paths = " ".join(shlex.quote(p) for p in OLD_ITEMS)
+    _, out = r.machine.sh(label, f"sudo stat -f '%Su:%Sg|%Sp|%N' {paths}", check=False)
+    found: dict[str, tuple[str, str]] = {}
+    for line in out.splitlines():
+        parts = line.split("|", 2)
+        if len(parts) == 3:
+            found[parts[2]] = (parts[0], parts[1])
+    return found
+
+
+def runner_cards(r: Runner) -> None:
+    """Cards 15 and 16: what can be run on a hosted macOS machine, up to the virtual machine."""
+    c, m = r.ctx, r.machine
+    hide_marker(r, "card-14-done", lambda: r.block(
+        "15.1", label="15.1 (control: card 14 is not recorded)", primary=False,
+        spec=Spec((stopped(),), ())))
+    r.block("15.1")
+    r.block("15.2")
+    for step in ("15.3", "15.4"):
+        clear_lima_log(r)
+        r.block(step)
+        calls = parse_calls(lima_log(r))
+        want = ["shell", "ghrunner", "/bin/bash", "-c", inner_command(r.fixture.blocks[step])]
+        got = calls[-1]["argv"] if calls else []
+        r.side(f"{step}.x", "15", got == want,
+               f"limactl was given exactly these arguments, the command as one argument: {got!r}")
+    r.block("15.5")
+    r.not_rehearsable("15.6")
+    clear_lima_log(r)
+    r.block("15.7")
+    r.block("15.8")
+    calls = parse_calls(lima_log(r))
+    leaked = "<throwaway>" in lima_log(r)
+    r.side("15.8.x1", "15", bool(calls) and not leaked,
+           "the registration code was on no command line anywhere on the machine when limactl "
+           f"ran (process list of {len(calls[-1]['ps']) if calls else 0} lines searched)")
+    _, args = m.sh("what the stand-in runner's config.sh was given",
+                   f"sudo cat {STANDIN_VM}/actions-runner/config-args.txt", check=False)
+    digest = hashlib.sha256(c.pw["token"].encode()).hexdigest()
+    want_args = ["arg --unattended", "arg --url", "arg https://github.com/branchLeft/workspace",
+                 "arg --token", f"token-sha256 {digest}", "arg --name",
+                 "arg rehearsal-agent-ghrunner", "arg --no-default-labels", "arg --labels",
+                 "arg self-hosted,Linux,branchleft-workspace", "arg --work", "arg _work"]
+    r.side("15.8.x2", "15", args.splitlines() == want_args,
+           f"config.sh got the card's options and the registration code intact: {args!r}")
+    r.block("15.9")
+    r.block("15.10")
+    r.not_rehearsable("15.11")
+    _, login = m.sh("is the stand-in agent account logged in (a login session exists)",
+                    f"sudo launchctl print user/$(id -u {c.agent}) 2>&1 | head -3", check=False)
+    print(f"[15.12] launchd domain of the agent account: {login!r}", flush=True)
+    r.block("15.12")
+    r.block("15.13")
+    r.block("15.gb.i1", primary=False, label="15.gb (the go-back removes the mark)")
+    r.block("15.13", primary=False, label="15.13 (again after the go-back)")
+
+    hide_marker(r, "card-15-done", lambda: r.block(
+        "16.1", label="16.1 (control: card 15 is not recorded)", primary=False,
+        spec=Spec((stopped(),), ())))
+    r.block("16.1")
+    r.not_rehearsable("16.2")
+    r.block("16.3")
+    r.block("16.4")
+    for step in ("16.5", "16.6"):
+        r.not_rehearsable(step)
+    r.block("16.7")
+
+
+def small_root(text: str) -> str:
+    """The same command over a small prepared tree instead of the whole disk (a control)."""
+    return text.replace("find /System/Volumes/Data -xdev",
+                        "find /Applications /Library/Frameworks /Users/Shared -xdev")
+
+
+def timed(r: Runner, ident: str, fn: Callable[[], object]) -> float:
+    start = time.monotonic()
+    fn()
+    seconds = time.monotonic() - start
+    print(f"[{ident}] took {seconds:.0f} s", flush=True)
+    return seconds
+
+
+def hand_over(r: Runner) -> None:
+    """Card 14: two whole-disk searches (steps 4 and 7); the controls search a small tree."""
+    c, m = r.ctx, r.machine
+    a, p = c.admin, c.present
+    big = 2400.0
+    r.not_rehearsable("14.1")
+    r.block("14.2")
+    hide_marker(r, "card-13-done", lambda: r.block(
+        "14.3", label="14.3 (control: card 13 is not recorded)", primary=False,
+        spec=Spec((stopped(),), ())))
+    r.block("14.3")
+    # the reds before anything changes (a small tree): Xcode is writable by the agent account,
+    # and the check finds items
+    r.block("14.8", label="14.8 (control, before the hand-over: Xcode is writable by the "
+            "agent account)", primary=False,
+            spec=Spec((has(r"^WRITABLE /Applications/Xcode\.app/Contents$"),), ("admin",)))
+    r.block("14.7", text=small_root(r.fixture.blocks["14.7"].text),
+            label="14.7 (control, before the hand-over, small tree: the check finds items)",
+            primary=False, spec=Spec((call(nonzero_total),), ("admin",), None, big))
+    # how big the disk is, for the notes: one whole-disk count
+    seconds_count = timed(r, "count", lambda: m.sh(
+        "count every entry on the data volume (a measurement, not a card step)",
+        "sudo find /System/Volumes/Data -xdev 2>/dev/null | wc -l > /private/tmp/entries.txt",
+        check=False, timeout=2400.0))
+    _, entries = m.sh("the count", "cat /private/tmp/entries.txt", check=False)
+    # step 4: the first whole-disk search
+    seconds_save = timed(r, "14.4", lambda: r.block("14.4"))
+    _, listed = m.sh("the saved list: its first lines and the count",
+                     f"sudo /usr/bin/gzip -dc {home(a)}/Documents/ownership-before-card-14.gz "
+                     "| head -3; sudo /usr/bin/gzip -dc "
+                     f"{home(a)}/Documents/ownership-before-card-14.gz | wc -l", check=False)
+    r.side("14.x0", "14", re.search(r"^\d+ /System/Volumes/Data/", listed, re.MULTILINE)
+           is not None, f"the saved list holds a group number and a path per line: {listed!r}")
+    summary = r.block("14.5")
+    listed_n = total_of(summary) or 0
+    # the refused change: an immutable file stands in for App Management's refusal
+    m.sh("make one file the present account owns immutable, as a refused change inside an app "
+         "(control)", "sudo chflags uchg /Applications/Ollama.app/Contents/MacOS/ollama")
+    seconds_hand = timed(r, "14.6", lambda: r.block(
+        "14.6", label="14.6 (control: one change is refused, so the error count is above 0)",
+        primary=False, spec=Spec((rc0(), has(r"^handed over; error lines: [1-9]\d*$")),
+                                 ("admin",), None, big)))
+    _, errs = m.sh("what the error file holds",
+                   f"sudo cat {home(a)}/Documents/chown-errors-card-14.txt", check=False)
+    r.side("14.x1", "14", "Operation not permitted" in errs,
+           f"the refused change is written to the error file: {errs!r}")
+    # the whole-disk red: the refused change is still in the present account's name
+    seconds_red = timed(r, "14.7 red", lambda: r.block(
+        "14.7", label="14.7 (control, whole disk: the refused change is still in the present "
+        "account's name, so the search is not 0)", primary=False,
+        spec=Spec((call(nonzero_total),), ("admin",), None, big)))
+    r.block("14.12", label="14.12 (control: refuses to record while the search is not 0)",
+            primary=False, spec=Spec((stopped(),), ("admin",)))
+    _, mark = m.sh("the mark is absent after the refusal",
+                   f"sudo ls {MARKS}/card-14-done 2>&1", check=False)
+    r.side("14.x2", "14", "No such file" in mark, f"no card-14-done mark after a non-zero "
+           f"search: {mark!r}")
+    m.sh("take the immutable flag off (what step 1's permissions do on the owner's Mac)",
+         "sudo chflags nouchg /Applications/Ollama.app/Contents/MacOS/ollama")
+    r.block("14.6")
+    m.sh("what the error file holds after the working run",
+         f"sudo cat {home(a)}/Documents/chown-errors-card-14.txt", check=False)
+    seconds_green = timed(r, "14.7", lambda: r.block("14.7"))
+    trap_file = f"{home(a)}/Documents/trap-target.txt"
+    _, owners = m.sh("the link targets outside the six, and the links themselves",
+                     f"sudo stat -f '%Su:%Sg %N' {trap_file} /Users/Shared/trap-dir "
+                     "/Users/Shared/trap-dir/inside.txt "
+                     "/Applications/Xcode.app/Contents/trap-file "
+                     "/Applications/Xcode.app/Contents/trap-dir", check=False)
+    lines = owners.splitlines()
+    ok = (len(lines) == 5 and all(ln.startswith(f"{a}:staff ") for ln in lines[:3])
+          and all(ln.startswith(f"{a}:admin ") for ln in lines[3:]))
+    r.side("14.x3", "14", ok, "chown -h changed the two links in Xcode and not what they "
+           f"point at (the targets keep their group): {owners!r}")
+    after = stat_items(r, "owners and modes of what card 14 handed over")
+    bad = [f"{path}: {after.get(path)!r}" for path in OLD_ITEMS
+           if path not in after or after[path][0] != f"{a}:admin" or after[path][1][8:9] == "w"]
+    r.side("14.x4", "14", not bad, "the extra apps, the framework folder, the shared folder, "
+           "the loose file and Xcode all belong to the new admin account, group admin, and none "
+           f"is writable by everyone: {bad!r}")
+    r.block("14.8")
+    r.block("14.9")
+    r.block("14.10")
+    run_codesign(r, "14.11")
+    r.block("14.12")
+    # the check for items anyone can write can fail too (small tree)
+    m.sh("make one item the new admin account owns writable by everyone (control)",
+         "sudo chmod o+w /Users/Shared/loose-file.txt")
+    r.block("14.7", text=small_root(r.fixture.blocks["14.7"].text),
+            label="14.7 (control, small tree: an item anyone can write is found)", primary=False,
+            spec=Spec((call(nonzero_total),), ("admin",), None, big))
+    m.sh("take the permission off again", "sudo chmod o-w /Users/Shared/loose-file.txt")
+    # what it cost, for the notes
+    r.side("14.t1", "14", True,
+           f"TIMING on the runner: the data volume holds {entries.strip()} entries; one whole-disk "
+           f"count took {seconds_count:.0f} s; step 4 (whole-disk search, save the list of "
+           f"{listed_n} entries) took {seconds_save:.0f} s; step 6 (hand over the same "
+           f"{listed_n} entries from the list) took {seconds_hand:.0f} s; step 7 (whole-disk "
+           f"check) took {seconds_green:.0f} s ({seconds_red:.0f} s in the red case)", note=True)
+    r.block("14.gb", primary=False)
+    back = stat_items(r, "owners after the go-back")
+    bad_back = [f"{path}: {back.get(path)!r}" for path, grp in OLD_ITEMS.items()
+                if path not in back or back[path][0] != f"{p}:{grp}"]
+    r.side("14.x5", "14", not bad_back, "after the go-back each item is the present account's "
+           f"again, with its old group: {bad_back!r}")
+    m.sh("remove the mark, as the card says after the go-back",
+         f"sudo rm -f {MARKS}/card-14-done")
+    r.block("14.6", primary=False, label="14.6 (again after the go-back)")
+    r.block("14.7", text=small_root(r.fixture.blocks["14.7"].text), primary=False,
+            label="14.7 (again after the go-back, small tree)",
+            spec=Spec((rc0(), exact(r"^\s*0 TOTAL$")), ("admin",), None, big))
+    r.block("14.12", primary=False, label="14.12 (again after the go-back)")
+
+
+def try_secure_token(r: Runner) -> bool:
+    """Give the stand-in new admin account a secure token, if this runner lets us."""
+    c, m = r.ctx, r.machine
+    found: str | None = None
+    for candidate in ("", "runner", "admin"):
+        rc, _ = m.sh(f"does the runner's own account take the password {candidate!r}",
+                     f"dscl /Local/Default -authonly runner {shlex.quote(candidate)}", check=False)
+        if rc == 0:
+            found = candidate
+            break
+    if found is None:
+        m.sh("reset the runner account's password so its token can be used (throwaway machine)",
+             f"sudo dscl . -passwd /Users/runner {shlex.quote(c.pw['runner'])}", check=False)
+        found = c.pw["runner"]
+    m.sh("give the stand-in new admin account a secure token, with the runner account as the "
+         "token-holding administrator",
+         f"sudo sysadminctl -secureTokenOn {c.admin} -password {shlex.quote(c.pw['admin'])} "
+         f"-adminUser runner -adminPassword {shlex.quote(found)} 2>&1", check=False)
+    _, status = m.sh("the new admin account's secure token and disk-unlock entry now",
+                     f"sysadminctl -secureTokenStatus {c.admin} 2>&1; sudo fdesetup list 2>&1",
+                     check=False)
+    return "Secure token is ENABLED" in status and f"{c.admin}," in status
+
+
+def probe_token_delete(r: Runner) -> None:
+    """What `sysadminctl -deleteUser` asks for when the account holds a secure token."""
+    c, m = r.ctx, r.machine
+    scratch = "rehearsal-scratch3"
+    m.add_account(scratch, "scratch three", "scratch2", admin=False)
+    m.sh("give the scratch account a secure token",
+         f"sudo sysadminctl -secureTokenOn {scratch} -password {shlex.quote(c.pw['scratch2'])} "
+         f"-adminUser {c.admin} -adminPassword {shlex.quote(c.pw['admin'])} 2>&1; "
+         f"sysadminctl -secureTokenStatus {scratch} 2>&1", check=False)
+    _, first = m.sh("delete it with no administrator named", f"sudo sysadminctl -deleteUser "
+                    f"{scratch} 2>&1; echo rc=$?; dscl . -read /Users/{scratch} UniqueID 2>&1 | "
+                    "head -1", check=False)
+    _, second = m.sh("delete it naming the token-holding administrator and its password",
+                     f"sudo sysadminctl -deleteUser {scratch} -adminUser {c.admin} "
+                     f"-adminPassword {shlex.quote(c.pw['admin'])} 2>&1; echo rc=$?; "
+                     f"dscl . -read /Users/{scratch} UniqueID 2>&1 | head -1", check=False)
+    r.side("17.x6", "17", True, "WHAT THE DELETE ASKS FOR when the account holds a secure token "
+           f"(read on the runner): without an administrator named: {first!r}; naming one with its "
+           f"password: {second!r}", note=True)
+
+
+def removal(r: Runner) -> None:
+    """Card 17, with every refusal tried before its working run."""
+    c, m = r.ctx, r.machine
+    m.sh("what the tool's own help says about -deleteUser (macOS " + "version in this log)",
+         "sw_vers -productVersion; sysadminctl -help 2>&1 | grep -n -i 'deleteUser\\|adminPassword'",
+         check=False)
+    m.plant_repos()
+    m.sh("a hidden file and a link in the folder to copy, to count",
+         "print -r -- hidden > $HOME/Documents/.hidden-note && ln -sf /etc/hosts "
+         "$HOME/Documents/link-to-hosts", user=c.present)
+    r.block("17.1")
+    # M5: the order is enforced; each missing fact stops the card
+    r.block("17.2", label="17.2 (control: the Mac has not restarted since card 9)",
+            primary=False, spec=Spec((stopped(),), ()))
+    m.sh("make card 9's mark older than the Mac's start, as a restart does",
+         f"B=$(sysctl -n kern.boottime | awk -F'[=,]' '{{gsub(\" \", \"\", $2); print $2}}'); "
+         f"sudo sh -c \"echo $((B - 100)) > {MARKS}/card-9-stopped\"")
+    for mark in ("card-14-done", "card-16-done"):
+        hide_marker(r, mark, lambda mark=mark: r.block(
+            "17.2", label=f"17.2 (control: {mark} is not recorded)", primary=False,
+            spec=Spec((stopped(),), ())))
+    r.block("17.2")
+    # H2, red: the new admin account holds no secure token and no disk-unlock entry
+    r.block("17.3")
+    # M1: the table of repositories, red then green
+    m.sh("what git says to the present account when started from the new admin account, as the card starts it (raw)",
+         f"cd /Users/Shared && sudo -H -u {c.present} /bin/sh -c 'env | /usr/bin/grep -E \"^(TMPDIR|DEVELOPER_DIR|SDKROOT|HOME|PATH)=\"; /usr/bin/git -c core.fsmonitor=false -C \"$HOME/code/clean\" status --porcelain 2>&1 | /usr/bin/head -5; /usr/bin/git -C \"$HOME/code/clean\" stash list 2>&1 | /usr/bin/head -5'", check=False)
+    r.block("17.4", label="17.4 (control: work that exists only in the present account)",
+            primary=False,
+            spec=Spec((rc0(), has(r"^checked 5 repositories$"), has(r"^OK  .*/code/clean$"),
+                       has(r"^LOOK  .*/code/dirty uncommitted$"),
+                       has(r"^LOOK  .*/code/unpushed unpushed\("),
+                       has(r"^LOOK  .*/code/stash stash$"),
+                       has(r"^LOOK  .*/workspace unpushed\(")), ()))
+    m.heal_repos()
+    r.block("17.4")
+    r.block("17.5")
+    r.block("17.6")
+    # M2: an empty folder name, and names that are refused
+    r.block("17.7", typed="EMPTY", label="17.7 (control: nothing typed)", primary=False,
+            spec=Spec((rc0(), empty()), (), "EMPTY"))
+    r.block("17.8", label="17.8 (control: refuses an empty name)", primary=False,
+            spec=Spec((stopped(), has(r"STOP: FOLDER is empty")), ("admin",)))
+    r.block("17.10", label="17.10 (control: nothing copied yet)", primary=False,
+            spec=Spec((rc0(), exact(r"^folders copied: 0$")), (), None, 300.0))
+    for bad in (".ssh", "Library", "workspace", "a/b"):
+        r.block("17.7", typed=bad, primary=False, label=f"17.7 (control: the name {bad!r})",
+                spec=Spec((rc0(), empty()), (), bad))
+        r.block("17.8", primary=False, label=f"17.8 (control: refuses {bad!r})",
+                spec=Spec((has(r"^refused: "), lacks(r"^copied")), ("admin",)))
+    r.block("17.7")
+    r.block("17.8")
+    r.block("17.9")
+    _, listing = m.sh("what arrived in the new admin's Documents",
+                      f"sudo ls -lRA {home(c.admin)}/Documents", check=False)
+    r.side("17.x1", "17", "notes.txt" in listing and ".hidden-note" in listing and
+           "link-to-hosts" in listing, f"the copied folder holds: {listing!r}")
+    r.block("17.10")
+    r.block("17.12")
+    # M3: the allow-list, red then green
+    m.start_background(c.present, ["/bin/sleep", "600"])
+    r.block("17.13", label="17.13 (control: a program that is not an Apple helper must be "
+            "named)", primary=False,
+            spec=Spec((has(r"^LOOK sleep$"), lacks(r"nothing besides")), ("admin",)))
+    m.sh("end the control program", f"sudo pkill -KILL -u {c.present} sleep", check=False)
+    m.sh("what still runs as the present account", f"/usr/bin/pgrep -l -u {c.present}",
+         check=False)
+    r.block("17.13")
+    # H3: the final sweep, red then green
+    m.sh("an item left in the present account's name outside its home (control)",
+         f"sudo install -d -o {c.present} -m 755 /Users/Shared/left-behind")
+    r.block("17.14", text=small_root(r.fixture.blocks["17.14"].text),
+            label="17.14 (control, small tree: something is still in the present account's name)",
+            primary=False, spec=Spec((call(nonzero_total),), ("admin",), None, 2400.0))
+    m.sh("remove the control item", "sudo rmdir /Users/Shared/left-behind")
+    seconds_final = timed(r, "17.14", lambda: r.block("17.14"))
+    r.side("17.t1", "17", True, f"TIMING on the runner: step 14's whole-disk search took "
+           f"{seconds_final:.0f} s", note=True)
+    # the confirmation: a wrong name, then the right one
+    r.block("17.15", typed="not-the-name", primary=False, label="17.15 (control: a wrong name)")
+    r.block("17.16", primary=False, label="17.16 (control: a wrong name)",
+            spec=Spec((exact(r"^names differ$"),), ()))
+    r.block("17.17", primary=False, label="17.17 (control: a wrong name deletes nothing)",
+            spec=Spec((stopped(),), ("admin",)))
+    r.block("17.15")
+    r.block("17.16")
+    # H2, red: right name, but no secure token and no disk-unlock entry: nothing deleted
+    r.block("17.17", primary=False, label="17.17 (control: the new admin account has no secure "
+            "token and no disk-unlock entry, so nothing is deleted)",
+            spec=Spec((stopped(), has(r"missing the secure token or the disk-unlock entry")),
+                      ("admin",)))
+    _, still = m.sh("the account is still there after the refusals",
+                    f"dscl . -read /Users/{c.present} UniqueID", check=False)
+    r.side("17.x2", "17", "UniqueID" in still, f"after the refusals the account exists: {still!r}")
+    # H2, green: a real secure token if the runner allows it, the card's own tests replaced if not
+    granted = try_secure_token(r)
+    if granted:
+        probe_token_delete(r)
+    text = r.fixture.blocks["17.17"].text
+    if granted:
+        r.block("17.3", label="17.3 (the new admin account now holds a secure token)",
+                primary=False, spec=Spec((exact(r"^1$", r"^1$", r"^1$"),), ("admin",)))
+        r.block("17.17", spec=Spec((rc0(), has(r"^account deleted$")), ("admin", "admin"), None,
+                                   300.0))
+        r.side("17.x3", "17", True, "the new admin account held a secure token and a disk-unlock "
+               "entry on this machine, so the delete ran with the card's own tests", note=False)
+    else:
+        swapped = re.sub(r'\[ "\$\(/usr/sbin/sysadminctl -secureTokenStatus "\$NA".*?= 1 \]',
+                         "true", text, count=1)
+        swapped = re.sub(r'\[ "\$\(/usr/bin/sudo /usr/bin/fdesetup list.*?= 1 \]', "true",
+                         swapped, count=1)
+        r.block("17.17", text=swapped, spec=Spec((rc0(), has(r"^account deleted$")),
+                                                 ("admin", "admin"), None, 300.0),
+                label="17.17 (the two token tests replaced by true: this machine's token could "
+                "not be granted)")
+        r.rows[-1].verdict = "PASS*" if r.rows[-1].verdict == "PASS" else r.rows[-1].verdict
+        r.rows[-1].detail = ("NOT REHEARSED: a delete of an account while a secure-token "
+                             "administrator signs it. The card's own two tests were shown to stop "
+                             "the delete (control row above); this run only shows the delete "
+                             "command itself works with `-adminUser` and a typed password. "
+                             + r.rows[-1].detail)
+    r.gone("17.x4", "17", c.present, "card 17: deletes the present account and its home")
+    r.block("17.18")
+    r.not_rehearsable("17.19")
+    r.end_terminal("admin")
+    r.block("17.20")
+    r.block("17.21")
+    for step in ("18.1", "18.2", "18.3", "18.4", "18.5", "18.6", "18.7", "18.8"):
+        r.not_rehearsable(step)
+
+
+def uid_reuse(r: Runner) -> None:
+    """Show the hazard card 14 prevents, then the card's order closing it, on scratch accounts."""
+    m = r.machine
+
+    def uid_of(name: str) -> str:
+        _, out = m.sh(f"the number of {name}", f"dscl . -read /Users/{name} UniqueID", check=False,
+                      show=False)
+        return out.split()[-1] if out.split() else ""
+
+    def remove(name: str) -> None:
+        m.sh(f"delete the scratch account {name}", f"sudo /usr/sbin/sysadminctl -deleteUser {name}",
+             check=False)
+
+    # the red: nothing handed over, then a new account
+    m.add_account("rehearsal-red1", "red one", "scratch2", admin=False)
+    red1 = uid_of("rehearsal-red1")
+    m.sh("a folder outside the home, owned by the scratch account",
+         f"sudo install -d -o rehearsal-red1 -g staff -m 755 /Users/Shared/red-owned && "
+         f"sudo -u rehearsal-red1 /bin/sh -c 'echo x > /Users/Shared/red-owned/file'")
+    remove("rehearsal-red1")
+    m.add_account("rehearsal-red2", "red two", "scratch2", admin=False)
+    red2 = uid_of("rehearsal-red2")
+    _, who = m.sh("who owns the folder now", "stat -f '%Su %u' /Users/Shared/red-owned",
+                  check=False)
+    reused = red1 == red2 and who.startswith("rehearsal-red2")
+    r.side("17.x4", "17", True, f"RED, no hand-over: first account number {red1}, next account "
+           f"{red2}; the folder the first one owned is now owned by: {who!r}; the next account "
+           f"inherited it: {reused}", note=True)
+    remove("rehearsal-red2")
+    # the green: the card's order, hand over first, then delete, then a new account
+    m.add_account("rehearsal-green1", "green one", "scratch2", admin=False)
+    green1 = uid_of("rehearsal-green1")
+    m.sh("a folder outside the home, owned by the scratch account",
+         "sudo install -d -o rehearsal-green1 -g staff -m 755 /Users/Shared/green-owned")
+    _, swept = m.sh("the sweep of card 14 finds it",
+                    f"sudo find /System/Volumes/Data/Users/Shared -xdev -user {green1} -print "
+                    "2>/dev/null", check=False)
+    m.sh("hand it to the new admin account, as card 14 does",
+         f"sudo chown -R -h {m.ctx.admin}:admin /Users/Shared/green-owned")
+    remove("rehearsal-green1")
+    m.add_account("rehearsal-green2", "green two", "scratch2", admin=False)
+    green2 = uid_of("rehearsal-green2")
+    _, who2 = m.sh("who owns the folder now", "stat -f '%Su' /Users/Shared/green-owned",
+                   check=False)
+    handed_to = m.ctx.admin
+    _, after = m.sh("the sweep of card 14, for the new account's number, on all of the Data volume",
+                    f"sudo find /System/Volumes/Data -xdev -path /System/Volumes/Data/Users/"
+                    f"rehearsal-green2 -prune -o -user {green2} -print 2>/dev/null | head -20",
+                    check=False)
+    r.side("17.x5", "17", "green-owned" in swept and who2.strip() == handed_to
+           and "green-owned" not in after,
+           f"GREEN, the card's order: the sweep found the folder ({swept.strip()!r}); after the "
+           f"hand-over and deletion the next account (number {green2}, first was {green1}) does "
+           f"not own it: owner now {who2.strip()!r}. What the new account owns outside its home "
+           f"is only the system's own caches made for it: {after.strip()!r}")
+    remove("rehearsal-green2")
+    m.sh("clean up the scratch folders", "sudo rm -rf /Users/Shared/red-owned "
+         "/Users/Shared/green-owned", check=False)
+
+
+# ===================================================================== check and main
+def coverage_problems(fixture: Fixture, specs: dict[str, Spec]) -> list[str]:
+    problems: list[str] = []
+    ids = set(fixture.blocks)
+    for bid in sorted(ids - set(specs) - SPECIAL):
+        problems.append(f"block {bid} has no check")
+    for key in sorted(set(specs) - ids):
+        problems.append(f"check {key} names no block in the fixture")
+    with_block = {f"{b.card}.{b.step}" for b in fixture.blocks.values()}
+    for step in fixture.steps:
+        ident = f"{step.card}.{step.step}"
+        if ident not in with_block and ident not in NOT_REHEARSABLE and ident not in REHEARSED_AS:
+            problems.append(f"step {ident} has no command and no reason")
+    known = {f"{s.card}.{s.step}" for s in fixture.steps}
+    for ident in sorted(set(NOT_REHEARSABLE) | set(REHEARSED_AS)):
+        if ident not in known:
+            problems.append(f"reason for {ident}, which is not a step of the cards")
+    return problems
+
+
+def new_ctx() -> Ctx:
+    names = {"present": "rehearsal-present", "admin": "rehearsal-admin", "agent": "rehearsal-agent"}
+    pw = {k: make_password() for k in ("present", "admin", "agent", "pp", "scratch1", "scratch2")}
+    pw["token"] = make_password(29)
+    pw["runner"] = make_password()
+    xcode = "/Applications/Xcode.app"
+    return Ctx(present=names["present"], admin=names["admin"], agent=names["agent"],
+               xcode=xcode, pw=pw,
+               values={"NEW_USER": names["admin"], "OLD_USER": names["present"],
+                       "AGENT_USER": names["agent"], "KEYNAME": "rehearsal-key",
+                       "COMMIT": COMMIT, "FOLDER": "Documents", "CONFIRM": names["present"], "EMPTY": "", "OLD_UID": "",
+                       "RUNNER_TOKEN": pw["token"]})
+
+
+def summary(rows: list[Row], fixture: Fixture) -> int:
+    lines = ["# Account-move cards rehearsal", "",
+             f"card file sha256 `{fixture.source_sha256}`, {fixture.fenced} fenced command blocks",
+             "", "| id | card | account | result | detail |", "|---|---|---|---|---|"]
+    for row in rows:
+        detail = row.detail.replace("|", "\\|").replace("\n", " ")[:400]
+        mark = "" if row.primary else " (extra)"
+        lines.append(f"| {row.ident}{mark} | {row.card} | {row.account} | {row.verdict} | {detail} |")
+    counts: dict[str, dict[str, int]] = {}
+    for row in rows:
+        if row.primary:
+            counts.setdefault(row.card, {}).setdefault(row.verdict, 0)
+            counts[row.card][row.verdict] += 1
+    lines += ["", "| card | " + " | ".join(STATUS_ORDER) + " |", "|---|---|---|---|---|"]
+    for card in sorted(counts, key=int):
+        lines.append(f"| {card} | " + " | ".join(str(counts[card].get(s, 0))
+                                                   for s in STATUS_ORDER) + " |")
+    text = "\n".join(lines)
+    print(text, flush=True)
+    target = os.environ.get("GITHUB_STEP_SUMMARY")
+    if target:
+        with open(target, "a", encoding="utf-8") as handle:
+            handle.write(text + "\n")
+    failed = [row for row in rows if row.verdict == "FAIL"]
+    print(f"\n{len(failed)} failed: {[row.ident for row in failed]}", flush=True)
+    return 1 if failed else 0
+
+
+# Each section is one step of the workflow, so a card's result links to its own step. The state
+# (throwaway names and passwords, digests, rows) passes between them through a folder.
+SECTIONS = {
+    "setup1": sec_setup1, "cards2to4": sec_2_4, "cards5to6": sec_5_6, "card7": sec_7,
+    "cards8to9": sec_8_9, "cards10to13": sec_10_13, "guards": sec_guards, "card19": sec_19, "card14": sec_14, "cards15to16": sec_15_16, "cards17to18": sec_17_18,
+    "gobacks": sec_gobacks,
+}
+
+
+def state_dir() -> Path:
+    path = Path(os.environ.get("REHEARSAL_STATE", "/private/tmp/rehearsal-state"))
+    path.mkdir(parents=True, exist_ok=True)
+    return path
+
+
+def load_rows(path: Path) -> list[Row]:
+    if not path.exists():
+        return []
+    return [Row(**item) for item in json.loads(path.read_text())]
+
+
+def save_rows(path: Path, rows: list[Row]) -> None:
+    path.write_text(json.dumps([row.__dict__ for row in rows]))
+
+
+def rehearse_section(fixture: Fixture, name: str) -> int:
+    state = state_dir()
+    ctx_path, rows_path = state / "ctx.json", state / "rows.json"
+    ctx = new_ctx() if name == "setup1" else Ctx.from_json(ctx_path.read_text())
+    specs = make_specs(ctx)
+    runner = Runner(fixture, ctx, specs, Machine(ctx))
+    runner.rows = load_rows(rows_path)
+    before = len(runner.rows)
+    runner.machine.mask()
+    code = 0
+    try:
+        SECTIONS[name](runner)
+    except SystemExit as exc:
+        print(f"::error::section {name} stopped: {exc}", flush=True)
+        runner.record(f"section {name}", "0", "FAIL", "-", f"stopped: {exc}")
+        code = 1
+    finally:
+        if name == "gobacks":
+            runner.machine.stop_background()
+        for which in list(runner.terminals):
+            runner.end_terminal(which)
+        ctx_path.write_text(ctx.to_json())
+        ctx_path.chmod(0o600)
+        save_rows(rows_path, runner.rows)
+    failed = [row.ident for row in runner.rows[before:] if row.verdict == "FAIL"]
+    print(f"\nsection {name}: {len(runner.rows) - before} rows, failed: {failed}", flush=True)
+    return 1 if (failed or code) else 0
+
+
+def main(argv: list[str]) -> int:
+    mode, fixture_path = argv[1], Path(argv[2])
+    fixture = load_fixture(fixture_path)
+    if mode == "check":
+        ctx = new_ctx()
+        problems = coverage_problems(fixture, make_specs(ctx)) + guards.problems(fixture)
+        for problem in problems:
+            print(problem)
+        print(f"{len(fixture.blocks)} blocks, {len(fixture.steps)} steps, "
+              f"{len(problems)} problems")
+        return 1 if problems else 0
+    if sys.platform != "darwin":
+        raise SystemExit("the rehearsal runs only on a throwaway macOS machine")
+    if mode == "section":
+        return rehearse_section(fixture, argv[3])
+    if mode == "summary":
+        return summary(load_rows(state_dir() / "rows.json"), fixture)
+    raise SystemExit(f"unknown mode {mode}")
+
+
+if __name__ == "__main__":
+    raise SystemExit(main(sys.argv))
