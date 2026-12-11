@@ -920,6 +920,8 @@ def removal(r: Runner) -> None:
     # H2, red: the new admin account holds no secure token and no disk-unlock entry
     r.block("17.3")
     # M1: the table of repositories, red then green
+    m.sh("what git says to the present account when started from the new admin account, as the card starts it (raw)",
+         f"cd /Users/Shared && sudo -H -u {c.present} /bin/sh -c 'env | /usr/bin/grep -E \"^(TMPDIR|DEVELOPER_DIR|SDKROOT|HOME|PATH)=\"; /usr/bin/git -c core.fsmonitor=false -C \"$HOME/code/clean\" status --porcelain 2>&1 | /usr/bin/head -5; /usr/bin/git -C \"$HOME/code/clean\" stash list 2>&1 | /usr/bin/head -5'", check=False)
     r.block("17.4", label="17.4 (control: work that exists only in the present account)",
             primary=False,
             spec=Spec((rc0(), has(r"^checked 5 repositories$"), has(r"^OK  .*/code/clean$"),
