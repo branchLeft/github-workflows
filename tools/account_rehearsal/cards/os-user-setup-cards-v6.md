@@ -262,7 +262,7 @@ Good: no error. Delete the Proton Pass entry too.
    /bin/mkdir -m 700 "$HOME/.ssh"; /usr/bin/touch "$HOME/.zsh_history"; /bin/chmod 600 "$HOME/.zsh_history"; /bin/ls -ld "$HOME/.ssh" "$HOME/.zsh_history"
    ```
    Good: `drwx------` for `.ssh` and `-rw-------` for `.zsh_history`.
-5. [new admin account] Write the probe file. Password prompt: `macos / owner-admin-account / login-password`, field `Password`. Paste the whole block at once; zsh shows `heredoc>` until the last line. (In the probe names, "the wrapper" is the secrets wrapper explained at the top.)
+5. [new admin account] Write the probe file. Password prompt: `macos / owner-admin-account / login-password`, field `Password`. Paste the whole block at once; zsh shows `heredoc>` until the last line. (In the probe names, "the wrapper" is the secrets wrapper explained at the top.) The probes look in named places only: the one that searches for a private key reads six folders of the account's home (`.ssh`, `.config`, `.gnupg`, `Desktop`, `Documents`, `Downloads`) and never `Library`, where macOS would ask permission for each app's data.
    ```
    /usr/bin/sudo /usr/bin/tee /usr/local/libexec/branchleft-probes.zsh >/dev/null <<'PROBES'
    P(){ if eval "$2" >/dev/null 2>&1; then print -r -- "REACHED  $1"; else print -r -- "REFUSED  $1"; fi }
@@ -279,7 +279,7 @@ Good: no error. Delete the Proton Pass entry too.
    P "a GitHub password in my keychain" 'printf "protocol=https\nhost=github.com\n\n" | /usr/bin/git credential-osxkeychain get | grep -q "^password="'
    P "a gh login in my home" 'test -s "$HOME/.config/gh/hosts.yml"'
    P "a key in my ssh-agent" 'SSH_AUTH_SOCK="$(/bin/launchctl getenv SSH_AUTH_SOCK)" /usr/bin/ssh-add -l'
-   P "a private key in my home other than the App keys and the agent signing key" '/usr/bin/grep -rlE "BEGIN [A-Z ]*PRIVATE KEY" "$HOME" --exclude-dir=branchLeft --exclude-dir=Library 2>/dev/null | grep -vE "/\.config/branchleft/branchleft-(agent|reviewer)\.pem$|/\.ssh/branchleft-agent-signing$" | grep -q .'
+   P "a private key in my home other than the App keys and the agent signing key" '/usr/bin/grep -rlE "BEGIN [A-Z ]*PRIVATE KEY" "$HOME/.ssh" "$HOME/.config" "$HOME/.gnupg" "$HOME/Desktop" "$HOME/Documents" "$HOME/Downloads" --exclude-dir=branchLeft 2>/dev/null | grep -vE "/\.config/branchleft/branchleft-(agent|reviewer)\.pem$|/\.ssh/branchleft-agent-signing$" | grep -q .'
    P "cloud or registry credential files in my home" 'ls "$HOME/.aws/credentials" "$HOME/.pulumi/credentials.json" "$HOME/.config/hcloud/cli.toml" "$HOME/.config/gcloud/application_default_credentials.json" "$HOME/.npmrc" 2>/dev/null | grep -q .'
    P "a ghcr login in my Docker config" 'grep -q "ghcr.io" "$HOME/.docker/config.json"'
    P "sudo with no password" '/usr/bin/sudo -n true'

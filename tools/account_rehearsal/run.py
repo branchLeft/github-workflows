@@ -1098,11 +1098,16 @@ def clean_var_folders(r: Runner) -> None:
     if uid_of("rehearsal-next2") != number:
         m.sh("give the next account the freed number",
              f"sudo dscl . -create /Users/rehearsal-next2 UniqueID {number}")
-    _, owned = m.sh("what the next account with that number owns under /private/var/folders",
-                    f"sudo find /private/var/folders -xdev -user rehearsal-next2 2>/dev/null | wc -l",
+    _, owned = m.sh("what the next account with that number owns under /private/var/folders "
+                    "from before it was made (older than two minutes)",
+                    "sudo find /private/var/folders -xdev -user rehearsal-next2 -mmin +2 2>/dev/null "
+                    "| wc -l", check=False)
+    _, fresh = m.sh("what the system made for the new account itself while it was made",
+                    "sudo find /private/var/folders -xdev -user rehearsal-next2 2>/dev/null | wc -l",
                     check=False)
     r.side("17.x11", "17", owned.strip() == "0", f"GREEN, steps 22 to 24 done: the next account "
-           f"with number {number} owns {owned.strip()} entries under /private/var/folders")
+           f"with number {number} owns {owned.strip()} entries from before it was made under "
+           f"/private/var/folders ({fresh.strip()} the system made for it as it was made)")
     m.sh("delete the next account", "sudo /usr/sbin/sysadminctl -deleteUser rehearsal-next2",
          check=False)
 
