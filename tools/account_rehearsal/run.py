@@ -899,21 +899,23 @@ def process_controls(r: Runner, card: str, bid: str) -> None:
     their paths, a program of /bin alone is counted as a system helper (the hole, shown)."""
     c, m = r.ctx, r.machine
     scratch = "/Users/Shared/scratch-prog"
-    m.sh("a copy of a system program in a scratch folder (a control: a program from outside the "
+    m.sh("a small program built in a scratch folder (a control: a program from outside the "
          "system folders)",
-         f"sudo install -d -m 755 {scratch} && sudo cp /bin/sleep {scratch}/sleepcopy && "
-         f"sudo codesign --force -s - {scratch}/sleepcopy && sudo chmod 755 {scratch}/sleepcopy")
-    m.start_background(c.present, [f"{scratch}/sleepcopy", "600"])
+         f"sudo install -d -m 755 {scratch} && printf '%s\\n' '#include <unistd.h>' "
+         "'int main(void) { for (;;) sleep(600); }' | sudo "
+         f"/Library/Developer/CommandLineTools/usr/bin/clang -x c - -o {scratch}/scratchprog && "
+         f"sudo chmod 755 {scratch}/scratchprog")
+    m.start_background(c.present, [f"{scratch}/scratchprog", "600"])
     m.start_background(c.present, ["/bin/zsh", "-f", "-c", "/bin/sleep 600; true"])
     m.sh("what runs as the present account (the controls)",
          f"/bin/ps -U {c.present} -o pid=,comm=", check=False)
     r.block(bid, label=f"{bid} (control: a program from outside the system folders, and a shell, "
             "are named with their paths)", primary=False,
-            spec=Spec((has(rf"^LOOK sleepcopy {re.escape(scratch)}/sleepcopy$"),
+            spec=Spec((has(rf"^LOOK scratchprog {re.escape(scratch)}/scratchprog$"),
                        has(r"^LOOK zsh /bin/zsh$"), lacks(r"^LOOK sleep /bin/sleep$"),
                        lacks(r"nothing besides")), ("admin",), None, 120.0))
     m.sh("end the controls",
-         f"sudo pkill -KILL -u {c.present} -x sleepcopy; sudo pkill -KILL -u {c.present} -x zsh; "
+         f"sudo pkill -KILL -u {c.present} -x scratchprog; sudo pkill -KILL -u {c.present} -x zsh; "
          f"sudo pkill -KILL -u {c.present} -x sleep", check=False)
     m.start_background(c.present, ["/bin/sleep", "600"])
     r.block(bid, label=f"{bid} (control: a program of /bin alone is counted as a system helper)",
