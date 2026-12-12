@@ -47,8 +47,8 @@ jobs:
       - name: Cut the command blocks out of the committed card files
         run: |
           shasum -a 256 tools/account_rehearsal/cards/*.md
-          cat tools/account_rehearsal/cards/os-user-setup-cards-v5.md \
-            tools/account_rehearsal/cards/os-user-setup-cards-v5-held.md > "$RUNNER_TEMP/all-cards.md"
+          cat tools/account_rehearsal/cards/os-user-setup-cards-v6.md \
+            tools/account_rehearsal/cards/os-user-setup-cards-v6-held.md > "$RUNNER_TEMP/all-cards.md"
           python3 -B tools/account_rehearsal/extract_blocks.py "$RUNNER_TEMP/all-cards.md" \
             tools/account_rehearsal/map.json - "$RUNNER_TEMP/cards.json"
           echo "FIXTURE=$RUNNER_TEMP/cards.json" >> "$GITHUB_ENV"

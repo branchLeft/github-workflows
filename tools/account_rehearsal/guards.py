@@ -74,7 +74,10 @@ def first_unguarded(block: Block, name: str) -> bool:
     pos_ref = min(m.start() for m in re.finditer(r"\$\{?" + name + r"\b", text))
     if name in OLD and 0 <= text.find("old_ok &&") < pos_ref:
         return False
-    if name == "AGENT_USER" and 0 <= text.find("agent_ok &&") < pos_ref:
+    for guard in ("agent_ok &&", "fresh_ok &&", "made_ok &&"):
+        if name == "AGENT_USER" and 0 <= text.find(guard) < pos_ref:
+            return False
+    if name in {"NEW_USER", "NEW_UID"} and 0 <= text.find("new_ok &&") < pos_ref:
         return False
     for m in re.finditer(r"need ([A-Z_ ]+?) &&", text):
         if name in m.group(1).split() and m.start() < pos_ref:

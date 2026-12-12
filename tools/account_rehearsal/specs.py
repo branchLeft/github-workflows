@@ -200,7 +200,7 @@ def make_specs(c: Ctx) -> dict[str, Spec]:
             "the stand-in admin account was made by script, not by the System Settings pane, "
             "so it holds no secure token; the card's ENABLED line cannot be rehearsed"),
         answers=("present",))
-    add("1.gb", rc0(), no_problem_text(), typed="NEW_USER", answers=("present",))
+    add("1.gb", rc0(), no_problem_text(), typed="NEW_USER+NEW_UID", answers=("present", "present"))
     add("2.1", exact(rf"^{n}$", r"^1$"))
     add("2.2", rc0(), exact(rf"^{re.escape(clt)}$"), answers=("admin",))
     add("2.3", rc0(), nlines(1), has(r"^git version .* \(Apple Git-\d+\)$"))
@@ -221,7 +221,7 @@ def make_specs(c: Ctx) -> dict[str, Spec]:
     add("19.gb.i1", rc0(), empty())
     add("4.3", rc0(), empty(), typed="AGENT_USER")
     add("4.4", nlines(2), has(r"no such user$"), has(r"^length=[1-9]\d*$"))
-    add("4.5", rc0(), lacks(r"(?i)\berror\b"), has(r"/Users/"),
+    add("4.5", rc0(), lacks(r"(?i)\berror\b"), lacks(r"^STOP"), has(r"/Users/"),
         answers=("admin", "agent", "agent"), timeout=240.0)
     add("4.6", rc0(), nlines(5),
         alt(has(r"^UniqueID: 503$"), shifted(503),

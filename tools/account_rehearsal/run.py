@@ -265,7 +265,26 @@ def sec_setup1(r: Runner) -> None:
     r.block("1.6", "present")
     r.block("1.7", "present")
     m.add_account("rehearsal-scratch1", "scratch one", "scratch1", admin=True)
-    r.block("1.gb", "present", typed="rehearsal-scratch1", label="1.gb (a scratch admin account)")
+    _, su = m.sh("the scratch account's number", "id -u rehearsal-scratch1", show=False)
+    scratch_uid = su.strip()
+    _, ru = m.sh("the runner's own account's number (older than the present account's)",
+                 "id -u runner", show=False)
+    present_uid = c.expect["present_uid"]
+    stops = Spec((stopped(), has(r"^STOP: ")), (), "x")
+    for case, typed in (("empty", "EMPTY+EMPTY"), ("its own account", f"{c.present}+{present_uid}"),
+                        ("root with 0", "root+0"),
+                        ("an older account (the runner's)", f"runner+{ru.strip()}"),
+                        ("the right name with another number", f"rehearsal-scratch1+{int(scratch_uid) + 1}"),
+                        ("an account that does not exist", "no-such-account-xyz+999"),
+                        ("the full name of your own account", "rehearsal present+" + present_uid)):
+        before = m.fingerprint()
+        r.block("1.gb", "present", typed=typed, label=f"1.gb (control: {case})", primary=False,
+                spec=stops)
+        r.side(f"1.gb (control: {case}) nothing changed", "1", m.fingerprint() == before,
+               "the machine's fingerprint (accounts, owners, marks, homes) is as it was")
+    # green: an upper-case spelling of the right account passes as its short name
+    r.block("1.gb", "present", typed=f"REHEARSAL-SCRATCH1+{scratch_uid}",
+            label="1.gb (a scratch admin account, its short name typed in upper case)")
     r.gone("1.gb.x", "1", "rehearsal-scratch1", "card 1 go-back: deletes the account and its home")
     r.block("1.6", "present", label="1.6 (typed again after the go-back)", primary=False)
     r.not_rehearsable("1.8")
@@ -287,14 +306,52 @@ def sec_2_4(r: Runner) -> None:
     for step in ("3.1", "3.2", "3.3", "3.4", "3.5", "4.1", "4.2"):
         r.not_rehearsable(step)
 
-    # ---- card 4
+    # ---- card 4: names that already exist are refused before anything is made
+    nofail = Spec((rc0(), empty()), (), "x")
+    for case, name in (("the present account's name", c.present),
+                       ("the present account's name in upper case", c.present.upper()),
+                       ("the full name of the present account", "rehearsal present"),
+                       ("root", "root")):
+        before = m.fingerprint()
+        r.block("4.3", typed=name, label=f"4.3 (control: {case})", primary=False, spec=nofail)
+        r.block("4.4", label=f"4.4 (control: {case})", primary=False,
+                spec=Spec((stopped(), has(r"^STOP: ")), ()))
+        r.block("4.5", label=f"4.5 (control: {case})", primary=False,
+                spec=Spec((stopped(), has(r"^STOP: ")), ()))
+        r.side(f"4.5 (control: {case}) nothing was made", "4", m.fingerprint() == before,
+               "the machine's fingerprint (accounts, owners, marks, homes) is as it was")
     r.block("4.3")
     r.block("4.4")
     r.block("4.5")
+    _, marker = m.sh("the number step 5 saved", f"sudo cat {MARKS}/agent-account-number; "
+                     f"sudo ls -l {MARKS}/agent-account-number; id -u {c.agent}", check=False)
+    mlines = marker.splitlines()
+    r.side("4.x1", "4", bool(mlines) and mlines[0] == mlines[-1] and "-rw-------" in marker,
+           f"step 5 saved the new account's number in a file only root can read: {marker!r}")
     r.block("4.6")
     _, home_view = m.sh("the agent account's home as sysadminctl made it",
                         f"ls -lde {home(c.agent)}", check=False)
     r.side("4.x", "4", True, f"agent home after sysadminctl: {home_view}", note=True)
+    term = r.terminal("admin")
+    stop4 = Spec((stopped(), has(r"^STOP: ")), ("admin",))
+    for case, name in (("the present account (an administrator, not made by this card)", c.present),
+                       ("the account you are logged in to", c.admin),
+                       ("an account that does not exist", "no-such-account-xyz"),
+                       ("the agent account in upper case, which is the right account", None)):
+        if name is None:
+            continue
+        term.run(f"AGENT_USER='{name}'; export AGENT_USER", timeout=60.0)
+        before = m.fingerprint()
+        r.block("4.gb", label=f"4.gb (control: {case})", primary=False, spec=stop4)
+        r.side(f"4.gb (control: {case}) nothing deleted", "4", m.fingerprint() == before,
+               "the machine's fingerprint (accounts, owners, marks, homes) is as it was")
+    term.run(f"AGENT_USER='{c.agent}'; export AGENT_USER", timeout=60.0)
+    hide_marker(r, "agent-account-number", lambda: r.block(
+        "4.gb", label="4.gb (control: no number was saved by step 5)", primary=False, spec=stop4))
+    _, still4 = m.sh("the agent account still exists after the refusals", f"id -u {c.agent}",
+                     check=False)
+    r.side("4.gb (controls) the agent account is still there", "4", still4.strip().isdigit(),
+           f"id -u {c.agent}: {still4.strip()!r}")
     r.block("4.gb", label="4.gb (the card's go-back, on the agent account just made)")
     r.gone("4.gb.x", "4", c.agent, "card 4 go-back: deletes the account and its home")
     r.block("4.3", label="4.3 (typed again after the go-back)", primary=False)
@@ -448,7 +505,7 @@ def sec_guards(r: Runner) -> None:
     fingerprint of the machine (accounts, owners, modes, the marks, the homes) as it was.
     """
     c, m = r.ctx, r.machine
-    first = r.fixture.blocks["1.6"].text
+    first = r.fixture.blocks["4.3"].text
     definitions = first[:first.index("read -r")]
     terms: dict[str, Terminal] = {}
 
@@ -489,7 +546,13 @@ def sec_guards(r: Runner) -> None:
         ids = {n: m.sh(f"the number of {n}", f"id -u {n}", show=False)[1].strip()
                for n in (c.admin, c.agent, c.present)}
         cases = [("empty", "", "", c.agent),
+                 ("root with 0", "root", "0", c.agent),
                  ("its own account", c.admin, ids[c.admin], c.agent),
+                 ("its own account in upper case", c.admin.upper(), ids[c.admin], c.agent),
+                 ("its own account's full name", "rehearsal admin", ids[c.admin], c.agent),
+                 ("the agent account in upper case", c.agent.upper(), ids[c.agent], c.agent),
+                 ("the agent account's full name", "branchLeft agents", ids[c.agent], c.agent),
+                 ("a number that is not digits", c.present, ids[c.present] + "x", c.agent),
                  ("the agent account", c.agent, ids[c.agent], c.agent),
                  ("the agent account, not typed in this window", c.agent, ids[c.agent], ""),
                  ("an account that does not exist", "no-such-account-xyz", "999", c.agent),
@@ -503,6 +566,35 @@ def sec_guards(r: Runner) -> None:
                 block = r.fixture.blocks[target]
                 attempt(f"{target} (H1 control: {case})", block.card, "admin", block.text,
                         f"the present account's name is {case}")
+        # the checks themselves: wrong spellings stop, the right account's upper-case spelling
+        # passes as its short name and is used as that name afterwards
+        for case, line in (("old_ok: the present account in upper case, right number",
+                            f"OLD_USER='{c.present.upper()}'; OLD_UID='{ids[c.present]}'; "
+                            f"AGENT_USER='{c.agent}'; NEW_USER='{c.admin}'; norm OLD_USER; "
+                            "old_ok && echo \"PASSED as $OLD_USER\""),
+                           ("old_ok: the present account's full name, right number",
+                            f"OLD_USER='rehearsal present'; OLD_UID='{ids[c.present]}'; "
+                            f"AGENT_USER='{c.agent}'; NEW_USER='{c.admin}'; norm OLD_USER; "
+                            "old_ok && echo \"PASSED as $OLD_USER\"")):
+            out = term("admin").run(line, timeout=60.0)
+            good = f"PASSED as {c.present}" in out.out
+            print(f"[agent/old green: {case}] {'PASS' if good else 'FAIL'}: {out.lines[-2:]!r}", flush=True)
+            r.record(f"old_ok control: {case}", "0", "PASS" if good else "FAIL", "admin",
+                     f"the right account passes under its short name: {out.lines[-1:]!r}",
+                     primary=False)
+        for case, line in (("agent_ok: your own account in upper case",
+                            f"AGENT_USER='{c.admin.upper()}'; OLD_USER='{c.present}'; NEW_USER='{c.admin}'"),
+                           ("agent_ok: the present account in upper case",
+                            f"AGENT_USER='{c.present.upper()}'; OLD_USER='{c.present}'; NEW_USER='{c.admin}'"),
+                           ("agent_ok: root", f"AGENT_USER='root'; OLD_USER='{c.present}'; NEW_USER='{c.admin}'"),
+                           ("agent_ok: the new admin account in upper case, not yours",
+                            f"AGENT_USER='{c.admin.upper()}'; OLD_USER='{c.present}'; NEW_USER='{c.admin}'")):
+            before = m.fingerprint()
+            out = term("admin").run(line + "; agent_ok && echo PASSED", timeout=60.0)
+            good = "PASSED" not in out.out and "STOP: " in out.out and m.fingerprint() == before
+            print(f"[{case}] {'PASS' if good else 'FAIL'}: {out.lines[-1:]!r}", flush=True)
+            r.record(f"agent_ok control: {case}", "0", "PASS" if good else "FAIL", "admin",
+                     f"stops: {out.lines[-1:]!r}", primary=False)
     finally:
         for t in terms.values():
             t.close()
