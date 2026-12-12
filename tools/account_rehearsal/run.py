@@ -1007,7 +1007,6 @@ def hand_over(r: Runner) -> None:
     m.sh("an item of the present account inside a Containers folder, which the sweeps skip",
          f"sudo mkdir -p /Users/Shared/Library/Containers/app && sudo touch "
          f"/Users/Shared/Library/Containers/app/data && sudo chown -R {p} /Users/Shared/Library/Containers")
-    seconds_green = timed(r, "14.7", lambda: r.block("14.7"))
     m.sh("what the same tests find under /private/var (the first entries)",
          f"sudo find /private/var -xdev -path /private/var/folders -prune -o \\( -user $(id -u {p}) -o "
          f"\\( -user $(id -u {a}) \\( -perm -002 -o -perm -020 \\) ! -type l \\) \\) -ls 2>/dev/null | head -30",
@@ -1021,6 +1020,7 @@ def hand_over(r: Runner) -> None:
     r.block("14.7", text=unpruned, primary=False,
             label="14.7 (control: the Containers folders are not skipped, so the planted item is found)",
             spec=Spec((call(nonzero_total),), ("admin",), None, big))
+    seconds_green = timed(r, "14.7", lambda: r.block("14.7"))
     m.sh("take the planted Containers item away", "sudo rm -rf /Users/Shared/Library")
     trap_file = f"{home(a)}/Documents/trap-target.txt"
     _, owners = m.sh("the link targets outside the six, and the links themselves",
