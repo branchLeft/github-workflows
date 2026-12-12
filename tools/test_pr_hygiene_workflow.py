@@ -22,7 +22,7 @@ import pr_hygiene as pr  # noqa: E402
 import test_pr_hygiene_cli as cli  # noqa: E402
 
 WORKFLOW = HERE.parent / ".github" / "workflows" / "pr-hygiene.yml"
-JOBS = ("names-issue", "owner-decision-label", "reviewer-approval", "no-inline-markers")
+JOBS = ("names-issue", "owner-decision-label", "no-inline-markers")
 EXPRESSION = re.compile(r"\$\{\{\s*([^}]*?)\s*\}\}")
 RUN_LINE = re.compile(r"^\s+run: python3 \.pr-hygiene/tools/pr_hygiene\.py ([a-z-]+)$", re.M)
 ENV_LINE = re.compile(r"^          ([A-Z_]+): (.*)$", re.M)
@@ -74,10 +74,8 @@ class Shape(unittest.TestCase):
     def test_the_declared_inputs_and_their_defaults(self) -> None:
         self.assertEqual(inputs_of(self.text), {
             "owner-decision-labels": "needs-rob-judgment,owner:decision",
-            "agent-bot-id": "326212494", "reviewer-bot-id": "334340710",
             "owner-account-ids": "311375434,20224212",
-            "owner-accounts": "Rob-branchLeft,RobMurray98",
-            "dependabot-requires-reviewer": "true"})
+            "owner-accounts": "Rob-branchLeft,RobMurray98"})
 
     def test_every_input_a_job_reads_is_declared(self) -> None:
         declared = set(inputs_of(self.text))
@@ -99,8 +97,6 @@ class Shape(unittest.TestCase):
 
     def test_the_default_defaults_match_the_tools(self) -> None:
         defaults = inputs_of(self.text)
-        self.assertEqual(int(defaults["agent-bot-id"]), pr.DEFAULT_AGENT_BOT_ID)
-        self.assertEqual(int(defaults["reviewer-bot-id"]), pr.DEFAULT_REVIEWER_BOT_ID)
         self.assertEqual(tuple(int(i) for i in defaults["owner-account-ids"].split(",")),
                          pr.DEFAULT_OWNER_ACCOUNT_IDS)
         self.assertEqual(frozenset(defaults["owner-decision-labels"].split(",")),
@@ -147,26 +143,8 @@ class EndToEnd(cli.Cli):
                                    {"owner-decision-labels": "hold"})
         self.assertEqual(code, 1)
 
-    def test_reviewer_approval_at_the_default_ids(self) -> None:
-        with self.api(reviews=[cli.approval(1, cli.BOT_REVIEW_USER)]) as api:
-            code, out = self.run_job(api, "reviewer-approval")
-        self.assertEqual(code, 0, out)
-        with self.api() as api:
-            self.assertEqual(self.run_job(api, "reviewer-approval")[0], 1)
-
-    def test_the_bot_id_inputs_reach_the_tool(self) -> None:
-        other = {"login": "branchleft-reviewer[bot]", "id": 5, "type": "Bot"}
-        with self.api(reviews=[cli.approval(1, other)]) as api:
-            self.assertEqual(self.run_job(api, "reviewer-approval")[0], 1)
-            self.assertEqual(self.run_job(api, "reviewer-approval",
-                                          {"reviewer-bot-id": "5"})[0], 0)
-
-    def test_the_owner_id_input_reaches_the_tool_in_both_jobs(self) -> None:
-        with self.api(view=cli.pull_object(author=cli.OWNER_USER)) as api:
-            self.assertEqual(self.run_job(api, "reviewer-approval")[0], 0)
-            self.assertEqual(self.run_job(api, "reviewer-approval",
-                                          {"owner-account-ids": "12"})[0], 1)
-        files = [{"filename": "a.py", "status": "modified", "additions": 1, "deletions": 0,
+    def test_the_owner_id_input_reaches_the_tool(self) -> None:
+        files =[{"filename": "a.py", "status": "modified", "additions": 1, "deletions": 0,
                   "patch": cli.MARKER_PATCH}]
         with self.api(files=files, reviews=[cli.approval(1, cli.OWNER_USER)]) as api:
             self.assertEqual(self.run_job(api, "no-inline-markers")[0], 0)

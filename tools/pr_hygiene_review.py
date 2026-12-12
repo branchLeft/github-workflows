@@ -2,13 +2,12 @@
 """Reviews of a pull request, read from the REST reviews list.
 
 Pure functions; nothing here reads GitHub. A person is matched by numeric user
-id and type User, a bot by numeric user id and type Bot, never by login. The
-rules that use these are in `tools/pr-hygiene.md`.
+id and type User, never by login. The rules that use these are in
+`tools/pr-hygiene.md`.
 """
 
 from __future__ import annotations
 
-import re
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Callable, FrozenSet, List, Optional
@@ -18,11 +17,6 @@ from typing import Callable, FrozenSet, List, Optional
 STANDING = ("APPROVED", "CHANGES_REQUESTED", "DISMISSED")
 KNOWN_STATES = STANDING + ("COMMENTED", "PENDING")
 
-# The line the reviewer App writes into an approval's body: the head it reviewed.
-# `commit_id` alone is not that binding, because GitHub moves it onto a later head
-# after a merge of the base branch into the branch.
-REVIEWED_HEAD_LABEL = "Reviewed-head"
-_REVIEWED_HEAD = re.compile(r"^" + REVIEWED_HEAD_LABEL + r": ([0-9a-f]{40})[ \t]*\r?$", re.M)
 
 
 @dataclass(frozen=True)
@@ -58,20 +52,9 @@ def as_int(value: object) -> Optional[int]:
     return None
 
 
-def is_bot(user_id: Optional[int], user_type: str, expected_id: int) -> bool:
-    """Both halves are required: a user squatting a bot's name has the wrong type,
-    and a different bot has the wrong id."""
-    return user_type == "Bot" and user_id is not None and user_id == expected_id
-
-
 def is_person(user_id: Optional[int], user_type: str, ids: FrozenSet[int]) -> bool:
     """A person is an id in `ids` of type User; a login is never read."""
     return user_type == "User" and user_id is not None and user_id in ids
-
-
-def reviewed_heads(body: str) -> List[str]:
-    """Every head sha an approval body names on a `Reviewed-head:` line."""
-    return _REVIEWED_HEAD.findall(body)
 
 
 def parse_time(value: object) -> Optional[float]:

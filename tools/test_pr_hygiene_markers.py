@@ -26,7 +26,7 @@ OLD = "b" * 40
 BASE = "c" * 40
 OWNER_ID = 311375434
 OTHER_OWNER_ID = 20224212
-POLICY = pr.ReviewPolicy(326212494, 334340710, frozenset({OWNER_ID, OTHER_OWNER_ID}))
+POLICY = pr.ReviewPolicy(frozenset({OWNER_ID, OTHER_OWNER_ID}))
 
 CLAUSE_ALLOW = "standards" + "-allow" + "-next-line"
 DOCKERFILE = "services/broker/test/live/fixtures/systemd-boot/Dockerfile"
@@ -77,7 +77,7 @@ def row(path: str, patch: Optional[str], status: str = "modified",
 
 def view(changed: Optional[int] = 1, head: Optional[str] = HEAD,
          base: Optional[str] = BASE) -> pr.PullView:
-    return pr.PullView("t", "", "branchleft-agent[bot]", "Bot", [], author_id=1,
+    return pr.PullView("t", "", "branchleft-agent[bot]", "Bot", [],
                        head_sha=head, base_sha=base, changed_files=changed)
 
 
