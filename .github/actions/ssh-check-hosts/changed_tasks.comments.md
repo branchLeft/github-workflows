@@ -16,15 +16,17 @@ FILE is the host's cleaned output. Each line printed is built from the host labe
 phrase, a role directory name that the repository lists at COMMIT, and a task name, file and line
 that the repository's own files hold at COMMIT. A name the host rendered, a loop item, a diff line,
 a path built from a variable and the output of a module are never printed: they are read only to
-count, and to look a name up. A rendered name is matched to a task of the role's source (a name
-that equals a fixed one, else a name whose fixed pieces fit it) and the source's text is printed in
-its place, each template written as `...`. A task that no source name matches, or that fits more
-than three, is printed as `unnamed task in role X`. A task that is in no role is `unnamed task
-outside any role`.
+count, and to look a name up. A rendered name is matched to the tasks of the role's source (a name
+that equals it, or a name whose fixed pieces fit it) and the source's text is printed in its place,
+each template written as `...`. When more than one source name fits, none is chosen: the row says
+`one of N source names` and gives each file and line. A task that no source name matches, or that
+fits more than three, or whose rendered name is longer than a name is ever shown, is printed as
+`unnamed task in role X`. A task that is in no role is `unnamed task outside any role`.
 
-Anything that goes wrong (no TASK header, a source that cannot be read, an exception) prints one
-line with the count of changed results and nothing else. The script exits 0 whatever it reads, and
-the caller ignores its failure, so what it does never moves the check's verdict.
+Anything that goes wrong (no TASK header, a source that cannot be read, an exception, or a run that
+passes its 30 seconds) prints one line with the count of changed results and nothing else. The
+script exits 0 whatever it reads, and the caller ignores its failure, so what it does never moves the
+check's verdict.
 
 The scan, the secret patterns, the task header reader and the character set are the ones of
 host_output_scan.py; the call to GitHub is the one of ssh_task_record.py.

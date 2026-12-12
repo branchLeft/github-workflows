@@ -1352,15 +1352,19 @@ role, the name and the file and line that the repository itself holds. It never 
 - a source name that reads as a secret to the scan above (only its file and line);
 - a role directory the repository does not list.
 
-A rendered name is matched to the fixed source names of its role first; if none equals it, to the
-source names with a template whose fixed text fits it, and each template is shown as `...`. A task that
-no source name matches, or that fits more than three, is `unnamed task in role X`; one that is in no
-role is `unnamed task outside any role`. At most 10 task rows are printed, and a last line says how
-many were not listed.
+A rendered name is matched to every source name of its role that it equals or whose fixed text fits
+it, and each template is shown as `...`. When one source name fits, it is printed. When more than one
+fits (a fixed name and a template, or two templates), no name is chosen: the row reads
+`task=[one of N source names]` with each file and line, up to three. A task that no source name
+matches, or that fits more than three, or whose rendered name is longer than 120 characters, is
+`unnamed task in role X`; one that is in no role is `unnamed task outside any role`. At most 10 task
+rows are printed, and a last line says how many were not listed. The headline counts the results of
+the tasks that have a header; results under no header (a handler) are in their own row.
 
-It fails closed: no `TASK` header in the output, a source that cannot be read, a wrong argument or an
-exception prints `host N: changed tasks: not read (K changed result(s) counted)` and nothing else. Its
-failure is ignored by the step, so the verdict, the exit code, the approval digest and the job
+It fails closed: no `TASK` header in the output, a source that cannot be read, a wrong argument, an
+exception or a run that passes 30 seconds prints `host N: changed tasks: not read (K changed
+result(s) counted)` and nothing else (K is not given when no changed result was found in the output).
+Its failure is ignored by the step, so the verdict, the exit code, the approval digest and the job
 summary are those of a run without it. It adds no job summary text.
 
 #### What a red run means, and how to clear it

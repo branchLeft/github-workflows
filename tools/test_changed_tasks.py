@@ -9,10 +9,12 @@ import contextlib
 import io
 import json
 import os
+import signal
 import stat
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from collections.abc import Sequence
 from pathlib import Path
@@ -23,6 +25,7 @@ SCRIPT = ACTION_DIR / "changed_tasks.py"
 SHA = "a" * 40
 HOSTNAME = ".".join(("alpha-host", "example", "test"))
 ADDRESS = ".".join(("10", "9", "8", "7"))
+STALL = 6.0
 
 sys.path.insert(0, str(ACTION_DIR))
 import changed_tasks as module  # noqa: E402
@@ -156,10 +159,67 @@ class NameTests(unittest.TestCase):
         text = "- name: >-\n    folded\n  x: 1\n- name: *anchor\n  y: 2\n- name: ''\n  z: 3\n"
         self.assertEqual(module.source_names("main.yml", text), [])
 
-    def test_a_fixed_name_beats_a_templated_name_that_also_fits(self) -> None:
-        text = "- name: Install the thing\n  a: 1\n- name: Install the {{ what }}\n  b: 2\n"
-        out = module.report(output(("r : Install the thing", [CHANGED])), "host 3", source(r=text))
-        self.assertIn("task=[Install the thing]; source=ansible/roles/r/tasks/main.yml:1;", out[1])
+    def test_a_fixed_name_and_a_templated_name_that_both_fit_are_both_pointed_at_and_neither_is_chosen(self) -> None:
+        files = {"main.yml": "- name: Install {{ pkg }}\n  a: 1\n", "other.yml": "- name: Install nginx\n  b: 2\n"}
+        src = FakeSource({"web": files})
+        out = module.report(output(("web : Install nginx", [CHANGED])), "host 3", src)
+        self.assertEqual(
+            rows(out),
+            [
+                "host 3: changed task: role=web; task=[one of 2 source names];"
+                " source=ansible/roles/web/tasks/main.yml:1,ansible/roles/web/tasks/other.yml:1; results=1"
+            ],
+        )
+        self.assertNotIn("Install nginx]", "\n".join(out))
+
+    def test_the_same_fixed_name_written_in_two_files_is_still_one_certain_name(self) -> None:
+        files = {"main.yml": "- name: Install nginx\n  a: 1\n", "other.yml": "- name: Install nginx\n  b: 2\n"}
+        out = module.report(output(("web : Install nginx", [CHANGED])), "host 3", FakeSource({"web": files}))
+        self.assertIn("task=[Install nginx]; source=ansible/roles/web/tasks/main.yml:1,ansible/roles/web/tasks/other.yml:1;", out[1])
+
+    def test_a_rendered_name_over_the_limit_is_never_matched_and_the_row_names_the_role_alone(self) -> None:
+        name = "Install " + "n" * module.NAME_LIMIT
+        out = module.report(output((f"r : {name}", [CHANGED])), "host 3", source(r=f"- name: {name}\n  a: 1\n"))
+        self.assertEqual(rows(out), ["host 3: changed task: unnamed task in role r; results=1"])
+
+    def test_a_long_forged_header_against_a_name_of_several_templates_costs_little_time(self) -> None:
+        text = "- name: Install {{ a }} for {{ b }} ok\n  a: 1\n- name: A {{ a }} B {{ b }} C {{ c }} D {{ d }} E {{ e }} F {{ f }} G\n  b: 2\n"
+        for header in ("Install " + "x for " * 20_000, "A " + "B " * 60_000, "A B C D E F " * 200):
+            with self.subTest(length=len(header)):
+                began = time.monotonic()
+                out = module.report(output((f"r : {header}", [CHANGED])), "host 3", source(r=text))
+                self.assertLess(time.monotonic() - began, 2.0)
+                self.assertEqual(rows(out), ["host 3: changed task: unnamed task in role r; results=1"])
+
+    def test_a_name_of_eight_templates_is_matched_in_one_pass_whatever_the_header(self) -> None:
+        text = "- name: " + "".join(f"A {{{{ {letter} }}}} " for letter in "abcdefgh") + "Z\n  a: 1\n"
+        header = "A " * 57
+        began = time.monotonic()
+        out = module.report(output((f"r : {header}", [CHANGED])), "host 3", source(r=text))
+        self.assertLess(time.monotonic() - began, 1.0)
+        self.assertEqual(rows(out), ["host 3: changed task: unnamed task in role r; results=1"])
+
+    def test_a_name_of_templates_matches_with_at_least_one_character_in_each_gap(self) -> None:
+        text = "- name: Write {{ a }} and {{ b }} config\n  a: 1\n"
+        for header, named in (
+            ("Write x and y config", True),
+            ("Write xx and yy config", True),
+            ("Write  and y config", False),
+            ("Write x and  config", False),
+            ("Write x and y config!", False),
+            ("Please Write x and y config", False),
+            ("Write x and y and z config", True),
+        ):
+            with self.subTest(header=header):
+                out = module.report(output((f"r : {header}", [CHANGED])), "host 3", source(r=text))
+                self.assertEqual("task=[Write ... and ... config]" in out[1], named, out)
+
+    def test_two_templates_side_by_side_need_two_characters(self) -> None:
+        text = "- name: Move {{ a }}{{ b }} now\n  a: 1\n"
+        for header, named in (("Move xy now", True), ("Move x now", False)):
+            with self.subTest(header=header):
+                out = module.report(output((f"r : {header}", [CHANGED])), "host 3", source(r=text))
+                self.assertEqual("task=[Move ...... now]" in out[1], named, out)
 
     def test_a_templated_name_with_too_little_fixed_text_matches_nothing(self) -> None:
         text = "- name: '{{ item }}'\n  a: 1\n- name: 'x {{ y }}'\n  b: 2\n"
@@ -258,10 +318,96 @@ class FailClosedTests(unittest.TestCase):
         out = module.report(output(("r : Same task", [CHANGED])), "host 3", Failing({"r": {}}))
         self.assertEqual(rows(out), ["host 3: changed task: unnamed task in role r; results=1"])
 
+    def test_coloured_output_is_read_as_plain_output(self) -> None:
+        text = "\x1b[0;35mTASK [r : Same task] ****\x1b[0m\n\x1b[0;33mchanged: [localhost]\x1b[0m\n"
+        out = module.report(text, "host 3", source(r="- name: Same task\n  a: 1\n"))
+        self.assertIn("task=[Same task]; source=ansible/roles/r/tasks/main.yml:1; results=1", out[1])
+
+    def test_an_output_with_no_changed_result_does_not_say_that_none_were_counted(self) -> None:
+        for text in ("", "just words\n", output(("r : Same task", [OK]))):
+            with self.subTest(text=text):
+                out = module.report(text, "host 3", source(r="- name: Same task\n  a: 1\n"))
+                self.assertEqual(out, ["host 3: changed tasks: not read (no changed result found in the output)"])
+
+    def test_the_headline_counts_the_results_the_rows_name_and_not_the_ones_listed_apart(self) -> None:
+        text = "RUNNING HANDLER [r : Restart] ****\n" + CHANGED + "\n" + CHANGED + "\n"
+        text += output(("r : Same task", [CHANGED]))
+        out = module.report(text, "host 3", source(r="- name: Same task\n  a: 1\n"))
+        self.assertEqual(out[0], "host 3: changed tasks: 1 task(s) with 1 changed result(s)")
+        self.assertIn("host 3: changed outside any TASK header (a handler or the play itself); results=2", out)
+
     def test_every_printed_line_is_made_of_the_safe_characters_only(self) -> None:
         out = module.report(output(("r : Same task", [CHANGED])), "host 3", source(r="- name: Same task\n  a: 1\n"))
         for line in out:
             self.assertIsNone(module.UNSAFE_LINE.search(line), line)
+
+
+class TimeBoundTests(unittest.TestCase):
+    """The whole run is bounded in time, and a run that passes its bound prints the count and exits zero."""
+
+    def run_main(self, src: FakeSource, *args: str) -> tuple[int, str, float]:
+        directory = Path(tempfile.mkdtemp(prefix="changed-tasks-bound-"))
+        self.addCleanup(subprocess.run, ["rm", "-rf", str(directory)], check=False)
+        target = directory / "cleaned"
+        target.write_text(output(("r : Same task", [CHANGED, CHANGED])))
+        printed = io.StringIO()
+        began = time.monotonic()
+        with contextlib.redirect_stdout(printed):
+            code = module.main([str(target), "--label", "host 3", *args], source=src)
+        return code, printed.getvalue(), time.monotonic() - began
+
+    def test_the_bound_is_thirty_seconds_at_most_whatever_is_asked(self) -> None:
+        self.assertEqual(module.RUN_SECONDS, 30.0)
+        self.assertEqual(module.bound_seconds(99_999.0), module.RUN_SECONDS)
+        self.assertEqual(module.bound_seconds(5.0), 5.0)
+        self.assertGreater(module.bound_seconds(0.0), 0.0)
+        self.assertGreater(module.bound_seconds(-4.0), 0.0)
+
+    def test_a_reading_that_sleeps_past_the_bound_gives_the_count_line_and_exit_zero(self) -> None:
+        # The stall ends by itself after STALL seconds, so that a missing bound fails this test and does not hang it.
+        class Sleeping(FakeSource):
+            def role_tasks(self, role: str) -> list[module.SourceTask]:
+                end = time.monotonic() + STALL
+                while time.monotonic() < end:
+                    time.sleep(0.01)
+                return []
+
+        code, printed, took = self.run_main(Sleeping({"r": {}}), "--max-seconds", "0.3")
+        self.assertEqual(code, 0)
+        self.assertEqual(printed, "host 3: changed tasks: not read (2 changed result(s) counted)\n")
+        self.assertLess(took, STALL - 1.0)
+
+    def test_a_reading_that_computes_past_the_bound_gives_the_count_line_and_exit_zero(self) -> None:
+        class Busy(FakeSource):
+            def role_tasks(self, role: str) -> list[module.SourceTask]:
+                end = time.monotonic() + STALL
+                while time.monotonic() < end:
+                    sum(range(10_000))
+                return []
+
+        code, printed, took = self.run_main(Busy({"r": {}}), "--max-seconds", "0.3")
+        self.assertEqual(code, 0)
+        self.assertEqual(printed, "host 3: changed tasks: not read (2 changed result(s) counted)\n")
+        self.assertLess(took, STALL - 1.0)
+
+    def test_the_timer_is_off_again_when_the_run_ends_in_time_and_when_it_does_not(self) -> None:
+        self.run_main(source(r="- name: Same task\n  a: 1\n"), "--max-seconds", "5")
+        self.assertEqual(signal.getitimer(signal.ITIMER_REAL)[0], 0.0)
+
+        class Sleeping(FakeSource):
+            def role_tasks(self, role: str) -> list[module.SourceTask]:
+                end = time.monotonic() + 1.0
+                while time.monotonic() < end:
+                    time.sleep(0.01)
+                return []
+
+        self.run_main(Sleeping({"r": {}}), "--max-seconds", "0.2")
+        self.assertEqual(signal.getitimer(signal.ITIMER_REAL)[0], 0.0)
+
+    def test_a_run_inside_the_bound_is_not_cut(self) -> None:
+        code, printed, _ = self.run_main(source(r="- name: Same task\n  a: 1\n"), "--max-seconds", "5")
+        self.assertEqual(code, 0)
+        self.assertIn("task=[Same task]; source=ansible/roles/r/tasks/main.yml:1; results=2", printed)
 
 
 class GhSourceTests(unittest.TestCase):
@@ -379,6 +525,16 @@ class CommandTests(unittest.TestCase):
         done = self.run_script(output(("r : Same task", [CHANGED])), "--repo", "org/repo", "--sha", SHA, "--roles-dir", "ansible/roles")
         self.assertEqual(done.returncode, 0)
         self.assertEqual(done.stdout, "host 3: changed tasks: not read (1 changed result(s) counted)\n")
+
+    def test_a_gh_that_never_answers_is_cut_at_the_bound_and_leaves_the_count_and_exit_zero(self) -> None:
+        self.stub_gh("exec sleep 60\n")
+        began = time.monotonic()
+        done = self.run_script(
+            output(("r : Same task", [CHANGED])), "--repo", "org/repo", "--sha", SHA, "--roles-dir", "ansible/roles", "--max-seconds", "0.5"
+        )
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual(done.stdout, "host 3: changed tasks: not read (1 changed result(s) counted)\n")
+        self.assertLess(time.monotonic() - began, 30.0)
 
     def test_a_missing_gh_leaves_the_count_and_exit_zero(self) -> None:
         env = {"PATH": str(self.dir / "nowhere")}

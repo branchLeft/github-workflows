@@ -8,10 +8,12 @@ from __future__ import annotations
 import argparse
 import json
 import re
+import signal
 import sys
 import time
 from collections.abc import Callable, Sequence
 from pathlib import Path
+from types import FrameType
 from typing import NamedTuple, Protocol
 
 from host_output_scan import CONTROL, NAME_LIMIT, UNSAFE_NAME, detect, segments, split_lines
@@ -25,6 +27,8 @@ MAX_FILES_PER_ROLE = 40
 MAX_FILE_BYTES = 300_000
 BUDGET_SECONDS = 120.0
 MIN_FIXED_TEXT = 6
+RUN_SECONDS = 30.0
+MIN_RUN_SECONDS = 0.01
 HEADER_SEPARATOR = " : "
 
 SHA = re.compile(r"^[0-9a-f]{40}$")
@@ -33,6 +37,7 @@ ROLES_DIR = re.compile(r"^[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)*$")
 ROLE = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9_.-]{0,63}$")
 TASK_FILE = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9_.-]{0,99}\.ya?ml$")
 CHANGED = re.compile(r"changed: \[[^\]]*\]")
+ANSI = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]")
 TEMPLATE = re.compile(r"\{\{.*?\}\}|\{%.*?%\}")
 DASH_KEY = re.compile(r"^(\s*-\s+)([A-Za-z_][A-Za-z0-9_.]*):(?:\s+(.*))?$")
 BARE_NAME = re.compile(r"^(\s*)name:(?:\s+(.*))?$")
@@ -42,6 +47,10 @@ UNSAFE_LINE = re.compile(r"[^A-Za-z0-9 _./:;,()=\[\]-]")
 
 class SourceError(Exception):
     """The repository's own text could not be read, or not within the limits."""
+
+
+class RunTooLongError(Exception):
+    """The run passed its time bound."""
 
 
 class SourceTask(NamedTuple):
@@ -121,31 +130,48 @@ def source_names(path: str, text: str) -> list[SourceTask]:
     return found
 
 
-def matcher(name: str) -> tuple[bool, Callable[[str], bool]] | None:
-    """Whether a source name is a fixed text, and a test of a rendered name against it.
+def fits_pieces(pieces: list[str], rendered: str) -> bool:
+    """Whether a rendered name is the fixed pieces in order, with one character or more where a template was.
 
-    A name with a template in it matches by its fixed pieces and is refused when they are too short
-    to tell one task from another.
+    Each piece is looked for once, at its first place after the one before, so the work grows with the
+    length of the name and the number of pieces and never with their product.
+    """
+    first, *middle, last = pieces
+    end = len(rendered) - len(last)
+    if not (rendered.startswith(first) and rendered.endswith(last)):
+        return False
+    at = len(first)
+    for piece in middle:
+        found = rendered.find(piece, at + 1)
+        if found < 0:
+            return False
+        at = found + len(piece)
+    return at + 1 <= end
+
+
+def matcher(name: str) -> Callable[[str], bool] | None:
+    """A test of a rendered name against a source name, or None when the source name is too bare to tell tasks apart.
+
+    A name with a template in it matches by its fixed pieces and is refused when they are too short.
     """
     pieces = TEMPLATE.split(name)
     if len(pieces) == 1:
-        return True, lambda rendered: rendered == name
+        return lambda rendered: rendered == name
     if sum(len(piece.strip()) for piece in pieces) < MIN_FIXED_TEXT:
         return None
-    pattern = re.compile("^" + ".+?".join(re.escape(piece) for piece in pieces) + "$", re.DOTALL)
-    return False, lambda rendered: pattern.match(rendered) is not None
+    return lambda rendered: fits_pieces(pieces, rendered)
 
 
 def candidates(rendered: str, tasks: Sequence[SourceTask]) -> list[SourceTask]:
-    """The source tasks a rendered name can be: the fixed names that equal it, else the templated ones that fit."""
-    exact: list[SourceTask] = []
-    fitting: list[SourceTask] = []
+    """Every source task a rendered name can be, none when the name is longer than a name is ever shown."""
+    if len(rendered) > NAME_LIMIT:
+        return []
+    found: list[SourceTask] = []
     for task in tasks:
-        built = matcher(task.name)
-        if built is None or not built[1](rendered):
-            continue
-        (exact if built[0] else fitting).append(task)
-    return exact or fitting
+        test = matcher(task.name)
+        if test is not None and test(rendered):
+            found.append(task)
+    return found
 
 
 def shown_name(name: str) -> str:
@@ -209,27 +235,38 @@ class RoleReader:
         return self.cache[role]
 
 
+def plain(text: str) -> str:
+    """The text without colour codes and without control characters."""
+    return CONTROL.sub("", ANSI.sub("", text))
+
+
+def count_only(label: str, total: int) -> str:
+    """The line for a host whose changed tasks are not named: only how many changed results were counted."""
+    if total == 0:
+        return f"{label}: changed tasks: not read (no changed result found in the output)"
+    return f"{label}: changed tasks: not read ({total} changed result(s) counted)"
+
+
 def report(text: str, label: str, source: Source | None, max_rows: int = MAX_ROWS) -> list[str]:
     """The log lines for one host: its changed tasks named from the source, or only a count.
 
     See changed_tasks.comments.md, block 2.
     """
-    lines = split_lines(CONTROL.sub("", text))
+    lines = split_lines(plain(text))
     grouped, total = changed_tasks(lines)
-    count_only = f"{label}: changed tasks: not read ({total} changed result(s) counted)"
     named = [item for item in grouped if item.header]
     if total == 0 or not named or source is None:
-        return [count_only]
+        return [count_only(label, total)]
     reader = RoleReader(source)
     try:
         roles = source.role_names()
-        rows = [describe(item.header, item.results, roles, reader) for item in grouped if item.header]
+        rows = [describe(item.header, item.results, roles, reader) for item in named]
     except SourceError:
-        return [count_only]
-    outside = sum(item.results for item in grouped if not item.header)
+        return [count_only(label, total)]
+    outside = total - sum(item.results for item in named)
     if outside:
         rows.append(f"changed outside any TASK header (a handler or the play itself); results={outside}")
-    out = [f"{label}: changed tasks: {len(named)} task(s) with {total} changed result(s)"]
+    out = [f"{label}: changed tasks: {len(named)} task(s) with {total - outside} changed result(s)"]
     out += [f"{label}: {row}" for row in rows[:max_rows]]
     if len(rows) > max_rows:
         out.append(f"{label}: {len(rows) - max_rows} more changed task row(s) not listed")
@@ -288,6 +325,28 @@ def make_source(gh: Gh, repo: str, sha: str, roles_dir: str) -> Source | None:
     return GhSource(gh, repo, sha, roles_dir)
 
 
+def bound_seconds(requested: float) -> float:
+    """The time a run may take: what was asked, but never more than RUN_SECONDS and never none."""
+    if not requested >= MIN_RUN_SECONDS:
+        return MIN_RUN_SECONDS
+    return min(requested, RUN_SECONDS)
+
+
+def bounded(seconds: float, work: Callable[[], list[str]]) -> list[str]:
+    """The result of work, or RunTooLongError raised in it once seconds have passed, whatever it is doing."""
+
+    def trip(signum: int, frame: FrameType | None) -> None:
+        raise RunTooLongError
+
+    previous = signal.signal(signal.SIGALRM, trip)
+    signal.setitimer(signal.ITIMER_REAL, seconds)
+    try:
+        return work()
+    finally:
+        signal.setitimer(signal.ITIMER_REAL, 0)
+        signal.signal(signal.SIGALRM, previous)
+
+
 def main(argv: Sequence[str], gh: Gh = run_gh, source: Source | None = None) -> int:
     parser = argparse.ArgumentParser(description=(__doc__ or "").split("\n", maxsplit=1)[0])
     parser.add_argument("file", type=Path)
@@ -296,6 +355,7 @@ def main(argv: Sequence[str], gh: Gh = run_gh, source: Source | None = None) -> 
     parser.add_argument("--sha", default="")
     parser.add_argument("--roles-dir", default="")
     parser.add_argument("--max-rows", type=int, default=MAX_ROWS)
+    parser.add_argument("--max-seconds", type=float, default=RUN_SECONDS)
     try:
         args = parser.parse_args(argv)
     except SystemExit as stop:
@@ -307,10 +367,11 @@ def main(argv: Sequence[str], gh: Gh = run_gh, source: Source | None = None) -> 
     label = args.label if LABEL.match(args.label) else "host"
     if source is None:
         source = make_source(gh, args.repo, args.sha, args.roles_dir)
+    rows = max(1, min(args.max_rows, MAX_ROWS))
     try:
-        out = report(text, label, source, max(1, min(args.max_rows, MAX_ROWS)))
+        out = bounded(bound_seconds(args.max_seconds), lambda: report(text, label, source, rows))
     except Exception:  # noqa: BLE001 - a count is always safe to print, and the check's verdict must not move
-        out = [f"{label}: changed tasks: not read ({sum(1 for line in text.split(chr(10)) if CHANGED.match(line))} changed result(s) counted)"]
+        out = [count_only(label, sum(1 for line in split_lines(plain(text)) if CHANGED.match(line)))]
     sys.stdout.write("".join(UNSAFE_LINE.sub("?", line) + "\n" for line in out))
     return 0
 
