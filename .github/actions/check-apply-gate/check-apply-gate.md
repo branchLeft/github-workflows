@@ -17,21 +17,28 @@ For each `PLAN_JOB:APPLY_JOB` pair, the apply job:
 - needs the plan job (`GATE-NEEDS`);
 - has an `if:` (`GATE-IF-MISSING`) with no `||` outside a quoted string
   (`GATE-IF-OR`), because an `||` lets one operand alone start the job;
-- calls no status function (`GATE-IF-STATUS`), in any letter case or inside any
-  other expression, because one runs the job when the plan job failed or was
-  skipped, and an unset verdict then reads as "ask". That covers `always()`,
-  `failure()`, `cancelled()` and `success()`; a bare `success()` as its own `&&`
-  operand is the gate every job has already, so it passes. The one allowance is
-  the pair `!failure()` and `!cancelled()`, each exactly so spelled as its own
-  top-level `&&` operand, and only when the same `if:` also has the operand
-  `needs.<plan>.result == 'success'` and the plan job is in the apply's `needs`.
-  Without a status function an apply is skipped whenever any job further up its
-  chain was skipped, so a stack that waits on other stacks' applies is never
-  applied after a change that touches only itself. With the pair, a skipped
-  ancestor no longer stops it, a failed or cancelled one still does, and its own
-  plan must have succeeded. One of the pair alone, a group around the pair, a
-  different job's result in place of the plan's, a result compared to anything
-  but `'success'` and a negated `success()` are all refused;
+- names no status function (`GATE-IF-STATUS`), because one runs the job when the plan
+  job failed or was skipped, and an unset verdict then reads as "ask". `always`,
+  `failure`, `cancelled` and `success`, followed by `(`, in any letter case and even
+  inside quotes, count. The one allowance is the pair `!failure()` and `!cancelled()`
+  beside the operand `needs.<plan>.result == 'success'`, with the plan in the apply's
+  `needs`. Without a status function an apply is skipped whenever any job further up
+  its chain was skipped, so a stack that waits on other stacks' applies is never
+  applied after a change that touches only itself. With the pair, a skipped ancestor
+  no longer stops it, a failed or cancelled one still does, and its own plan must
+  have succeeded.
+
+  Once the `if:` names a status function it is read strictly. The whole expression
+  (a whole-value `${{ }}` is removed first) is split on `&&` and nothing else, and
+  every operand must match one of these shapes exactly: `!failure()`, `!cancelled()`,
+  `needs.<plan>.result == 'success'`, `needs.<plan>.outputs.<name> != 'false'` or
+  `== 'true'`, `github.<field> == '<literal>'` (a literal of letters, digits and
+  `_ . / : @ -` and spaces), and `github.event.repository.is_template != true`. No
+  bracket, group, function, nested quote, `${{`, comment or `||` is read at all,
+  because GitHub reads the whole condition and a splitter that models its grammar
+  misses a form: an index such as `!github.event[0 && ... && 0]` is one true operand
+  to GitHub and five to a splitter. A condition with no status function is read as it
+  always was;
 - has exactly one operand that mentions `has_changes`, and it is exactly
   `needs.<plan>.outputs.has_changes != 'false'` as its own top-level `&&`
   operand (`GATE-IF-OPERAND`). It skips only on an explicit `'false'`: an unset

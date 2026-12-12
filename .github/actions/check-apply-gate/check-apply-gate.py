@@ -12,12 +12,14 @@ from typing import NamedTuple
 
 ACTION_PREFIX = "branchLeft/github-workflows/.github/actions/plan-has-changes@"
 CHECK_PREFIX = "branchLeft/github-workflows/.github/actions/check-apply-gate@"
-STATUS_FUNCTIONS = ("always", "failure", "cancelled", "success")
-# The only status functions an apply may carry, each as its own `&&` operand and
-# only as a pair beside its own plan's result (see status_findings).
+# Any of these named anywhere in an apply's `if:`, in any letter case, switches on the strict
+# reading in status_findings. Quoted text counts: a quote misread would hide a real call.
+STATUS_CALL = re.compile(r"\b(?:always|failure|cancelled|success)\s*\(", re.IGNORECASE)
+# The only status functions an apply may carry, each as its own `&&` operand and only as a
+# pair beside its own plan's result (see status_findings).
 ALLOWED_STATUS_OPERANDS = ("!failure()", "!cancelled()")
-# Alone and bare it is the gate every job already has, so it changes nothing.
-DEFAULT_STATUS_OPERAND = "success()"
+# A string literal the strict reading accepts: no quote, backslash, `&`, `|`, bracket or brace.
+LITERAL = r"'[A-Za-z0-9_./:@ -]*'"
 DEFAULT_SAVE_STEP = "Save the update plan for the no-change check"
 JOB_KEY = re.compile(r"^  ([A-Za-z0-9_-]+):[ \t]*(?:#.*)?$")
 FIELD = re.compile(r"^    ([A-Za-z0-9_-]+):[ \t]*(.*)$")
@@ -231,30 +233,42 @@ def and_operands(condition: str) -> list[str]:
     return operands
 
 
+def allowed_operand_shapes(plan: str) -> list[re.Pattern[str]]:
+    """The exact forms an operand may take once an `if:` names a status function. Nothing else
+    is read: no bracket, group, function, nested quote, `${{` or `||`."""
+    name = re.escape(plan)
+    forms = [
+        r"!failure\(\)",
+        r"!cancelled\(\)",
+        rf"needs\.{name}\.result == 'success'",
+        rf"needs\.{name}\.outputs\.[A-Za-z0-9_-]+ (?:!= 'false'|== 'true')",
+        rf"github\.[a-z_]+ == {LITERAL}",
+        r"github\.event\.repository\.is_template != true",
+    ]
+    return [re.compile(form) for form in forms]
+
+
 def status_findings(plan: str, apply: str, condition: str, plan_is_needed: bool) -> list[Finding]:
-    """A status function lets a failed or skipped plan start the apply. The one use
-    that cannot is `!failure() && !cancelled()` beside the plan's own `result ==
-    'success'`, with the plan in `needs`; each is an exact top-level `&&` operand.
-    The reasons are in check-apply-gate.md."""
-    operands = [" ".join(o.split()) for o in and_operands(condition)]
-    present = [o for o in operands if o in ALLOWED_STATUS_OPERANDS]
-    others = [o for o in operands if o not in ALLOWED_STATUS_OPERANDS and o != DEFAULT_STATUS_OPERAND]
-    findings = []
-    for name in STATUS_FUNCTIONS:
-        if any(re.search(rf"\b{name}\s*\(", _outside_quotes(o), re.I) for o in others):
-            findings.append(
-                Finding("GATE-IF-STATUS", apply, f"`{name}()` runs the job when the plan job failed or was skipped")
-            )
-    if not present:
-        return findings
+    """A condition that names a status function is read strictly: split on `&&` and nothing
+    else, and every operand must be one of allowed_operand_shapes. A status function lets a
+    failed or skipped plan start the apply; the one safe use is `!failure() && !cancelled()`
+    beside the plan's own `result == 'success'`, with the plan in `needs`. See
+    check-apply-gate.md. A condition with no status function is not read here."""
+    if not STATUS_CALL.search(condition):
+        return []
+    operands = [" ".join(o.split()) for o in condition.split("&&")]
+    shapes = allowed_operand_shapes(plan)
+    findings = [
+        Finding("GATE-IF-STATUS", apply, f"with a status function every operand must be an allowed shape; `{o[:70]}` is not")
+        for o in operands
+        if not any(shape.fullmatch(o) for shape in shapes)
+    ]
     for wanted in ALLOWED_STATUS_OPERANDS:
-        if wanted not in present:
-            findings.append(Finding("GATE-IF-STATUS", apply, f"`{present[0]}` is allowed only together with `{wanted}`"))
+        if wanted not in operands:
+            findings.append(Finding("GATE-IF-STATUS", apply, f"a status function is allowed only as the pair `!failure()` and `!cancelled()`; `{wanted}` is missing"))
     plan_result = f"needs.{plan}.result == 'success'"
     if plan_result not in operands:
-        findings.append(
-            Finding("GATE-IF-STATUS", apply, f"a status function is allowed only beside `{plan_result}` as its own top-level `&&` operand")
-        )
+        findings.append(Finding("GATE-IF-STATUS", apply, f"a status function is allowed only beside `{plan_result}` as its own `&&` operand"))
     if not plan_is_needed:
         findings.append(Finding("GATE-IF-STATUS", apply, f"a status function is allowed only when `{plan}` is in the job's `needs`"))
     return findings

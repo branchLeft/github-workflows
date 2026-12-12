@@ -713,8 +713,8 @@ class StatusFunctions(unittest.TestCase):
             with self.subTest(needs=needs):
                 self.assertEqual(status_codes(*full, needs=needs), set())
 
-    def test_a_plain_success_call_is_as_harmless_as_the_default_and_still_passes(self):
-        self.assertEqual(status_codes(*self.BASE, HAS, "success()"), set())
+    def test_a_success_call_is_a_status_function_and_is_refused(self):
+        self.assertIn("GATE-IF-STATUS", status_codes(*self.BASE, HAS, "success()"))
 
     def test_the_condition_in_an_expression_block_passes(self):
         text = apply_with(*self.BASE, PLAN_OK, HAS, NOT_FAILED, NOT_CANCELLED)
@@ -782,14 +782,101 @@ class StatusFunctions(unittest.TestCase):
         self.assertIn("GATE-IF-OPERAND", status_codes(*self.BASE, PLAN_OK, NOT_FAILED, NOT_CANCELLED))
         self.assertIn("GATE-IF-OPERAND", status_codes(*self.BASE, PLAN_OK, "needs.plan.outputs.has_changes == 'true'", NOT_FAILED, NOT_CANCELLED))
 
-    def test_a_status_function_in_a_quoted_string_is_not_a_call(self):
-        self.assertEqual(status_codes(*self.BASE, HAS, "github.actor != 'always()'"), set())
+    def test_a_status_function_named_in_a_quoted_string_is_read_as_one(self):
+        # Not a call, but a quote that a splitter misreads would hide a real one, so the
+        # strict reading applies and this operand is not one of the allowed shapes.
+        self.assertIn("GATE-IF-STATUS", status_codes(*self.BASE, HAS, "github.actor != 'always()'"))
 
     def test_the_command_names_a_refused_apply(self):
         text = apply_with(*self.BASE, HAS, NOT_FAILED, NOT_CANCELLED)
         status, out = self.run_main(text, "--pairs", "plan:apply")
         self.assertEqual(status, 1)
         self.assertIn("GATE-IF-STATUS apply:", out)
+
+
+
+class StatusShapes(unittest.TestCase):
+    """With a status function anywhere in an apply's `if:`, every `&&` operand must be one of a short
+    list of exact shapes; no bracket, group, function, nested quote or `||` is read at all, because
+    GitHub reads the whole condition and a splitter that models its grammar will miss a form."""
+
+    ALLOWED = (PUSH, MAIN, PLAN_OK, HAS, NOT_FAILED, NOT_CANCELLED)
+
+    def refused(self, *operands: str) -> None:
+        self.assertIn("GATE-IF-STATUS", status_codes(*operands), operands)
+
+    def test_the_reviewers_index_form_hiding_the_required_operands_is_refused(self):
+        self.refused(PUSH, "!github.event[0", PLAN_OK, HAS, NOT_FAILED, NOT_CANCELLED, "0]")
+
+    def test_the_reviewers_index_form_hiding_only_the_plan_result_is_refused(self):
+        self.refused(PUSH, MAIN, HAS, NOT_FAILED, NOT_CANCELLED, "github.event[0", PLAN_OK, "0]")
+
+    def test_forms_in_the_same_spirit_are_refused(self):
+        tail = (PUSH, MAIN, PLAN_OK, HAS, NOT_FAILED, NOT_CANCELLED)
+        for what, operands in (
+            ("an index around the pair", (PUSH, "github.event[0", PLAN_OK, HAS, NOT_FAILED, NOT_CANCELLED, "1]")),
+            ("an index in a string key", (*tail, "github.event['a'] == 'b'")),
+            ("an object filter", (*tail, "github.event.commits.*.id")),
+            ("an object filter as the whole of an operand", (*tail, "github.event.*")),
+            ("format()", (*tail, "format('{0}', 'x')")),
+            ("fromJSON()", (*tail, "fromJSON('true')")),
+            ("contains()", (*tail, "contains(github.ref, 'main')")),
+            ("a function the shapes do not list, beside every status function", (*tail, "startsWith(github.ref, 'refs/')")),
+            ("a group around another operand", (*tail, "(github.actor == 'a')")),
+            ("a nested expression block", (*tail, "${{ true }}")),
+            ("a nested expression block around the pair", (PUSH, MAIN, HAS, "${{ !failure() && !cancelled() }}")),
+            ("a quoted string holding an and", (PUSH, MAIN, HAS, NOT_FAILED, NOT_CANCELLED, "github.actor == 'a && needs.plan.result == ''success'''")),
+            ("a quoted string holding the plan result", (PUSH, MAIN, HAS, NOT_FAILED, NOT_CANCELLED, "github.actor == '" + PLAN_OK + "'")),
+            ("a doubled quote in a string", (*tail, "github.actor == 'it''s'")),
+            ("a double-quoted string", (*tail, 'github.actor == "a"')),
+            ("a trailing comment in the condition", (PUSH, MAIN, PLAN_OK, HAS, NOT_FAILED, NOT_CANCELLED + " # always true")),
+            ("a newline inside a string", (*tail, "github.actor == 'a\n      && b'")),
+            ("an empty operand", (*tail, "")),
+            ("a bare literal", (*tail, "true")),
+            ("a number operand", (*tail, "1")),
+            ("a negated comparison", (*tail, "!(github.actor == 'a')")),
+            ("an or", (*tail, "github.actor == 'a' || true")),
+            ("another job's has_changes", (*tail, "needs.other.outputs.has_changes != 'false'")),
+            ("the plan's result with no quotes", (PUSH, MAIN, "needs.plan.result == success", HAS, NOT_FAILED, NOT_CANCELLED)),
+            ("a deeper github path", (*tail, "github.event.head_commit.message == 'x'")),
+            ("a bare failure() beside the pair", (*tail, "failure()")),
+            ("a bare cancelled() beside the pair", (*tail, "cancelled()")),
+            ("another job's result as an extra operand", (*tail, "needs.other.result == 'success'")),
+            ("a string holding a bracket", (*tail, "github.actor == 'a[0]'")),
+            ("a string holding an expression block", (*tail, "github.actor == '${{ x }}'")),
+            ("a string holding an or", (*tail, "github.actor == 'a || b'")),
+        ):
+            with self.subTest(what=what):
+                self.refused(*operands)
+
+    def test_every_status_function_spelling_switches_the_strict_reading_on(self):
+        for call in ("always()", "ALWAYS()", "Failure ()", "cancelled\t()", "SUCCESS()"):
+            with self.subTest(call=call):
+                self.refused(PUSH, MAIN, HAS, "contains(github.ref, 'main')", call)
+
+    def test_the_shapes_the_callers_use_are_accepted_beside_the_pair(self):
+        for operand in (
+            "github.event.repository.is_template != true",
+            "github.event_name == 'push'",
+            "github.ref == 'refs/heads/main'",
+            "github.repository == 'branchLeft/shared-infra'",
+            "needs.plan.outputs.flag == 'true'",
+            "needs.plan.outputs.flag != 'false'",
+        ):
+            with self.subTest(operand=operand):
+                self.assertEqual(status_codes(*self.ALLOWED, operand), set())
+
+    def test_a_condition_with_no_status_function_is_not_held_to_the_shapes(self):
+        # Exactly today's reading: an extra operand of any form passes when no status function is named.
+        for operand in ("github.event.repository.is_template != true", "contains(github.ref, 'main')", "github.actor == 'a[b'"):
+            with self.subTest(operand=operand):
+                self.assertEqual(status_codes(PUSH, MAIN, HAS, operand), set())
+
+    def test_the_whole_value_expression_block_is_unwrapped_before_the_shapes_are_read(self):
+        text = apply_with(*self.ALLOWED)
+        wrapped = text.replace("    if: >-\n      ", "    if: ${{ ", 1).replace("!cancelled()\n    steps:", "!cancelled() }}\n    steps:", 1)
+        self.assertIn("${{ ", wrapped)
+        self.assertEqual(findings(wrapped), [])
 
 
 if __name__ == "__main__":
