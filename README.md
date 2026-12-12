@@ -144,7 +144,7 @@ instances already there, fixed caller by caller rather than in bulk.
 
 ### `pr-hygiene.yml`
 
-Four required checks on a pull request. They mirror the workspace merge gates
+Three required checks on a pull request. They mirror the workspace merge gates
 (`branchLeft/workspace`, `.claude/hooks/programme_merge.py`), and the rule lives
 in one place: [`tools/pr_hygiene.py`](tools/pr_hygiene.py). What each check
 enforces, its inputs and what it cannot enforce are in
@@ -161,24 +161,20 @@ enforces, its inputs and what it cannot enforce are in
   never a pass.
 - **`owner-decision-label`** fails while `needs-rob-judgment` or `owner:decision`
   is on the pull request. The match is case-insensitive.
-- **`reviewer-approval`** passes when the reviewer App's latest review of the
-  author App's pull request is an approval of the current head, by its
-  `commit_id` and by exactly one `Reviewed-head:` line in its body, or when an
-  owner account opened the pull request. Dependabot is held to the same approval.
-  The owner is recognised by numeric user id, never by login.
 - **`no-inline-markers`** fails when the diff adds an inline allow or ignore
   marker, or a file is too large to be read in full, unless an owner account
   approved the current head.
 
 The pull request's title, body, labels and reviews are read live from the REST
 API, so a label change or a late approval is seen on the re-run. Each check is
-its own job, so a caller sees four check runs.
+its own job, so a caller sees three check runs. The reviewer-approval check was
+removed: CODEOWNERS already achieves what it did, and it stayed red after an
+agent's approval.
 
 **Caller usage** — add to the target repo as
 `.github/workflows/pr-hygiene.yml`. The caller job id is `pr-hygiene`, which
 gives the check contexts `pr-hygiene / names-issue`,
-`pr-hygiene / owner-decision-label`, `pr-hygiene / reviewer-approval` and
-`pr-hygiene / no-inline-markers`:
+`pr-hygiene / owner-decision-label` and `pr-hygiene / no-inline-markers`:
 
 ```yaml
 name: pr-hygiene
@@ -262,8 +258,7 @@ puts the title, body or labels into a shell; the script reads them from the API.
   The pull request number is empty on a `merge_group` run, so the group falls back
   to the ref: every queue entry keeps its own group and none cancels another. The
   workspace merge gates remain the backstop without it.
-- **The caller's ruleset must require an approval.** `reviewer-approval` passes an
-  owner-authored pull request, and `no-inline-markers` is cleared by an owner's
+- **The caller's ruleset must require an approval.** `no-inline-markers` is cleared by an owner's
   approval, on the strength of the ruleset's own approval rule. A ruleset with
   `required_approving_review_count` of at least 1, and with stale approvals
   dismissed on push, is part of adopting these checks; without it an owner's

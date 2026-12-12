@@ -30,7 +30,6 @@ BASE = "c" * 40
 REPO = "branchLeft/some-repo"
 NUMBER = 7
 PULL = "/repos/%s/pulls/%d" % (REPO, NUMBER)
-BOT_REVIEW_USER = {"login": "branchleft-reviewer[bot]", "id": 334340710, "type": "Bot"}
 OWNER_USER = {"login": "Rob-branchLeft", "id": 311375434, "type": "User"}
 SQUATTER = {"login": "Rob-branchLeft", "id": 999, "type": "User"}
 MARKER_PATCH = "@@ -1 +1,2 @@\n x\n+y  # no" + "sec B602"
@@ -128,77 +127,6 @@ class Cli(unittest.TestCase):
         return api
 
 
-class ReviewerApproval(Cli):
-    def test_an_approval_at_the_head_passes_with_the_token_sent(self) -> None:
-        with self.api(reviews=[approval(1, BOT_REVIEW_USER)]) as api:
-            code, out = self.run_cli(api, "reviewer-approval")
-        self.assertEqual(code, 0, out)
-        self.assertIn("PASS reviewer-approval", out)
-        self.assertEqual({auth for _, auth in api.requests}, {"Bearer tok"})
-
-    def test_a_pull_request_review_event_is_read_by_its_nested_number(self) -> None:
-        with self.api(reviews=[approval(1, BOT_REVIEW_USER)]) as api:
-            code, out = self.run_cli(api, "reviewer-approval",
-                                     event={"action": "submitted", "pull_request": {"number": NUMBER}})
-        self.assertEqual(code, 0, out)
-
-    def test_no_review_fails_with_exit_one(self) -> None:
-        with self.api() as api:
-            code, out = self.run_cli(api, "reviewer-approval")
-        self.assertEqual(code, 1)
-        self.assertIn("FAIL reviewer-approval", out)
-
-    def test_an_approval_of_an_older_head_fails(self) -> None:
-        with self.api(reviews=[approval(1, BOT_REVIEW_USER, commit="d" * 40)]) as api:
-            code, _ = self.run_cli(api, "reviewer-approval")
-        self.assertEqual(code, 1)
-
-    def test_a_second_page_of_reviews_is_read(self) -> None:
-        filler = [approval(n, {"login": "x%d" % n, "id": 1000 + n, "type": "User"}, "COMMENTED")
-                  for n in range(1, 101)]
-        with self.api(reviews=filler) as api:
-            api.routes[PULL + "/reviews?per_page=100&page=2"] = [approval(500, BOT_REVIEW_USER)]
-            code, out = self.run_cli(api, "reviewer-approval")
-        self.assertEqual(code, 0, out)
-
-    def test_an_unreadable_review_list_is_refused_with_exit_two(self) -> None:
-        with self.api() as api:
-            api.routes[PULL + "/reviews?per_page=100&page=1"] = (500, {"message": "boom"})
-            code, out = self.run_cli(api, "reviewer-approval")
-        self.assertEqual(code, 2)
-        self.assertIn("REFUSED", out)
-
-    def test_an_owner_authored_pull_request_passes_without_a_review_read(self) -> None:
-        with self.api(view=pull_object(author=OWNER_USER)) as api:
-            code, _ = self.run_cli(api, "reviewer-approval")
-        self.assertEqual(code, 0)
-        self.assertFalse([p for p, _ in api.requests if "/reviews" in p])
-
-    def test_a_squatted_owner_login_authoring_the_pull_request_fails(self) -> None:
-        with self.api(view=pull_object(author=SQUATTER)) as api:
-            code, _ = self.run_cli(api, "reviewer-approval")
-        self.assertEqual(code, 1)
-
-    def test_a_malformed_owner_id_input_is_refused(self) -> None:
-        with self.api(view=pull_object(author=OWNER_USER)) as api:
-            code, _ = self.run_cli(api, "reviewer-approval",
-                                   env={"PR_HYGIENE_OWNER_ACCOUNT_IDS": "12,x"})
-        self.assertEqual(code, 2)
-
-    def test_a_malformed_bot_id_input_is_refused(self) -> None:
-        with self.api(reviews=[approval(1, BOT_REVIEW_USER)]) as api:
-            code, _ = self.run_cli(api, "reviewer-approval",
-                                   env={"PR_HYGIENE_REVIEWER_BOT_ID": "not-a-number"})
-        self.assertEqual(code, 2)
-
-    def test_the_inputs_move_the_bot_ids(self) -> None:
-        other = {"login": "branchleft-reviewer[bot]", "id": 5, "type": "Bot"}
-        with self.api(reviews=[approval(1, other)]) as api:
-            code, _ = self.run_cli(api, "reviewer-approval",
-                                   env={"PR_HYGIENE_REVIEWER_BOT_ID": "5"})
-        self.assertEqual(code, 0)
-
-
 class NoInlineMarkers(Cli):
     def files(self, patch: Optional[str] = MARKER_PATCH, additions: Optional[int] = None,
               status: str = "modified") -> List[Dict[str, object]]:
@@ -214,6 +142,27 @@ class NoInlineMarkers(Cli):
         with self.api(files=self.files("@@ -1 +1,2 @@\n x\n+y")) as api:
             code, out = self.run_cli(api, "no-inline-markers")
         self.assertEqual(code, 0, out)
+
+    def test_a_pull_request_review_event_is_read_by_its_nested_number(self) -> None:
+        with self.api(files=self.files("@@ -1 +1,2 @@\n x\n+y")) as api:
+            code, out = self.run_cli(api, "no-inline-markers",
+                                     event={"action": "submitted", "pull_request": {"number": NUMBER}})
+        self.assertEqual(code, 0, out)
+
+    def test_a_second_page_of_reviews_is_read(self) -> None:
+        filler = [approval(n, {"login": "x%d" % n, "id": 1000 + n, "type": "User"}, "COMMENTED")
+                  for n in range(1, 101)]
+        with self.api(files=self.files(), reviews=filler) as api:
+            api.routes[PULL + "/reviews?per_page=100&page=2"] = [approval(500, OWNER_USER)]
+            code, out = self.run_cli(api, "no-inline-markers")
+        self.assertEqual(code, 0, out)
+
+    def test_an_unreadable_review_list_is_refused_with_exit_two(self) -> None:
+        with self.api(files=self.files()) as api:
+            api.routes[PULL + "/reviews?per_page=100&page=1"] = (500, {"message": "boom"})
+            code, out = self.run_cli(api, "no-inline-markers")
+        self.assertEqual(code, 2)
+        self.assertIn("REFUSED", out)
 
     def test_an_added_marker_fails_and_names_the_line(self) -> None:
         with self.api(files=self.files()) as api:

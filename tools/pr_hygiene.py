@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""Four pull-request hygiene checks: names-issue, owner-decision-label,
-reviewer-approval and no-inline-markers. Rules, inputs and exit codes
+"""Three pull-request hygiene checks: names-issue, owner-decision-label and
+no-inline-markers. Rules, inputs and exit codes
 (0 pass, 1 fail, 2 refused; a refusal is never a pass): pr-hygiene.md.
 """
 
@@ -21,17 +21,11 @@ import pr_hygiene_markers as markers
 import pr_hygiene_review as reviews_mod
 from pr_hygiene_review import ParsedReviews
 
-CHECKS = ("names-issue", "owner-decision-label", "reviewer-approval", "no-inline-markers")
+CHECKS = ("names-issue", "owner-decision-label", "no-inline-markers")
 API = "https://api.github.com"
 ORG = "branchLeft"
 WORKSPACE = "workspace"
 DEPENDABOT_LOGIN = "dependabot[bot]"
-# The numeric user id of Dependabot's bot account; a login alone is never trusted.
-DEPENDABOT_BOT_ID = 49699333
-# The bot user ids of the author and reviewer Apps. These are user ids, not App
-# ids, and are the defaults of the workflow's inputs.
-DEFAULT_AGENT_BOT_ID = 326212494
-DEFAULT_REVIEWER_BOT_ID = 334340710
 # The owner's accounts are matched by numeric user id and type User; the logins are
 # for messages only, because a renamed or deleted account frees its login.
 DEFAULT_OWNER_ACCOUNTS = ("Rob-branchLeft", "RobMurray98")
@@ -68,8 +62,7 @@ class PullView:
     author_login: str
     author_type: str
     labels: List[str]
-    # Read only by reviewer-approval and no-inline-markers, which refuse on None.
-    author_id: Optional[int] = None
+    # Read only by no-inline-markers, which refuses on None.
     head_sha: Optional[str] = None
     base_sha: Optional[str] = None
     changed_files: Optional[int] = None
@@ -192,76 +185,14 @@ def owner_decision_verdict(labels: List[str],
 
 @dataclass(frozen=True)
 class ReviewPolicy:
-    """Who counts as the author App, the reviewer App and the owner. The owner is
-    matched by numeric user id; `owner_logins` is for messages only."""
+    """Who counts as the owner. The owner is matched by numeric user id;
+    `owner_logins` is for messages only."""
 
-    agent_bot_id: int
-    reviewer_bot_id: int
     owner_ids: FrozenSet[int]
     owner_logins: Tuple[str, ...] = DEFAULT_OWNER_ACCOUNTS
-    dependabot_needs_reviewer: bool = True
 
 
 ReadReviews = Callable[[], Optional[ParsedReviews]]
-
-
-def _short(sha: str) -> str:
-    return sha[:8]
-
-
-def _reviewer_approves(parsed: ParsedReviews, policy: ReviewPolicy, head: str) -> Verdict:
-    """The reviewer App's latest standing review is an approval, at the head by its
-    `commit_id` and by exactly one `Reviewed-head:` line in its body."""
-    if any(reviews_mod.is_bot(a.user_id, a.user_type, policy.reviewer_bot_id)
-           for a in parsed.unreadable):
-        return Verdict("refused", "a review by the reviewer App has no readable state, "
-                       "commit or time")
-    latest = reviews_mod.latest_standing(
-        parsed.reviews, lambda r: reviews_mod.is_bot(r.user_id, r.user_type,
-                                                     policy.reviewer_bot_id))
-    if latest is None:
-        return Verdict("fail", "the reviewer App has not reviewed this pull request; ask for "
-                       "a review of head %s" % _short(head))
-    if latest.state != "APPROVED":
-        return Verdict("fail", "the reviewer App's latest review is %s, not APPROVED; fix "
-                       "what it asked for and ask for a new review" % latest.state)
-    if latest.commit_id != head:
-        return Verdict("fail", "the reviewer App approved %s, not the current head %s; ask "
-                       "for a review of the new head" % (_short(latest.commit_id), _short(head)))
-    heads = reviews_mod.reviewed_heads(latest.body)
-    if len(heads) != 1:
-        return Verdict("fail", "the approval's body carries %d `Reviewed-head:` lines, not "
-                       "exactly one; ask for a new review of head %s" % (len(heads), _short(head)))
-    if heads[0] != head:
-        return Verdict("fail", "the approval's body names %s, not the current head %s; ask "
-                       "for a review of the new head" % (_short(heads[0]), _short(head)))
-    return Verdict("pass", "the reviewer App approved the current head %s" % _short(head))
-
-
-def reviewer_approval_verdict(view: PullView, read_reviews: ReadReviews,
-                              policy: ReviewPolicy) -> Verdict:
-    """The reviewer App has approved the current head of the agent App's (or
-    Dependabot's) pull request. An owner's own pull request passes: the caller's
-    ruleset approval rule governs it. Any other author fails."""
-    if view.head_sha is None:
-        return Verdict("refused", "the pull request names no head commit")
-    if view.author_id is None:
-        return Verdict("refused", "the pull request's author has no numeric id")
-    if reviews_mod.is_person(view.author_id, view.author_type, policy.owner_ids):
-        return Verdict("pass", "opened by the owner (%s); the ruleset's own approval rule "
-                       "governs" % view.author_login)
-    agent = reviews_mod.is_bot(view.author_id, view.author_type, policy.agent_bot_id)
-    dependabot = (view.author_login == DEPENDABOT_LOGIN
-                  and reviews_mod.is_bot(view.author_id, view.author_type, DEPENDABOT_BOT_ID))
-    if not agent and not dependabot:
-        return Verdict("fail", "opened by %s, which is neither the author App, Dependabot nor "
-                       "an owner account; open it as the author App" % view.author_login)
-    if dependabot and not policy.dependabot_needs_reviewer:
-        return Verdict("pass", "opened by Dependabot, which this caller exempts")
-    found = read_reviews()
-    if found is None:
-        return Verdict("refused", "could not read the pull request's reviews")
-    return _reviewer_approves(found, policy, view.head_sha)
 
 
 @dataclass(frozen=True)
@@ -332,6 +263,10 @@ def _row_hits(row: FileRow, view: PullView, read_text: Callable[[str, str], Opti
         if base_text is None:
             raise _Unreadable("could not read %s at the base" % before)
     return markers.whole_file_hits(row.filename, head_text, base_text), False
+
+
+def _short(sha: str) -> str:
+    return sha[:8]
 
 
 def owner_approval(parsed: ParsedReviews, policy: ReviewPolicy, head: str) -> Optional[str]:
@@ -499,7 +434,6 @@ def read_view(blob: object) -> Optional[PullView]:
     base_sha = base.get("sha") if isinstance(base, dict) else None
     return PullView(
         title, body, user["login"], user["type"], names,
-        author_id=reviews_mod.as_int(user.get("id")),
         head_sha=head_sha if isinstance(head_sha, str) and head_sha else None,
         base_sha=base_sha if isinstance(base_sha, str) and base_sha else None,
         changed_files=reviews_mod.as_int(blob.get("changed_files")))
@@ -534,20 +468,15 @@ def positive_int(value: str, default: int) -> Optional[int]:
 
 
 def policy_from_env(env: Dict[str, str]) -> Optional[ReviewPolicy]:
-    """The review policy the workflow's inputs name, or None when one is malformed. A
+    """The owner policy the workflow's inputs name, or None when one is malformed. A
     blank input is its default, never an empty list that would switch a rule off."""
-    agent = positive_int(env.get("PR_HYGIENE_AGENT_BOT_ID", ""), DEFAULT_AGENT_BOT_ID)
-    reviewer = positive_int(env.get("PR_HYGIENE_REVIEWER_BOT_ID", ""), DEFAULT_REVIEWER_BOT_ID)
-    flag = env.get("PR_HYGIENE_DEPENDABOT_NEEDS_REVIEWER", "true").strip().lower() or "true"
     parts = csv(env.get("PR_HYGIENE_OWNER_ACCOUNT_IDS", ""))
     owner_ids = [i for i in (positive_int(part, 0) for part in parts) if i]
-    if agent is None or reviewer is None or flag not in ("true", "false"):
-        return None
     if len(owner_ids) != len(parts):
         return None
     ids = frozenset(owner_ids) or frozenset(DEFAULT_OWNER_ACCOUNT_IDS)
     logins = tuple(csv(env.get("PR_HYGIENE_OWNER_ACCOUNTS", ""))) or DEFAULT_OWNER_ACCOUNTS
-    return ReviewPolicy(agent, reviewer, ids, logins, flag == "true")
+    return ReviewPolicy(ids, logins)
 
 
 def blocking_labels_from_env(env: Dict[str, str]) -> FrozenSet[str]:
@@ -605,16 +534,12 @@ def run_check(check: str, view: PullView, repo: str, number: int, token: str,
         return owner_decision_verdict(view.labels, blocking_labels_from_env(env))
     policy = policy_from_env(env)
     if policy is None:
-        return Verdict("refused", "a bot id, an owner account id or the dependabot flag in "
-                       "the workflow inputs is malformed")
+        return Verdict("refused", "an owner account id in the workflow inputs is malformed")
     pull = "%s/repos/%s/pulls/%d" % (API, repo, number)
 
     def read_reviews() -> Optional[ParsedReviews]:
         pages = fetch_pages(pull + "/reviews", token)
         return None if pages is None else reviews_mod.parse_reviews(pages)
-
-    if check == "reviewer-approval":
-        return reviewer_approval_verdict(view, read_reviews, policy)
 
     def read_text(path: str, ref: str) -> Optional[str]:
         return fetch_text("%s/repos/%s/contents/%s?ref=%s" % (
