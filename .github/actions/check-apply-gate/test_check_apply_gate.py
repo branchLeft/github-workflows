@@ -669,5 +669,215 @@ class RequiredOperands(unittest.TestCase):
         self.assertIn('--required-operands "$REQUIRED_OPERANDS"', "\n".join(lines))
 
 
+HAS = "needs.plan.outputs.has_changes != 'false'"
+PLAN_OK = "needs.plan.result == 'success'"
+NOT_FAILED = "!failure()"
+NOT_CANCELLED = "!cancelled()"
+
+
+def apply_with(*operands: str, needs: str = "needs: [plan]") -> str:
+    """The passing fixture with the apply job's `if:` rebuilt from these operands."""
+    text = read("gate-pass.yml")
+    text = swapped(text, "needs: [plan]", needs)
+    return swapped(text, APPLY_IF, "    if: >-\n      " + " &&\n      ".join(operands) + "\n")
+
+
+def status_codes(*operands: str, needs: str = "needs: [plan]") -> set[str]:
+    return codes(findings(apply_with(*operands, needs=needs)))
+
+
+class StatusFunctions(unittest.TestCase):
+    """An apply may name `!failure()` and `!cancelled()`, and only beside its own plan's
+    `result == 'success'` with the plan in `needs`. Any other status function lets a failed
+    or skipped plan start the apply, where an unset verdict reads as 'ask'."""
+
+    BASE = (PUSH, MAIN)
+    run_main = Command.run_main
+
+    def test_an_apply_with_no_status_function_still_passes(self):
+        self.assertEqual(status_codes(*self.BASE, HAS), set())
+
+    def test_both_negated_status_functions_beside_the_plan_result_pass(self):
+        for operands in (
+            (*self.BASE, PLAN_OK, HAS, NOT_FAILED, NOT_CANCELLED),
+            (NOT_FAILED, NOT_CANCELLED, *self.BASE, PLAN_OK, HAS),
+            (*self.BASE, NOT_CANCELLED, PLAN_OK, NOT_FAILED, HAS),
+            (*self.BASE, HAS, PLAN_OK, NOT_FAILED, NOT_CANCELLED, NOT_FAILED),
+        ):
+            with self.subTest(operands=operands):
+                self.assertEqual(status_codes(*operands), set())
+
+    def test_the_plan_may_be_one_of_several_needs_and_may_be_written_as_a_block_list(self):
+        full = (*self.BASE, PLAN_OK, HAS, NOT_FAILED, NOT_CANCELLED)
+        for needs in ("needs: [setup, plan]", "needs: plan", "needs:\n      - plan"):
+            with self.subTest(needs=needs):
+                self.assertEqual(status_codes(*full, needs=needs), set())
+
+    def test_a_success_call_is_a_status_function_and_is_refused(self):
+        self.assertIn("GATE-IF-STATUS", status_codes(*self.BASE, HAS, "success()"))
+
+    def test_the_condition_in_an_expression_block_passes(self):
+        text = apply_with(*self.BASE, PLAN_OK, HAS, NOT_FAILED, NOT_CANCELLED)
+        wrapped = text.replace("    if: >-\n      ", "    if: ${{ ", 1).replace("!cancelled()\n    steps:", "!cancelled() }}\n    steps:", 1)
+        self.assertIn("${{ ", wrapped)
+        self.assertEqual(findings(wrapped), [])
+
+    def test_the_command_passes_a_workflow_that_uses_them(self):
+        text = apply_with(*self.BASE, PLAN_OK, HAS, NOT_FAILED, NOT_CANCELLED)
+        status, out = self.run_main(text, "--pairs", "plan:apply", "--summary-step", SUMMARY)
+        self.assertEqual(status, 0, out)
+
+    # (what is broken, the operands the apply carries)
+    REFUSED = (
+        ("only `!failure()`", (*BASE, PLAN_OK, HAS, NOT_FAILED)),
+        ("only `!cancelled()`", (*BASE, PLAN_OK, HAS, NOT_CANCELLED)),
+        ("both, without the plan's result", (*BASE, HAS, NOT_FAILED, NOT_CANCELLED)),
+        ("both, with another job's result in place of the plan's", (*BASE, "needs.other.result == 'success'", HAS, NOT_FAILED, NOT_CANCELLED)),
+        ("both, with a result that is not exactly success", (*BASE, "needs.plan.result != 'failure'", HAS, NOT_FAILED, NOT_CANCELLED)),
+        ("both, with the result compared to skipped", (*BASE, "needs.plan.result == 'skipped'", HAS, NOT_FAILED, NOT_CANCELLED)),
+        ("both, with the plan's result in a group", (*BASE, "(" + PLAN_OK + ")", HAS, NOT_FAILED, NOT_CANCELLED)),
+        ("always()", (*BASE, PLAN_OK, HAS, "always()")),
+        ("always() beside both negations", (*BASE, PLAN_OK, HAS, NOT_FAILED, NOT_CANCELLED, "always()")),
+        ("a negated always()", (*BASE, PLAN_OK, HAS, "!always()")),
+        ("a bare failure()", (*BASE, PLAN_OK, HAS, "failure()", NOT_CANCELLED)),
+        ("a bare cancelled()", (*BASE, PLAN_OK, HAS, NOT_FAILED, "cancelled()")),
+        ("a negated success()", (*BASE, PLAN_OK, HAS, "!success()")),
+        ("a negated success() in a group", (*BASE, PLAN_OK, HAS, "!(success())")),
+        ("a negated success() with no plan result", (*BASE, HAS, "!success()")),
+        ("the negations in a group", (*BASE, PLAN_OK, HAS, "(!failure() && !cancelled())")),
+        ("a spaced negation", (*BASE, PLAN_OK, HAS, "! failure()", NOT_CANCELLED)),
+        ("an upper-case ALWAYS()", (*BASE, HAS, "ALWAYS()")),
+        ("a mixed-case Failure()", (*BASE, HAS, "Failure()", NOT_CANCELLED)),
+        ("a status function inside another call", (*BASE, HAS, "format('{0}', always())")),
+        ("a status function compared with a value", (*BASE, PLAN_OK, HAS, "failure() == false", NOT_CANCELLED)),
+    )
+
+    def test_each_refused_shape_is_named(self):
+        for what, operands in self.REFUSED:
+            with self.subTest(what=what):
+                self.assertIn("GATE-IF-STATUS", status_codes(*operands))
+
+    def test_the_plan_must_be_in_needs(self):
+        self.assertIn("GATE-IF-STATUS", status_codes(*self.BASE, PLAN_OK, HAS, NOT_FAILED, NOT_CANCELLED, needs="needs: [setup]"))
+        self.assertIn("GATE-NEEDS", status_codes(*self.BASE, PLAN_OK, HAS, NOT_FAILED, NOT_CANCELLED, needs="needs: [setup]"))
+
+    def test_an_or_is_still_named_beside_allowed_operands(self):
+        for what, operands in (
+            ("after the negations", (*self.BASE, PLAN_OK, HAS, NOT_FAILED, NOT_CANCELLED + " || true")),
+            ("after the plan result", (*self.BASE, PLAN_OK + " || true", HAS, NOT_FAILED, NOT_CANCELLED)),
+            ("in front of the whole condition", ("true || " + PUSH, MAIN, PLAN_OK, HAS, NOT_FAILED, NOT_CANCELLED)),
+        ):
+            with self.subTest(what=what):
+                self.assertIn("GATE-IF-OR", status_codes(*operands))
+
+    def test_an_or_appended_to_the_has_changes_operand_is_named(self):
+        for tail in (" || true", " || always()", " || needs.plan.result == 'failure'"):
+            with self.subTest(tail=tail):
+                found = status_codes(*self.BASE, PLAN_OK, HAS + tail, NOT_FAILED, NOT_CANCELLED)
+                self.assertIn("GATE-IF-OR", found)
+                self.assertIn("GATE-IF-OPERAND", found)
+        self.assertIn("GATE-IF-OR", status_codes(*self.BASE, HAS + " || true"))
+
+    def test_the_has_changes_operand_is_still_required_beside_the_negations(self):
+        self.assertIn("GATE-IF-OPERAND", status_codes(*self.BASE, PLAN_OK, NOT_FAILED, NOT_CANCELLED))
+        self.assertIn("GATE-IF-OPERAND", status_codes(*self.BASE, PLAN_OK, "needs.plan.outputs.has_changes == 'true'", NOT_FAILED, NOT_CANCELLED))
+
+    def test_a_status_function_named_in_a_quoted_string_is_read_as_one(self):
+        # Not a call, but a quote that a splitter misreads would hide a real one, so the
+        # strict reading applies and this operand is not one of the allowed shapes.
+        self.assertIn("GATE-IF-STATUS", status_codes(*self.BASE, HAS, "github.actor != 'always()'"))
+
+    def test_the_command_names_a_refused_apply(self):
+        text = apply_with(*self.BASE, HAS, NOT_FAILED, NOT_CANCELLED)
+        status, out = self.run_main(text, "--pairs", "plan:apply")
+        self.assertEqual(status, 1)
+        self.assertIn("GATE-IF-STATUS apply:", out)
+
+
+
+class StatusShapes(unittest.TestCase):
+    """With a status function anywhere in an apply's `if:`, every `&&` operand must be one of a short
+    list of exact shapes; no bracket, group, function, nested quote or `||` is read at all, because
+    GitHub reads the whole condition and a splitter that models its grammar will miss a form."""
+
+    ALLOWED = (PUSH, MAIN, PLAN_OK, HAS, NOT_FAILED, NOT_CANCELLED)
+
+    def refused(self, *operands: str) -> None:
+        self.assertIn("GATE-IF-STATUS", status_codes(*operands), operands)
+
+    def test_the_reviewers_index_form_hiding_the_required_operands_is_refused(self):
+        self.refused(PUSH, "!github.event[0", PLAN_OK, HAS, NOT_FAILED, NOT_CANCELLED, "0]")
+
+    def test_the_reviewers_index_form_hiding_only_the_plan_result_is_refused(self):
+        self.refused(PUSH, MAIN, HAS, NOT_FAILED, NOT_CANCELLED, "github.event[0", PLAN_OK, "0]")
+
+    def test_forms_in_the_same_spirit_are_refused(self):
+        tail = (PUSH, MAIN, PLAN_OK, HAS, NOT_FAILED, NOT_CANCELLED)
+        for what, operands in (
+            ("an index around the pair", (PUSH, "github.event[0", PLAN_OK, HAS, NOT_FAILED, NOT_CANCELLED, "1]")),
+            ("an index in a string key", (*tail, "github.event['a'] == 'b'")),
+            ("an object filter", (*tail, "github.event.commits.*.id")),
+            ("an object filter as the whole of an operand", (*tail, "github.event.*")),
+            ("format()", (*tail, "format('{0}', 'x')")),
+            ("fromJSON()", (*tail, "fromJSON('true')")),
+            ("contains()", (*tail, "contains(github.ref, 'main')")),
+            ("a function the shapes do not list, beside every status function", (*tail, "startsWith(github.ref, 'refs/')")),
+            ("a group around another operand", (*tail, "(github.actor == 'a')")),
+            ("a nested expression block", (*tail, "${{ true }}")),
+            ("a nested expression block around the pair", (PUSH, MAIN, HAS, "${{ !failure() && !cancelled() }}")),
+            ("a quoted string holding an and", (PUSH, MAIN, HAS, NOT_FAILED, NOT_CANCELLED, "github.actor == 'a && needs.plan.result == ''success'''")),
+            ("a quoted string holding the plan result", (PUSH, MAIN, HAS, NOT_FAILED, NOT_CANCELLED, "github.actor == '" + PLAN_OK + "'")),
+            ("a doubled quote in a string", (*tail, "github.actor == 'it''s'")),
+            ("a double-quoted string", (*tail, 'github.actor == "a"')),
+            ("a trailing comment in the condition", (PUSH, MAIN, PLAN_OK, HAS, NOT_FAILED, NOT_CANCELLED + " # always true")),
+            ("a newline inside a string", (*tail, "github.actor == 'a\n      && b'")),
+            ("an empty operand", (*tail, "")),
+            ("a bare literal", (*tail, "true")),
+            ("a number operand", (*tail, "1")),
+            ("a negated comparison", (*tail, "!(github.actor == 'a')")),
+            ("an or", (*tail, "github.actor == 'a' || true")),
+            ("another job's has_changes", (*tail, "needs.other.outputs.has_changes != 'false'")),
+            ("the plan's result with no quotes", (PUSH, MAIN, "needs.plan.result == success", HAS, NOT_FAILED, NOT_CANCELLED)),
+            ("a deeper github path", (*tail, "github.event.head_commit.message == 'x'")),
+            ("a bare failure() beside the pair", (*tail, "failure()")),
+            ("a bare cancelled() beside the pair", (*tail, "cancelled()")),
+            ("another job's result as an extra operand", (*tail, "needs.other.result == 'success'")),
+            ("a string holding a bracket", (*tail, "github.actor == 'a[0]'")),
+            ("a string holding an expression block", (*tail, "github.actor == '${{ x }}'")),
+            ("a string holding an or", (*tail, "github.actor == 'a || b'")),
+        ):
+            with self.subTest(what=what):
+                self.refused(*operands)
+
+    def test_every_status_function_spelling_switches_the_strict_reading_on(self):
+        for call in ("always()", "ALWAYS()", "Failure ()", "cancelled\t()", "SUCCESS()"):
+            with self.subTest(call=call):
+                self.refused(PUSH, MAIN, HAS, "contains(github.ref, 'main')", call)
+
+    def test_the_shapes_the_callers_use_are_accepted_beside_the_pair(self):
+        for operand in (
+            "github.event.repository.is_template != true",
+            "github.event_name == 'push'",
+            "github.ref == 'refs/heads/main'",
+            "github.repository == 'branchLeft/shared-infra'",
+            "needs.plan.outputs.flag == 'true'",
+            "needs.plan.outputs.flag != 'false'",
+        ):
+            with self.subTest(operand=operand):
+                self.assertEqual(status_codes(*self.ALLOWED, operand), set())
+
+    def test_a_condition_with_no_status_function_is_not_held_to_the_shapes(self):
+        # Exactly today's reading: an extra operand of any form passes when no status function is named.
+        for operand in ("github.event.repository.is_template != true", "contains(github.ref, 'main')", "github.actor == 'a[b'"):
+            with self.subTest(operand=operand):
+                self.assertEqual(status_codes(PUSH, MAIN, HAS, operand), set())
+
+    def test_the_whole_value_expression_block_is_unwrapped_before_the_shapes_are_read(self):
+        text = apply_with(*self.ALLOWED)
+        wrapped = text.replace("    if: >-\n      ", "    if: ${{ ", 1).replace("!cancelled()\n    steps:", "!cancelled() }}\n    steps:", 1)
+        self.assertIn("${{ ", wrapped)
+        self.assertEqual(findings(wrapped), [])
+
+
 if __name__ == "__main__":
     unittest.main()
