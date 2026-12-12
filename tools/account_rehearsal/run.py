@@ -346,6 +346,17 @@ def sec_2_4(r: Runner) -> None:
         r.side(f"4.gb (control: {case}) nothing deleted", "4", m.fingerprint() == before,
                "the machine's fingerprint (accounts, owners, marks, homes) is as it was")
     term.run(f"AGENT_USER='{c.agent}'; export AGENT_USER", timeout=60.0)
+    _, agent_uid = m.sh("the agent account's number", f"id -u {c.agent}", show=False)
+    m.sh("pretend step 5 saved another number", f"echo {int(agent_uid) + 7} | sudo tee "
+         f"{MARKS}/agent-account-number >/dev/null")
+    before = m.fingerprint()
+    r.block("4.gb", label="4.gb (control: the saved number is not this account's number)",
+            primary=False, spec=stop4)
+    r.side("4.gb (control: the saved number is not this account's number) nothing deleted", "4",
+           m.fingerprint() == before, "the machine's fingerprint (accounts, owners, marks, "
+           "homes) is as it was")
+    m.sh("put the number step 5 saved back", f"echo {agent_uid.strip()} | sudo tee "
+         f"{MARKS}/agent-account-number >/dev/null")
     hide_marker(r, "agent-account-number", lambda: r.block(
         "4.gb", label="4.gb (control: no number was saved by step 5)", primary=False, spec=stop4))
     _, still4 = m.sh("the agent account still exists after the refusals", f"id -u {c.agent}",
@@ -517,7 +528,8 @@ def sec_guards(r: Runner) -> None:
 
     def attempt(ident: str, card: str, which: str, text: str, note: str) -> None:
         before = m.fingerprint()
-        out = term(which).run(text, typed="" if "read -r" in text else None, timeout=120.0)
+        reads = text.count("read -r")
+        out = term(which).run(text, typed="\n" * (reads - 1) if reads else None, timeout=120.0)
         after = m.fingerprint()
         problems = []
         if out.rc == 0:
@@ -551,7 +563,7 @@ def sec_guards(r: Runner) -> None:
                  ("its own account in upper case", c.admin.upper(), ids[c.admin], c.agent),
                  ("its own account's full name", "rehearsal admin", ids[c.admin], c.agent),
                  ("the agent account in upper case", c.agent.upper(), ids[c.agent], c.agent),
-                 ("the agent account's full name", "branchLeft agents", ids[c.agent], c.agent),
+                 ("the agent account's full name", "rehearsal agents", ids[c.agent], c.agent),
                  ("a number that is not digits", c.present, ids[c.present] + "x", c.agent),
                  ("the agent account", c.agent, ids[c.agent], c.agent),
                  ("the agent account, not typed in this window", c.agent, ids[c.agent], ""),

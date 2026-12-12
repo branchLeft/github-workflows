@@ -214,7 +214,7 @@ Good: no error, and the account is gone from Users & Groups. A `STOP` line means
    Good: a line ending `no such user`, then a length above 0.
 5. [new admin account] Create the account. You are asked for your password (for sudo): `macos / owner-admin-account / login-password`, field `Password`. Then for the new account's password, and once more to repeat it: `macos / agent-account / login-password`, field `Password`.
    ```
-   fresh_ok && { /usr/bin/sudo /usr/sbin/sysadminctl -addUser "$AGENT_USER" -fullName "branchLeft agents" -password -; agent_ok && /usr/bin/sudo /bin/sh -c 'mkdir -p /var/db/branchleft-cards && echo "$1" > /var/db/branchleft-cards/agent-account-number' sh "$(/usr/bin/id -u -- "$AGENT_USER")"; }
+   fresh_ok && { /usr/bin/sudo /usr/sbin/sysadminctl -addUser "$AGENT_USER" -fullName "branchLeft agents" -password -; agent_ok && /usr/bin/sudo /bin/sh -c 'mkdir -p /var/db/branchleft-cards && umask 077 && echo "$1" > /var/db/branchleft-cards/agent-account-number' sh "$(/usr/bin/id -u -- "$AGENT_USER")"; }
    ```
    Good: no error. A warning that no clear-text password or interactive option was given for full-disk-encryption use is expected: it means the account cannot unlock FileVault. The log says it created a home under `/Users`. The step then saves the new account's number in a file only an administrator can read, so the go-back can tell this account from any other. If it asks for an administrator's name and password: type the new admin account's name and `macos / owner-admin-account / login-password`, field `Password`.
 6. [new admin account] Check it.
