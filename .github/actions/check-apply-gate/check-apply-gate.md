@@ -17,9 +17,21 @@ For each `PLAN_JOB:APPLY_JOB` pair, the apply job:
 - needs the plan job (`GATE-NEEDS`);
 - has an `if:` (`GATE-IF-MISSING`) with no `||` outside a quoted string
   (`GATE-IF-OR`), because an `||` lets one operand alone start the job;
-- has no `always()`, `failure()` or `cancelled()` in it (`GATE-IF-STATUS`),
-  because those run the job when the plan job failed or was skipped, and an
-  unset verdict then reads as "ask";
+- calls no status function (`GATE-IF-STATUS`), in any letter case or inside any
+  other expression, because one runs the job when the plan job failed or was
+  skipped, and an unset verdict then reads as "ask". That covers `always()`,
+  `failure()`, `cancelled()` and `success()`; a bare `success()` as its own `&&`
+  operand is the gate every job has already, so it passes. The one allowance is
+  the pair `!failure()` and `!cancelled()`, each exactly so spelled as its own
+  top-level `&&` operand, and only when the same `if:` also has the operand
+  `needs.<plan>.result == 'success'` and the plan job is in the apply's `needs`.
+  Without a status function an apply is skipped whenever any job further up its
+  chain was skipped, so a stack that waits on other stacks' applies is never
+  applied after a change that touches only itself. With the pair, a skipped
+  ancestor no longer stops it, a failed or cancelled one still does, and its own
+  plan must have succeeded. One of the pair alone, a group around the pair, a
+  different job's result in place of the plan's, a result compared to anything
+  but `'success'` and a negated `success()` are all refused;
 - has exactly one operand that mentions `has_changes`, and it is exactly
   `needs.<plan>.outputs.has_changes != 'false'` as its own top-level `&&`
   operand (`GATE-IF-OPERAND`). It skips only on an explicit `'false'`: an unset
