@@ -293,9 +293,9 @@ def make_specs(c: Ctx) -> dict[str, Spec]:
         alt(has(rf"^{n}$"), call(lambda o, c: None if o.lines == [c.console_user] else "x"),
             "the runner's console belongs to its own login account, not to the stand-in new "
             "admin account, so the card's check cannot show the stand-in's name"))
-    add("9.5", rc0(), exact(r"^nothing besides Apple helpers$"), answers=("admin",))
+    add("9.5", rc0(), exact(r"^nothing besides system helpers$"), answers=("admin",))
     add("9.7", rc0(), empty(), typed="OLD_USER+OLD_UID")
-    add("9.8", has(r"^nothing besides Apple helpers$"), call(lsof_names),
+    add("9.8", has(r"^nothing besides system helpers$"), call(lsof_names),
         lacks(r"^(postgres|redis-ser|ollama|limactl|com\.docke|claude)"),
         lacks(r":(5432|6379|11434) "), answers=("admin",))
     add("10.2", exact(rf"^{a}$", r"^0$", r"^\s*0$"))
@@ -387,7 +387,7 @@ def add_cards_14_to_17(add: Callable[..., None], c: Ctx) -> None:
     add("17.10", rc0(), has(r"/from-present-account/Documents  files: [1-9]\d*  size: \S+$"),
         has(r"^folders copied: 1$"), timeout=300.0)
     add("17.12", exact(r"^256 SHA256:\S+ rehearsal-present-dummy \(ED25519\)$"), answers=admin)
-    add("17.13", rc0(), exact(r"^nothing besides Apple helpers$"), answers=admin)
+    add("17.13", rc0(), exact(r"^nothing besides system helpers$"), answers=admin)
     add("17.14", rc0(), exact(r"^\s*0 TOTAL$"), answers=admin, timeout=2400.0)
     add("17.15", rc0(), empty(), typed="CONFIRM")
     add("17.16", exact(r"^same name$"))
@@ -399,6 +399,10 @@ def add_cards_14_to_17(add: Callable[..., None], c: Ctx) -> None:
             "the stand-in agent account has no login session on the runner, so the check prints "
             "its STOP line, which is the card's answer for a logged-out agent account"),
         has(r"^ghrunner +Running"), call(outer_only), answers=admin)
+    add("17.22", rc0(), has(r"^/private/var/folders/zz/rehearsal17hash$"),
+        has(r"^[1-9]\d* entries owned by the old number$"), answers=admin)
+    add("17.23", rc0(), has(r"^removing [1-9]\d* entries$"), has(r"^removed$"), answers=admin)
+    add("17.24", rc0(), exact(r"^0 TOTAL$"), answers=admin)
 
 
 def present_uid_check(o: Outcome, c: Ctx) -> str | None:

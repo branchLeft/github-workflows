@@ -396,11 +396,7 @@ def sec_8_9(r: Runner) -> None:
     r.terminal("admin")
     for step in ("9.7", "9.8"):
         r.block(step)
-    m.start_background(c.present, ["/bin/sleep", "600"])
-    r.block("9.8", label="9.8 (control: a program that is not an Apple helper must be named)",
-            primary=False, spec=Spec((has(r"^LOOK sleep$"), lacks(r"nothing besides")),
-                                     ("admin",), None, 120.0))
-    m.sh("end the control program", f"sudo pkill -KILL -u {c.present} sleep", check=False)
+    process_controls(r, "9", "9.8")
 
 
 def sec_10_13(r: Runner) -> None:
@@ -895,6 +891,114 @@ def probe_token_delete(r: Runner) -> None:
            f"password: {second!r}", note=True)
 
 
+VAR_PLANTED = "/private/var/folders/zz/rehearsal17hash"
+
+
+def process_controls(r: Runner, card: str, bid: str) -> None:
+    """The path rule for leftover programs: one from a scratch folder and a shell are named with
+    their paths, a program of /bin alone is counted as a system helper (the hole, shown)."""
+    c, m = r.ctx, r.machine
+    scratch = "/Users/Shared/scratch-prog"
+    m.sh("a copy of a system program in a scratch folder (a control: a program from outside the "
+         "system folders)",
+         f"sudo install -d -m 755 {scratch} && sudo cp /bin/sleep {scratch}/sleepcopy && "
+         f"sudo codesign --force -s - {scratch}/sleepcopy && sudo chmod 755 {scratch}/sleepcopy")
+    m.start_background(c.present, [f"{scratch}/sleepcopy", "600"])
+    m.start_background(c.present, ["/bin/zsh", "-f", "-c", "/bin/sleep 600; true"])
+    m.sh("what runs as the present account (the controls)",
+         f"/bin/ps -U {c.present} -o pid=,comm=", check=False)
+    r.block(bid, label=f"{bid} (control: a program from outside the system folders, and a shell, "
+            "are named with their paths)", primary=False,
+            spec=Spec((has(rf"^LOOK sleepcopy {re.escape(scratch)}/sleepcopy$"),
+                       has(r"^LOOK zsh /bin/zsh$"), lacks(r"^LOOK sleep /bin/sleep$"),
+                       lacks(r"nothing besides")), ("admin",), None, 120.0))
+    m.sh("end the controls",
+         f"sudo pkill -KILL -u {c.present} -x sleepcopy; sudo pkill -KILL -u {c.present} -x zsh; "
+         f"sudo pkill -KILL -u {c.present} -x sleep", check=False)
+    m.start_background(c.present, ["/bin/sleep", "600"])
+    r.block(bid, label=f"{bid} (control: a program of /bin alone is counted as a system helper)",
+            primary=False, spec=Spec((has(r"^nothing besides system helpers$"),), ("admin",),
+                                     None, 120.0))
+    r.side(f"{bid}.x9", card, True, "A program started by the present account from a system "
+           "folder (here /bin/sleep) is counted as a system helper, so it passes; the card says "
+           "the check sees where a program lives and not what it was told to do. Shells and "
+           "scripting programs are named wherever they live (the zsh control above).", note=True)
+    m.sh("end the control and remove the scratch program",
+         f"sudo pkill -KILL -u {c.present} -x sleep; sudo rm -rf {scratch}", check=False)
+
+
+def clean_var_folders(r: Runner) -> None:
+    """Card 17 steps 22 to 24: the old number's folders under /private/var/folders, after the
+    delete and the restart. Red: left alone, the next account with the number owns them."""
+    c, m = r.ctx, r.machine
+
+    def uid_of(name: str) -> str:
+        _, out = m.sh(f"the number of {name}", f"dscl . -read /Users/{name} UniqueID",
+                      check=False, show=False)
+        return out.split()[-1] if out.split() else ""
+
+    _, saved = m.sh("the number step 17 saved before the delete",
+                    f"sudo cat {MARKS}/old-account-number; sudo ls -l {MARKS}/old-account-number",
+                    check=False)
+    lines = saved.splitlines()
+    number = lines[0].strip() if lines else ""
+    r.side("17.x7", "17", re.fullmatch(r"\d+", number) is not None and "-rw-------" in saved
+           and "root" in saved, f"step 17 saved the number in a file only root can read: {saved!r}")
+    # controls: no saved number, and a number an account holds, delete nothing
+    hide_marker(r, "old-account-number", lambda: r.block(
+        "17.23", label="17.23 (control: no saved number, nothing is removed)", primary=False,
+        spec=Spec((stopped(), has(r"^STOP: the saved account number is missing")), ("admin",))))
+    _, admin_uid = m.sh("the new admin account's number", f"id -u {c.admin}", check=False,
+                        show=False)
+    m.sh("pretend the saved number is one an account holds",
+         f"echo {admin_uid.strip()} | sudo tee {MARKS}/old-account-number >/dev/null")
+    r.block("17.23", label="17.23 (control: an account holds the saved number, nothing is "
+            "removed)", primary=False,
+            spec=Spec((stopped(), has(r"^STOP: the saved account number is missing, or an account")),
+                      ("admin",)))
+    m.sh("put the real number back", f"echo {number} | sudo tee {MARKS}/old-account-number "
+         f">/dev/null; sudo chmod 600 {MARKS}/old-account-number")
+    _, still = m.sh("the planted folder is still there after the refusals",
+                    f"sudo ls -ld {VAR_PLANTED}; sudo stat -f '%u' {VAR_PLANTED}", check=False)
+    r.side("17.x9", "17", VAR_PLANTED in still and number in still.split(),
+           f"after the two refusals the folder is still there, owned by {number}: {still!r}")
+    # RED: left alone, the next account with that number owns them
+    m.add_account("rehearsal-next", "next one", "scratch2", admin=False)
+    got = uid_of("rehearsal-next")
+    forced = got != number
+    if forced:
+        m.sh("give the next account the freed number, as macOS does on the owner's Mac",
+             f"sudo dscl . -create /Users/rehearsal-next UniqueID {number}")
+    _, who = m.sh("who owns the folder now", f"stat -f '%Su' {VAR_PLANTED}", check=False)
+    r.side("17.x8", "17", who.strip() == "rehearsal-next",
+           f"RED, left alone: the next account got number {got}"
+           + (f" and was given {number} by script" if forced else "")
+           + f"; the temporary folder of the old account is now owned by {who.strip()!r}: the "
+             "next account inherited it", note=forced)
+    m.sh("delete the next account", "sudo /usr/sbin/sysadminctl -deleteUser rehearsal-next",
+         check=False)
+    # GREEN: steps 22 to 24
+    listed = r.block("17.22")
+    removed = r.block("17.23")
+    r.block("17.24")
+    n1 = re.search(r"^(\d+) entries owned by the old number$", listed.out, re.MULTILINE)
+    n2 = re.search(r"^removing (\d+) entries$", removed.out, re.MULTILINE)
+    r.side("17.x10", "17", bool(n1 and n2 and n1.group(1) == n2.group(1)),
+           f"step 23 removed the number of entries step 22 listed: {n1 and n1.group(1)}, "
+           f"{n2 and n2.group(1)}")
+    m.add_account("rehearsal-next2", "next two", "scratch2", admin=False)
+    if uid_of("rehearsal-next2") != number:
+        m.sh("give the next account the freed number",
+             f"sudo dscl . -create /Users/rehearsal-next2 UniqueID {number}")
+    _, owned = m.sh("what the next account with that number owns under /private/var/folders",
+                    f"sudo find /private/var/folders -xdev -user rehearsal-next2 2>/dev/null | wc -l",
+                    check=False)
+    r.side("17.x11", "17", owned.strip() == "0", f"GREEN, steps 22 to 24 done: the next account "
+           f"with number {number} owns {owned.strip()} entries under /private/var/folders")
+    m.sh("delete the next account", "sudo /usr/sbin/sysadminctl -deleteUser rehearsal-next2",
+         check=False)
+
+
 def removal(r: Runner) -> None:
     """Card 17, with every refusal tried before its working run."""
     c, m = r.ctx, r.machine
@@ -955,15 +1059,14 @@ def removal(r: Runner) -> None:
     r.block("17.10")
     r.block("17.12")
     # M3: the allow-list, red then green
-    m.start_background(c.present, ["/bin/sleep", "600"])
-    r.block("17.13", label="17.13 (control: a program that is not an Apple helper must be "
-            "named)", primary=False,
-            spec=Spec((has(r"^LOOK sleep$"), lacks(r"nothing besides")), ("admin",)))
-    m.sh("end the control program", f"sudo pkill -KILL -u {c.present} sleep", check=False)
+    process_controls(r, "17", "17.13")
     m.sh("what still runs as the present account", f"/usr/bin/pgrep -l -u {c.present}",
          check=False)
     r.block("17.13")
     # H3: the final sweep, red then green
+    m.sh("a temporary folder the system made for the present account (programs of an account make "
+         "them): step 14 skips it and step 22 deals with it",
+         f"sudo mkdir -p {VAR_PLANTED}/T && sudo chown -R {c.present} {VAR_PLANTED}")
     m.sh("an item left in the present account's name outside its home (control)",
          f"sudo install -d -o {c.present} -m 755 /Users/Shared/left-behind")
     r.block("17.14", text=small_root(r.fixture.blocks["17.14"].text),
@@ -1022,6 +1125,7 @@ def removal(r: Runner) -> None:
     r.end_terminal("admin")
     r.block("17.20")
     r.block("17.21")
+    clean_var_folders(r)
     for step in ("18.1", "18.2", "18.3", "18.4", "18.5", "18.6", "18.7", "18.8"):
         r.not_rehearsable(step)
 
