@@ -144,7 +144,7 @@ class EndToEnd(cli.Cli):
         self.assertEqual(code, 1)
 
     def test_the_owner_id_input_reaches_the_tool(self) -> None:
-        files =[{"filename": "a.py", "status": "modified", "additions": 1, "deletions": 0,
+        files = [{"filename": "a.py", "status": "modified", "additions": 1, "deletions": 0,
                   "patch": cli.MARKER_PATCH}]
         with self.api(files=files, reviews=[cli.approval(1, cli.OWNER_USER)]) as api:
             self.assertEqual(self.run_job(api, "no-inline-markers")[0], 0)

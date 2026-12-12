@@ -149,6 +149,21 @@ class NoInlineMarkers(Cli):
                                      event={"action": "submitted", "pull_request": {"number": NUMBER}})
         self.assertEqual(code, 0, out)
 
+    def test_a_second_page_of_reviews_is_read(self) -> None:
+        filler = [approval(n, {"login": "x%d" % n, "id": 1000 + n, "type": "User"}, "COMMENTED")
+                  for n in range(1, 101)]
+        with self.api(files=self.files(), reviews=filler) as api:
+            api.routes[PULL + "/reviews?per_page=100&page=2"] = [approval(500, OWNER_USER)]
+            code, out = self.run_cli(api, "no-inline-markers")
+        self.assertEqual(code, 0, out)
+
+    def test_an_unreadable_review_list_is_refused_with_exit_two(self) -> None:
+        with self.api(files=self.files()) as api:
+            api.routes[PULL + "/reviews?per_page=100&page=1"] = (500, {"message": "boom"})
+            code, out = self.run_cli(api, "no-inline-markers")
+        self.assertEqual(code, 2)
+        self.assertIn("REFUSED", out)
+
     def test_an_added_marker_fails_and_names_the_line(self) -> None:
         with self.api(files=self.files()) as api:
             code, out = self.run_cli(api, "no-inline-markers")
