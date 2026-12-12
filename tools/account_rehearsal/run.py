@@ -901,9 +901,11 @@ def process_controls(r: Runner, card: str, bid: str) -> None:
     scratch = "/Users/Shared/scratch-prog"
     m.sh("a small program built in a scratch folder (a control: a program from outside the "
          "system folders)",
-         f"sudo install -d -m 755 {scratch} && printf '%s\\n' '#include <unistd.h>' "
+         f"sudo install -d -m 755 {scratch} && printf '%s\\n' 'unsigned int sleep(unsigned int);' "
          "'int main(void) { for (;;) sleep(600); }' | sudo "
-         f"/Library/Developer/CommandLineTools/usr/bin/clang -x c - -o {scratch}/scratchprog && "
+         "/Library/Developer/CommandLineTools/usr/bin/clang -x c - -isysroot "
+         "/Library/Developer/CommandLineTools/SDKs/MacOSX.sdk "
+         f"-o {scratch}/scratchprog && "
          f"sudo chmod 755 {scratch}/scratchprog")
     m.start_background(c.present, [f"{scratch}/scratchprog", "600"])
     m.start_background(c.present, ["/bin/zsh", "-f", "-c", "/bin/sleep 600; true"])
