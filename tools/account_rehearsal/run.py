@@ -836,7 +836,7 @@ FIND_ERRORS = r"^find errors: \d+ expected \(a file removed while it ran\), 0 ot
 
 def sudo_k(text: str) -> str:
     """The block run after the shell forgets its sudo password (so a wrong answer is refused)."""
-    return "/usr/bin/sudo -k\n" + text
+    return "/usr/bin/sudo -k; " + text
 
 
 def with_find_error(text: str) -> str:
@@ -985,7 +985,7 @@ def hand_over(r: Runner) -> None:
     r.block("14.7", text=sudo_k(small7), primary=False, label="14.7 (control: sudo is refused, so the "
             "search is not taken for 0)", spec=Spec((stopped(), has(r"^STOP: the search did not run cleanly"),
                                                      lacks(r"^\s*\d+ TOTAL$")), WRONG, None, big))
-    _, failed = m.sh("what step 7 left in its file", f"cat {LEFT}", check=False)
+    _, failed = m.sh("what step 7 left in its file", f"sudo cat {LEFT}", check=False)
     r.side("14.x7", "14", failed.strip() == "SEARCH FAILED",
            f"after the refused search the saved file says {failed.strip()!r}")
     r.block("14.12", label="14.12 (control: refuses to record after a search that failed)",
@@ -1006,8 +1006,12 @@ def hand_over(r: Runner) -> None:
          f"sudo cat {home(a)}/Documents/chown-errors-card-14.txt", check=False)
     m.sh("an item of the present account inside a Containers folder, which the sweeps skip",
          f"sudo mkdir -p /Users/Shared/Library/Containers/app && sudo touch "
-         f"/Users/Shared/Library/Containers/app/data && sudo chown -R {p} /Users/Shared/Library")
+         f"/Users/Shared/Library/Containers/app/data && sudo chown -R {p} /Users/Shared/Library/Containers")
     seconds_green = timed(r, "14.7", lambda: r.block("14.7"))
+    m.sh("what the same tests find under /private/var (the first entries)",
+         f"sudo find /private/var -xdev -path /private/var/folders -prune -o \\( -user $(id -u {p}) -o "
+         f"\\( -user $(id -u {a}) \\( -perm -002 -o -perm -020 \\) ! -type l \\) \\) -ls 2>/dev/null | head -30",
+         check=False)
     small_pruned = small7.replace("/System/Volumes/Data/Users/*", "/Users/*")
     r.block("14.7", text=small_pruned, primary=False,
             label="14.7 (control, small tree: the planted item inside a Containers folder is skipped)",
@@ -1074,7 +1078,7 @@ def hand_over(r: Runner) -> None:
     r.block("14.6", primary=False, label="14.6 (again after the go-back)")
     r.block("14.7", text=small_root(r.fixture.blocks["14.7"].text), primary=False,
             label="14.7 (again after the go-back, small tree)",
-            spec=Spec((rc0(), exact(r"^\s*0 TOTAL$")), ("admin",), None, big))
+            spec=Spec((rc0(), has(FIND_ERRORS), has(r"^\s*0 TOTAL$"), nlines(2)), ("admin",), None, big))
     r.block("14.12", primary=False, label="14.12 (again after the go-back)")
 
 
