@@ -1330,6 +1330,39 @@ at 120 characters, and any character outside letters, digits, space and `_ . / :
 `?`. A name that itself reads as a secret is replaced by its number in the output. The scan that
 withholds is unchanged and the caps are the same.
 
+#### Which task changed
+
+A host that would change (`kind=drift`) adds lines to the job log, after its `host N: kind=drift`
+line, so a drift can be read through the API from the log and not only from the signed-in job summary:
+
+```text
+host 3: changed tasks: 1 task(s) with 1 changed result(s)
+host 3: changed task: role=host_baseline; task=[Install the unattended upgrades package]; source=ansible/roles/host_baseline/tasks/main.yml:2; results=1
+```
+
+`.github/actions/ssh-check-hosts/changed_tasks.py` builds them. It finds the tasks that have a
+`changed:` result under their `TASK [role : name]` header in the host's cleaned output, then reads the
+role's `tasks/*.yml` from the caller's repository at the commit being checked (the contents API, with
+the job's own `github.token`, at most five roles and 40 files each, in two minutes), and prints the
+role, the name and the file and line that the repository itself holds. It never prints:
+
+- the name the host rendered (a template can carry an address or a host name), a loop item, a diff
+  line, a path built from a variable, or anything a module returned. They are read only to count and
+  to look a name up;
+- a source name that reads as a secret to the scan above (only its file and line);
+- a role directory the repository does not list.
+
+A rendered name is matched to the fixed source names of its role first; if none equals it, to the
+source names with a template whose fixed text fits it, and each template is shown as `...`. A task that
+no source name matches, or that fits more than three, is `unnamed task in role X`; one that is in no
+role is `unnamed task outside any role`. At most 10 task rows are printed, and a last line says how
+many were not listed.
+
+It fails closed: no `TASK` header in the output, a source that cannot be read, a wrong argument or an
+exception prints `host N: changed tasks: not read (K changed result(s) counted)` and nothing else. Its
+failure is ignored by the step, so the verdict, the exit code, the approval digest and the job
+summary are those of a run without it. It adds no job summary text.
+
 #### What a red run means, and how to clear it
 
 The job summary names what each host answered, as `host 1`, `host 2` in the order
@@ -1989,6 +2022,7 @@ job loads the host check"), and it takes the secrets as inputs.
 | `only-hosts` | empty | One line of host names, separated by spaces, that picks the hosts `apply-hosts` holds: only the named hosts that are clean or would change (the playbook name, `alpha` for `ansible/playbooks/alpha.yml`). A host that would change and is not named is held back and listed in `unnamed-changing-hosts`. Empty keeps every clean or changing host. Refused with `fail-on-changes`. See "Which hosts the apply covers, and what a run settled" under `ansible-gated-apply.yml`. |
 | `previous-task-record` | empty | The path of the task record of the caller's previous run. A host that fails on the task it names for that host is flagged as a repeat. Empty, missing or unreadable flags nothing and is never a failure. |
 | `task-record-name` | empty | The name of the run artifact that keeps this run's task record, for the next run to read. Empty keeps none. |
+| `roles-dir` | `ansible/roles` | The directory of the caller's repository that holds one directory per role. A host that would change gets log lines naming its changed tasks (see "Which task changed"). Empty turns the naming off and leaves the count. |
 
 | Output | Meaning |
 | --- | --- |

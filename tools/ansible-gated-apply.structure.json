@@ -101,6 +101,11 @@
         "description": "With push-hosts, the value of github.event.repository.private, passed as it is. A bundle carries the whole history of the repository to the host, so only the exact value false is accepted: an empty or any other value refuses.",
         "required": false
       },
+      "roles-dir": {
+        "default": "ansible/roles",
+        "description": "The directory of the caller's repository, as a path from its root, that holds one directory per role. A host that would change gets log lines naming the tasks that changed, each by its role and the name and file:line the repository itself holds at sha, read through the GitHub API with the job's own token. The rendered name a host printed is never shown. Empty turns the naming off and leaves the count.",
+        "required": false
+      },
       "sha": {
         "description": "The commit to ask about, 40 lowercase hex digits.",
         "required": true
@@ -246,18 +251,21 @@
             "DRY_RUN": "${{ inputs.dry-run }}",
             "ENVIRONMENT": "${{ inputs.environment }}",
             "FAIL_ON_CHANGES": "${{ inputs.fail-on-changes }}",
+            "GH_TOKEN": "${{ github.token }}",
             "HOST_KEYS": "${{ inputs.host-check-keys }}",
             "JUMP2_HOST": "${{ inputs.jump2-host }}",
             "JUMP_HOST": "${{ inputs.jump-host }}",
             "ONLY_HOSTS": "${{ inputs.only-hosts }}",
             "PREVIOUS_TASK_RECORD": "${{ inputs.previous-task-record }}",
+            "REPO": "${{ github.repository }}",
+            "ROLES_DIR": "${{ inputs.roles-dir }}",
             "SHA": "${{ inputs.sha }}",
             "SKIP_FAILED_HOSTS": "${{ inputs.skip-failed-hosts }}",
             "SSH_KEY": "${{ inputs.check-key }}"
           },
           "id": "report",
           "name": "Judge the answers, scan the diff and write the result",
-          "run-sha256": "0efcf95ab34a334a5d312d22b6c1705ee147c25f74250609cf4a6db019803df0",
+          "run-sha256": "179d5007f9b2b264966787484314275b8ebe7b550ec41dc8ab1f5a9e4bfb1465",
           "shell": "bash"
         },
         {
