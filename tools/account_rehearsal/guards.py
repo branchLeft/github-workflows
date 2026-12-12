@@ -20,7 +20,7 @@ from model import Block, Fixture
 
 REF = re.compile(r"\$\{?([A-Z][A-Z0-9_]*)")
 ASSIGN = re.compile(r"(?:^|[;&|{(]\s*|\s)([A-Z][A-Z0-9_]*)=")
-SAFE = {"HOME", "PATH", "USER", "PWD", "TMP", "TERM", "SHELL"}
+SAFE = {"HOME", "PATH", "USER", "PWD", "TMP", "TERM", "SHELL", "SECONDS"}
 OLD = {"OLD_USER", "OLD_UID"}
 READ = re.compile(r"^(?:[^\n]*; )?read -rs? [A-Z_]+")
 # Shell function bodies in the first read block mention the names they test.

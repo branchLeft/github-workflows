@@ -59,10 +59,12 @@ NOT_REHEARSABLE = {
     "16.2": "GitHub job log page in a browser",
     "16.5": "GitHub Settings page in a browser", "16.6": "GitHub pull request page in a browser",
     "17.11": "read-and-acknowledge text only",
+    "17.25": "System Settings switches (Full Disk Access and App Management)",
+    "14.13": "read-and-acknowledge text only",
     "17.19": "a restart and the FileVault unlock",
-    "18.1": "provider console", "18.2": "provider console", "18.3": "provider console",
-    "18.4": "provider console", "18.5": "provider console", "18.6": "provider console",
-    "18.7": "Claude Console in a browser", "18.8": "provider console",
+    "18.2": "provider console", "18.3": "provider console", "18.4": "provider console",
+    "18.5": "provider console", "18.6": "provider console", "18.7": "provider console",
+    "18.8": "Claude Console in a browser", "18.9": "provider console",
     "19.1": "Proton Pass entry in a browser", "19.2": "Proton Pass web page in a browser",
     "19.7": "a later sitting that is a different card",
 
@@ -828,12 +830,77 @@ def small_root(text: str) -> str:
                         "find /Applications /Library/Frameworks /Users/Shared -xdev")
 
 
+WRONG = ("wrong", "wrong", "wrong")
+FIND_ERRORS = r"^find errors: \d+ expected \(a file removed while it ran\), 0 other$"
+
+
+def sudo_k(text: str) -> str:
+    """The block run after the shell forgets its sudo password (so a wrong answer is refused)."""
+    return "/usr/bin/sudo -k\n" + text
+
+
+def with_find_error(text: str) -> str:
+    """The same block with one extra test that makes find itself fail (an illegal mode)."""
+    for old in (" -exec /usr/bin/stat", ' -print 2>"$E"'):
+        if old in text:
+            return text.replace(old, " -perm junk" + old, 1)
+    raise SystemExit("no place to make find fail in this block")
+
+
+def with_vanished_path(text: str) -> str:
+    """The same block with one more start path that does not exist (a file removed while it ran)."""
+    return text.replace("/Users/Shared -xdev", "/Users/Shared /Users/Shared/zz-gone-xyz -xdev", 1)
+
+
+def sweep_controls(r: Runner, bid: str, small: str, label: str, gone_ok: Spec, timeout: float) -> None:
+    """Steps whose search can fail: sudo refused and a find that errors both stop, a find that only
+    lost a file is allowed and said."""
+    stop = Spec((stopped(), has(r"^STOP: the search did not (run|finish) cleanly"),
+                 lacks(r"^\s*\d+ TOTAL$")), WRONG, None, timeout)
+    r.block(bid, text=sudo_k(small), primary=False, spec=stop,
+            label=f"{label} (control: sudo is refused, so the search is not taken for 0)")
+    r.block(bid, text=with_find_error(small), primary=False,
+            spec=Spec((stopped(), has(r"^find errors: 0 expected .*, [1-9]\d* other$"),
+                       lacks(r"^\s*\d+ TOTAL$")), ("admin",), None, timeout),
+            label=f"{label} (control: find itself fails, so the search is not taken for 0)")
+    r.block(bid, text=with_vanished_path(small), primary=False, spec=gone_ok,
+            label=f"{label} (control: a file removed while it ran is allowed and said)")
+
+
 def timed(r: Runner, ident: str, fn: Callable[[], object]) -> float:
     start = time.monotonic()
     fn()
     seconds = time.monotonic() - start
     print(f"[{ident}] took {seconds:.0f} s", flush=True)
     return seconds
+
+
+def ends_with_window(r: Runner) -> None:
+    """A whole-disk search must not outlive its window: Ctrl-C ends it, and closing the window does."""
+    c, m = r.ctx, r.machine
+    pattern = "find /System/Volumes/Data -xde[v]"
+    # Ctrl-C: the harness sends it when the time limit passes
+    out = r.terminal("admin").run(r.fixture.blocks["14.7"].text, answers=(c.pw["admin"],),
+                                  timeout=8.0)
+    time.sleep(3)
+    _, left = m.sh("what is still searching after Ctrl-C", f"pgrep -fl '{pattern}' || echo none",
+                   check=False)
+    r.side("14.x8", "14", out.timed_out and left.strip() == "none",
+           f"after Ctrl-C no search is left running: timed out={out.timed_out}, {left.strip()!r}")
+    # closing the window: a search started by sudo from a fresh shell, the shell then closed
+    term = fresh_terminal(r, "admin")
+    term._send(f"print -r -- {shlex.quote(c.pw['admin'])} | /usr/bin/sudo -S -p '' "
+               "/usr/bin/find /System/Volumes/Data -xdev -name zz-no-such-name-xyz")
+    time.sleep(8)
+    _, running = m.sh("the search runs before the window is closed", f"pgrep -fl '{pattern}' | wc -l",
+                      check=False)
+    term.close()
+    time.sleep(8)
+    _, after = m.sh("what is still searching after the window was closed",
+                    f"pgrep -fl '{pattern}' || echo none", check=False)
+    r.side("14.x9", "14", running.strip() not in ("", "0") and after.strip() == "none",
+           f"closing the window ends the search: {running.strip()} process lines while it ran, "
+           f"afterwards {after.strip()!r}")
 
 
 def hand_over(r: Runner) -> None:
@@ -861,6 +928,18 @@ def hand_over(r: Runner) -> None:
         "sudo find /System/Volumes/Data -xdev 2>/dev/null | wc -l > /private/tmp/entries.txt",
         check=False, timeout=2400.0))
     _, entries = m.sh("the count", "cat /private/tmp/entries.txt", check=False)
+    # M1, red: a failed sudo or a failed find is never taken for a saved list (small trees)
+    small4 = small_root(r.fixture.blocks["14.4"].text)
+    GONE_FILE = f"{home(a)}/Documents/ownership-before-card-14.gz"
+    sweep_controls(r, "14.4", small4, "14.4", Spec(
+        (rc0(), has(FIND_ERRORS.replace("\\d+ expected", "1 expected")), has(r"^saved$")),
+        ("admin",), None, big), big)
+    m.sh("the saved list is absent after the refused runs", f"sudo ls {GONE_FILE} 2>&1; true",
+         check=False)
+    # the vanished-path control saves a small list; take it away so step 5 is shown the failure
+    m.sh("remove the small list the last control saved", f"sudo rm -f {GONE_FILE}")
+    r.block("14.5", label="14.5 (control: there is no saved list)", primary=False,
+            spec=Spec((stopped(), has(r"^STOP: the saved list is missing or empty")), ()))
     # step 4: the first whole-disk search
     seconds_save = timed(r, "14.4", lambda: r.block("14.4"))
     _, listed = m.sh("the saved list: its first lines and the count",
@@ -875,9 +954,17 @@ def hand_over(r: Runner) -> None:
     m.sh("make one file the present account owns immutable, as a refused change inside an app "
          "(control)", "sudo chflags uchg /Applications/Ollama.app/Contents/MacOS/ollama")
     seconds_hand = timed(r, "14.6", lambda: r.block(
-        "14.6", label="14.6 (control: one change is refused, so the error count is above 0)",
+        "14.6", text=r.fixture.blocks["14.6"].text.replace("go-w", "o-w"),
+        label="14.6 (control: one change is refused, so the error count is above 0; and only "
+        "`o-w` is taken off, as the old card did)",
         primary=False, spec=Spec((rc0(), has(r"^handed over; error lines: [1-9]\d*$")),
                                  ("admin",), None, big)))
+    red_modes = stat_items(r, "modes after a hand-over that takes off only o-w")
+    group_w = [p for p, (_, mode) in red_modes.items() if mode[5:6] == "w"]
+    r.side("14.x6", "14", True, "RED, the old `o-w` only: group write stays on "
+           f"{group_w!r} (homebrew's folders are writable by the `admin` group, which the present "
+           "account stays in until card 17)" if group_w else "no planted item had group write on "
+           "this machine, so the `o-w` red is not shown here", note=not group_w)
     _, errs = m.sh("what the error file holds",
                    f"sudo cat {home(a)}/Documents/chown-errors-card-14.txt", check=False)
     r.side("14.x1", "14", "Operation not permitted" in errs,
@@ -893,12 +980,44 @@ def hand_over(r: Runner) -> None:
                    f"sudo ls {MARKS}/card-14-done 2>&1", check=False)
     r.side("14.x2", "14", "No such file" in mark, f"no card-14-done mark after a non-zero "
            f"search: {mark!r}")
+    small7 = small_root(r.fixture.blocks["14.7"].text)
+    LEFT = f"{home(a)}/Documents/left-after-card-14.txt"
+    r.block("14.7", text=sudo_k(small7), primary=False, label="14.7 (control: sudo is refused, so the "
+            "search is not taken for 0)", spec=Spec((stopped(), has(r"^STOP: the search did not run cleanly"),
+                                                     lacks(r"^\s*\d+ TOTAL$")), WRONG, None, big))
+    _, failed = m.sh("what step 7 left in its file", f"cat {LEFT}", check=False)
+    r.side("14.x7", "14", failed.strip() == "SEARCH FAILED",
+           f"after the refused search the saved file says {failed.strip()!r}")
+    r.block("14.12", label="14.12 (control: refuses to record after a search that failed)",
+            primary=False, spec=Spec((stopped(),), ("admin",)))
+    r.block("14.7", text=with_find_error(small7), primary=False,
+            label="14.7 (control: find itself fails, so the search is not taken for 0)",
+            spec=Spec((stopped(), has(r"^find errors: 0 expected .*, [1-9]\d* other$"),
+                       lacks(r"^\s*\d+ TOTAL$")), ("admin",), None, big))
+    r.block("14.7", text=with_vanished_path(small7), primary=False,
+            label="14.7 (control: a file removed while it ran is allowed and said)",
+            spec=Spec((rc0(), has(r"^find errors: 1 expected .*, 0 other$"), call(nonzero_total)),
+                      ("admin",), None, big))
+    ends_with_window(r)
     m.sh("take the immutable flag off (what step 1's permissions do on the owner's Mac)",
          "sudo chflags nouchg /Applications/Ollama.app/Contents/MacOS/ollama")
     r.block("14.6")
     m.sh("what the error file holds after the working run",
          f"sudo cat {home(a)}/Documents/chown-errors-card-14.txt", check=False)
+    m.sh("an item of the present account inside a Containers folder, which the sweeps skip",
+         f"sudo mkdir -p /Users/Shared/Library/Containers/app && sudo touch "
+         f"/Users/Shared/Library/Containers/app/data && sudo chown -R {p} /Users/Shared/Library")
     seconds_green = timed(r, "14.7", lambda: r.block("14.7"))
+    small_pruned = small7.replace("/System/Volumes/Data/Users/*", "/Users/*")
+    r.block("14.7", text=small_pruned, primary=False,
+            label="14.7 (control, small tree: the planted item inside a Containers folder is skipped)",
+            spec=Spec((rc0(), has(FIND_ERRORS), has(r"^\s*0 TOTAL$")), ("admin",), None, big))
+    unpruned = small7.replace(' -o -path "/System/Volumes/Data/Users/*/Library/Containers" -o -path '
+                              '"/System/Volumes/Data/Users/*/Library/Group Containers"', "")
+    r.block("14.7", text=unpruned, primary=False,
+            label="14.7 (control: the Containers folders are not skipped, so the planted item is found)",
+            spec=Spec((call(nonzero_total),), ("admin",), None, big))
+    m.sh("take the planted Containers item away", "sudo rm -rf /Users/Shared/Library")
     trap_file = f"{home(a)}/Documents/trap-target.txt"
     _, owners = m.sh("the link targets outside the six, and the links themselves",
                      f"sudo stat -f '%Su:%Sg %N' {trap_file} /Users/Shared/trap-dir "
@@ -912,14 +1031,23 @@ def hand_over(r: Runner) -> None:
            f"point at (the targets keep their group): {owners!r}")
     after = stat_items(r, "owners and modes of what card 14 handed over")
     bad = [f"{path}: {after.get(path)!r}" for path in OLD_ITEMS
-           if path not in after or after[path][0] != f"{a}:admin" or after[path][1][8:9] == "w"]
+           if path not in after or after[path][0] != f"{a}:admin" or after[path][1][8:9] == "w"
+           or after[path][1][5:6] == "w"]
     r.side("14.x4", "14", not bad, "the extra apps, the framework folder, the shared folder, "
            "the loose file and Xcode all belong to the new admin account, group admin, and none "
-           f"is writable by everyone: {bad!r}")
+           f"is writable by the group or by everyone: {bad!r}")
     r.block("14.8")
     r.block("14.9")
     r.block("14.10")
     run_codesign(r, "14.11")
+    saved_list = f"{home(a)}/Documents/ownership-before-card-14.gz"
+    m.sh("keep the saved list", f"sudo cp {saved_list} {saved_list}.keep")
+    m.sh("an empty saved list (control)", f": | gzip -c > {saved_list}", user=a)
+    r.block("14.5", label="14.5 (control: the saved list is empty)", primary=False,
+            spec=Spec((stopped(), has(r"^STOP: the saved list is missing or empty")), ()))
+    r.block("14.12", label="14.12 (control: refuses to record while the saved list is empty)",
+            primary=False, spec=Spec((stopped(),), ("admin",)))
+    m.sh("put the saved list back", f"sudo cp {saved_list}.keep {saved_list} && sudo rm {saved_list}.keep")
     r.block("14.12")
     # the check for items anyone can write can fail too (small tree)
     m.sh("make one item the new admin account owns writable by everyone (control)",
@@ -996,6 +1124,7 @@ def probe_token_delete(r: Runner) -> None:
 
 
 VAR_PLANTED = "/private/var/folders/zz/rehearsal17hash"
+VAR_OPEN = "/private/var/folders/zz/rehearsal17open"
 
 
 def process_controls(r: Runner, card: str, bid: str) -> None:
@@ -1085,15 +1214,43 @@ def clean_var_folders(r: Runner) -> None:
              "next account inherited it", note=forced)
     m.sh("delete the next account", "sudo /usr/sbin/sysadminctl -deleteUser rehearsal-next",
          check=False)
+    # a folder another account can write into: listed as LOOK, not entered, not removed
+    m.sh("a folder of the old number that anyone can write into, with a file inside (control)",
+         f"sudo mkdir -p {VAR_OPEN} && sudo touch {VAR_OPEN}/inner && "
+         f"sudo chown -R {number} {VAR_OPEN} && sudo chmod 777 {VAR_OPEN}")
     # GREEN: steps 22 to 24
-    listed = r.block("17.22")
+    listed = r.block("17.22", spec=Spec((rc0(), has(r"^/private/var/folders/zz/rehearsal17hash$"),
+                                         has(rf"^LOOK {VAR_OPEN}$"),
+                                         has(r"^[1-9]\d* entries owned by the old number$"),
+                                         has(r"^1 of them are LOOK ")), ("admin",)),
+                         label="17.22 (the open folder is listed as LOOK)")
     removed = r.block("17.23")
+    _, left_open = m.sh("the open folder and its file are still there",
+                        f"sudo ls -ld {VAR_OPEN} {VAR_OPEN}/inner", check=False)
+    r.side("17.x12", "17", VAR_OPEN in left_open and f"{VAR_OPEN}/inner" in left_open
+           and "No such" not in left_open,
+           f"step 23 left the folder another account can write into, and what is in it: {left_open!r}")
+    r.block("17.24", label="17.24 (control: the open folder is still there, so the total is not 0)",
+            primary=False, spec=Spec((rc0(), has(FIND_ERRORS), call(nonzero_total)), ("admin",)))
+    m.sh("read the LOOK line and remove the open folder by hand, as the card says to",
+         f"sudo rm -rf {VAR_OPEN}")
+    text24 = r.fixture.blocks["17.24"].text
+    r.block("17.24", text=sudo_k(text24.replace("X=\"$(/usr/bin/mktemp)\"; /usr/bin/sudo /usr/bin/find",
+                                                "X=\"$(/usr/bin/mktemp)\"; /usr/bin/sudo -k; "
+                                                "/usr/bin/sudo /usr/bin/find")),
+            primary=False, label="17.24 (control: sudo is refused, so the search is not taken for 0)",
+            spec=Spec((stopped(), has(r"^STOP: the search did not finish cleanly"),
+                       lacks(r"^\d+ TOTAL$")), ("admin", "wrong", "wrong", "wrong"), None, 300.0))
+    r.block("17.24", text=with_find_error(text24), primary=False,
+            label="17.24 (control: find itself fails, so the search is not taken for 0)",
+            spec=Spec((stopped(), has(r"^find errors: 0 expected .*, [1-9]\d* other$"),
+                       lacks(r"^\d+ TOTAL$")), ("admin",)))
     r.block("17.24")
     n1 = re.search(r"^(\d+) entries owned by the old number$", listed.out, re.MULTILINE)
     n2 = re.search(r"^removing (\d+) entries$", removed.out, re.MULTILINE)
-    r.side("17.x10", "17", bool(n1 and n2 and n1.group(1) == n2.group(1)),
-           f"step 23 removed the number of entries step 22 listed: {n1 and n1.group(1)}, "
-           f"{n2 and n2.group(1)}")
+    r.side("17.x10", "17", bool(n1 and n2 and int(n1.group(1)) - 1 == int(n2.group(1))),
+           f"step 23 removed the number of entries step 22 listed less the one LOOK folder: "
+           f"{n1 and n1.group(1)}, {n2 and n2.group(1)}")
     m.add_account("rehearsal-next2", "next two", "scratch2", admin=False)
     if uid_of("rehearsal-next2") != number:
         m.sh("give the next account the freed number",
@@ -1119,6 +1276,9 @@ def removal(r: Runner) -> None:
          "sw_vers -productVersion; sysadminctl -help 2>&1 | grep -n -i 'deleteUser\\|adminPassword'",
          check=False)
     m.plant_repos()
+    m.sh("a link to a folder, and a leftover agents' working copy folder (controls)",
+         "ln -sf /etc $HOME/linkdir && mkdir -p $HOME/.worktrees/leftover "
+         "$HOME/Library/Containers/app/repo/.git $HOME/other/repo/.git", user=c.present)
     m.sh("a hidden file and a link in the folder to copy, to count",
          "print -r -- hidden > $HOME/Documents/.hidden-note && ln -sf /etc/hosts "
          "$HOME/Documents/link-to-hosts", user=c.present)
@@ -1145,9 +1305,37 @@ def removal(r: Runner) -> None:
                        has(r"^LOOK  .*/code/dirty uncommitted$"),
                        has(r"^LOOK  .*/code/unpushed unpushed\("),
                        has(r"^LOOK  .*/code/stash stash$"),
-                       has(r"^LOOK  .*/workspace unpushed\(")), ()))
+                       has(r"^LOOK  .*/workspace unpushed\("), has(r"^left in \.worktrees: 1$"), has(r"^searched in the home: .*code"),
+                       lacks(r"Containers|other/repo|git-failed")), ()))
+    text4 = r.fixture.blocks["17.4"].text
+    r.block("17.4", text=text4.replace('"$SECONDS" -gt 600', '"$SECONDS" -gt -1'), primary=False,
+            label="17.4 (control: the time limit stops it and says so)",
+            spec=Spec((has(r"^LOOK  stopped after 600 seconds, 0 repositories checked"),
+                       has(r"^checked 0 repositories$")), ()))
+    r.block("17.4", text=text4.replace("$((n % 20))", "$((n % 2))"), primary=False,
+            label="17.4 (control: a progress line)",
+            spec=Spec((has(r"^\.\.\. 2 repositories checked, \d+ s$"),), ()))
+    # the agents' own check, run as the present account, says what the card says
+    script = Path(__file__).with_name("agent_repo_check.py")
+    m.sh("put the agents' check where the present account can read it",
+         f"sudo install -m 755 {shlex.quote(str(script))} /Users/Shared/agent_repo_check.py")
+    rc_s, out_s = m.sh("the agents' own check, as the present account (before the repositories "
+                       "are put right)", "/usr/bin/python3 /Users/Shared/agent_repo_check.py --folders workspace code",
+                       user=c.present, check=False)
+    s_lines = sorted(ln for ln in out_s.splitlines() if re.match(r"^(OK|LOOK)  ", ln))
+    r.side("17.x13", "17", rc_s == 1 and any(ln.startswith("LOOK  ") for ln in s_lines)
+           and "left in .worktrees: 1" in out_s and len(s_lines) == 5,
+           f"RED, the agents' check finds the work only the present account holds: {s_lines!r}")
+    m.sh("remove the leftover working copy folder", "rmdir $HOME/.worktrees/leftover $HOME/.worktrees",
+         user=c.present)
     m.heal_repos()
     r.block("17.4")
+    rc_g, out_g = m.sh("the agents' own check after the repositories are put right",
+                       "/usr/bin/python3 /Users/Shared/agent_repo_check.py --folders workspace code", user=c.present,
+                       check=False)
+    r.side("17.x14", "17", rc_g == 0 and "left in .worktrees: 0" in out_g
+           and "LOOK lines: 0" in out_g and "checked 5 repositories" in out_g,
+           f"GREEN, the agents' check prints no LOOK and nothing left: {out_g.splitlines()[-3:]!r}")
     r.block("17.5")
     r.block("17.6")
     # M2: an empty folder name, and names that are refused
@@ -1157,19 +1345,22 @@ def removal(r: Runner) -> None:
             spec=Spec((stopped(), has(r"STOP: FOLDER is empty")), ("admin",)))
     r.block("17.10", label="17.10 (control: nothing copied yet)", primary=False,
             spec=Spec((rc0(), exact(r"^folders copied: 0$")), (), None, 300.0))
-    for bad in (".ssh", "Library", "workspace", "a/b"):
+    for bad in (".ssh", "Library", "library", "LIBRARY", "workspace", "WORKSPACE", "a/b", "-x",
+                "linkdir", "no-such-folder"):
         r.block("17.7", typed=bad, primary=False, label=f"17.7 (control: the name {bad!r})",
                 spec=Spec((rc0(), empty()), (), bad))
         r.block("17.8", primary=False, label=f"17.8 (control: refuses {bad!r})",
-                spec=Spec((has(r"^refused: "), lacks(r"^copied")), ("admin",)))
+                spec=Spec((has(r"^refused"), lacks(r"^copied")), ("admin",)))
     r.block("17.7")
     r.block("17.8")
     r.block("17.9")
     _, listing = m.sh("what arrived in the new admin's Documents",
                       f"sudo ls -lRA {home(c.admin)}/Documents", check=False)
     r.side("17.x1", "17", "notes.txt" in listing and ".hidden-note" in listing and
-           "link-to-hosts" in listing, f"the copied folder holds: {listing!r}")
+           "link-to-hosts" in listing and "linkdir" not in listing
+           and "ibrary" not in listing, f"the copied folder holds: {listing!r}")
     r.block("17.10")
+    r.not_rehearsable("17.11")
     r.block("17.12")
     # M3: the allow-list, red then green
     process_controls(r, "17", "17.13")
@@ -1185,6 +1376,10 @@ def removal(r: Runner) -> None:
     r.block("17.14", text=small_root(r.fixture.blocks["17.14"].text),
             label="17.14 (control, small tree: something is still in the present account's name)",
             primary=False, spec=Spec((call(nonzero_total),), ("admin",), None, 2400.0))
+    small14 = small_root(r.fixture.blocks["17.14"].text)
+    sweep_controls(r, "17.14", small14, "17.14", Spec(
+        (rc0(), has(r"^find errors: 1 expected .*, 0 other$"), call(nonzero_total)), ("admin",), None,
+        2400.0), 2400.0)
     m.sh("remove the control item", "sudo rmdir /Users/Shared/left-behind")
     seconds_final = timed(r, "17.14", lambda: r.block("17.14"))
     r.side("17.t1", "17", True, f"TIMING on the runner: step 14's whole-disk search took "
@@ -1205,6 +1400,15 @@ def removal(r: Runner) -> None:
     _, still = m.sh("the account is still there after the refusals",
                     f"dscl . -read /Users/{c.present} UniqueID", check=False)
     r.side("17.x2", "17", "UniqueID" in still, f"after the refusals the account exists: {still!r}")
+    gate_stop = Spec((stopped(), has(r"^STOP: card 16 is not recorded, or the present account still "
+                                     r"exists")), ("admin",))
+    r.block("18.1", primary=False, spec=gate_stop,
+            label="18.1 (control: card 17 has not run: nothing is saved and the account exists)")
+    m.sh("pretend card 17 saved the number of an account that still exists",
+         f"sudo sh -c 'umask 077; echo {c.expect['present_uid']} > {MARKS}/old-account-number'")
+    r.block("18.1", primary=False, spec=gate_stop,
+            label="18.1 (control: the saved number belongs to an account that still exists)")
+    m.sh("take the pretend number away", f"sudo rm -f {MARKS}/old-account-number")
     # H2, green: a real secure token if the runner allows it, the card's own tests replaced if not
     granted = try_secure_token(r)
     if granted:
@@ -1239,7 +1443,14 @@ def removal(r: Runner) -> None:
     r.block("17.20")
     r.block("17.21")
     clean_var_folders(r)
-    for step in ("18.1", "18.2", "18.3", "18.4", "18.5", "18.6", "18.7", "18.8"):
+    hide_marker(r, "card-16-done", lambda: r.block(
+        "18.1", primary=False, spec=gate_stop,
+        label="18.1 (control: card 16 is not recorded, though the account is gone)"))
+    hide_marker(r, "old-account-number", lambda: r.block(
+        "18.1", primary=False, spec=gate_stop,
+        label="18.1 (control: no saved number, so card 17 is not shown to have run)"))
+    r.block("18.1")
+    for step in ("18.2", "18.3", "18.4", "18.5", "18.6", "18.7", "18.8", "18.9"):
         r.not_rehearsable(step)
 
 
@@ -1327,6 +1538,7 @@ def new_ctx() -> Ctx:
     names = {"present": "rehearsal-present", "admin": "rehearsal-admin", "agent": "rehearsal-agent"}
     pw = {k: make_password() for k in ("present", "admin", "agent", "pp", "scratch1", "scratch2")}
     pw["token"] = make_password(29)
+    pw["wrong"] = make_password()
     pw["runner"] = make_password()
     xcode = "/Applications/Xcode.app"
     return Ctx(present=names["present"], admin=names["admin"], agent=names["agent"],

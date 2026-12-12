@@ -332,11 +332,12 @@ def add_cards_14_to_17(add: Callable[..., None], c: Ctx) -> None:
     n = re.escape(c.admin)
     add("14.2", rc0(), empty(), typed="OLD_USER+OLD_UID+AGENT_USER")
     add("14.3", rc0(), exact(r"^cards 12 and 13 are recorded as done$"))
-    add("14.4", rc0(), exact(r"^-rw\S+\s+\d+\s+\S+\s+\S+\s+[1-9]\d*\s+.*ownership-before-card-14\.gz$"),
+    add("14.4", rc0(), exact(r"^-rw\S+\s+\d+\s+\S+\s+\S+\s+[1-9]\d*\s+.*ownership-before-card-14\.gz$",
+                             r"^find errors: \d+ expected \(a file removed while it ran\), 0 other$", r"^saved$"),
         answers=admin, timeout=2400.0)
     add("14.5", call(lambda o, cc: summary_has(o, cc, *HANDOVER_FOLDERS)), answers=())
     add("14.6", rc0(), exact(r"^handed over; error lines: 0$"), answers=admin, timeout=2400.0)
-    add("14.7", rc0(), exact(r"^\s*0 TOTAL$"), answers=admin, timeout=2400.0)
+    add("14.7", rc0(), exact(r"^find errors: \d+ expected \(a file removed while it ran\), 0 other$", r"^\s*0 TOTAL$"), answers=admin, timeout=2400.0)
     add("14.8", rc0(), nlines(6), lacks(r"^WRITABLE"), has(r"^refused   /Applications/Xcode\.app/Contents$"),
         answers=admin)
     add("14.9", rc0(), exact(rf"^{n}:admin$", rf"^{n}:admin$", r"^Homebrew is yours to write$",
@@ -375,7 +376,7 @@ def add_cards_14_to_17(add: Callable[..., None], c: Ctx) -> None:
                     "the stand-in new admin account was made by script and holds no secure token "
                     "and no disk-unlock entry, so it prints the card's failing answer `1 0 0`"),
         answers=admin)
-    add("17.4", rc0(), has(r"^checked 5 repositories$"), lacks(r"^LOOK"),
+    add("17.4", rc0(), has(r"^checked 5 repositories$"), has(r"^left in \.worktrees: 0$"), lacks(r"^LOOK"),
         call(lambda o, cc: None if len([ln for ln in o.lines if ln.startswith("OK  ")]) == 5
              else f"{len([ln for ln in o.lines if ln.startswith('OK  ')])} OK lines, card: one per "
                   "repository, 5"))
@@ -388,11 +389,12 @@ def add_cards_14_to_17(add: Callable[..., None], c: Ctx) -> None:
         has(r"^folders copied: 1$"), timeout=300.0)
     add("17.12", exact(r"^256 SHA256:\S+ rehearsal-present-dummy \(ED25519\)$"), answers=admin)
     add("17.13", rc0(), exact(r"^nothing besides system helpers$"), answers=admin)
-    add("17.14", rc0(), exact(r"^\s*0 TOTAL$"), answers=admin, timeout=2400.0)
+    add("17.14", rc0(), exact(r"^find errors: \d+ expected \(a file removed while it ran\), 0 other$", r"^\s*0 TOTAL$"), answers=admin, timeout=2400.0)
     add("17.15", rc0(), empty(), typed="CONFIRM")
     add("17.16", exact(r"^same name$"))
     add("17.17", rc0(), has(r"^account deleted$"), answers=("admin", "admin"), timeout=300.0)
     add("17.18", call(accounts_after_removal), answers=admin)
+    add("18.1", rc0(), exact(r"^card 17 is done: the present account is gone$"), answers=admin)
     add("17.20", rc0(), empty(), typed="AGENT_USER")
     add("17.21", rc0(),
         alt(has(r"^agent account is logged in$"), has(r"^STOP: the agent account is not logged in$"),
@@ -400,9 +402,9 @@ def add_cards_14_to_17(add: Callable[..., None], c: Ctx) -> None:
             "its STOP line, which is the card's answer for a logged-out agent account"),
         has(r"^ghrunner +Running"), call(outer_only), answers=admin)
     add("17.22", rc0(), has(r"^/private/var/folders/zz/rehearsal17hash$"),
-        has(r"^[1-9]\d* entries owned by the old number$"), answers=admin)
+        has(r"^[1-9]\d* entries owned by the old number$"), has(r"^0 of them are LOOK"), answers=admin)
     add("17.23", rc0(), has(r"^removing [1-9]\d* entries$"), has(r"^removed$"), answers=admin)
-    add("17.24", rc0(), exact(r"^0 TOTAL$"), answers=admin)
+    add("17.24", rc0(), exact(r"^find errors: \d+ expected \(a file removed while it ran\), 0 other$", r"^0 TOTAL$"), answers=admin)
 
 
 def present_uid_check(o: Outcome, c: Ctx) -> str | None:
