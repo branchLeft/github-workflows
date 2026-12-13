@@ -132,6 +132,10 @@ def selftest(fixture: Fixture) -> list[str]:
     sabotaged = Block(target.id, target.card, target.step, target.tag, target.kind, target.inline,
                       text, target.good)
     found = guard_problems(sabotaged)
+    with_read = Block(target.id, target.card, target.step, target.tag, target.kind, target.inline,
+                      target.text + "\nread -r STRAY\n", target.good)
+    if not read_problems(Fixture(blocks={target.id: with_read}, **{k: v for k, v in vars(fixture).items() if k != "blocks"})):
+        return ["the check did not notice a read added to N3.2"]
     unwrapped = Block(target.id, target.card, target.step, target.tag, target.kind, target.inline,
                       target.text.replace("(\n", "", 1), target.good)
     if not subshell_problems(Fixture(blocks={target.id: unwrapped}, **{k: v for k, v in vars(fixture).items() if k != "blocks"})):
@@ -158,12 +162,32 @@ def main(argv: list[str]) -> int:
     problems += wording_problems(fixture)
     problems += program_problems(fixture)
     problems += subshell_problems(fixture)
+    problems += read_problems(fixture)
     red = selftest(fixture)
     for line in problems + red:
         print(line)
     print(f"{len(fixture.blocks)} blocks, {len(problems)} problems, selftest "
           f"{'red as it must be' if not red else 'FAILED'}")
     return 1 if (problems or red) else 0
+
+
+READ_CMD = re.compile(r"(?:^|[;&|(\s{])read(?=\s)")
+ALLOWED_READ = {"N2.2": "read -rs RUNNER_TOKEN"}
+
+
+def read_problems(fixture: Fixture) -> list[str]:
+    """A read in a block takes the next lines of the block itself as its input, as in the owner's Terminal.
+
+    Only card N2's hidden read of the runner token is allowed; every other read is refused, because
+    the rehearsal and the owner's Terminal both feed it the wrong text.
+    """
+    out: list[str] = []
+    for block in fixture.blocks.values():
+        bare = QUOTED.sub("''", block.text)
+        for line in bare.splitlines():
+            if READ_CMD.search(line) and not line.strip().startswith(ALLOWED_READ.get(block.id, "\0")):
+                out.append(f"[{block.id}] a read outside card N2's hidden read: {line.strip()[:80]}")
+    return out
 
 
 if __name__ == "__main__":
