@@ -26,6 +26,11 @@ class ApiError(Exception):
     """A read that failed or answered something this tool cannot read. Never a pass."""
 
 
+class PlanHasNoRulesError(ApiError):
+    """GitHub's answer for a private repository on a plan without branch rules: a 403 whose
+    message says the plan must be upgraded. It means no rules exist, not that they are unknown."""
+
+
 class RateLimitError(ApiError):
     """GitHub kept answering that a limit was hit after the bounded retries."""
 
@@ -158,6 +163,7 @@ class Config:
     owner_ids: frozenset[int]
     deploy_workflows: dict[str, tuple[str, ...]] = field(default_factory=dict)
     gated_environments: dict[str, tuple[str, ...]] = field(default_factory=dict)
+    run_lookback_hours: float = 240.0
 
 
 @dataclass(frozen=True)
@@ -183,6 +189,7 @@ class Fetched:
     now: datetime
     since: datetime
     branch: str = ""
+    private: bool | None = None
     head: str = ""
     feed: list[Entry] = field(default_factory=list)
     feed_ok: bool = False
@@ -214,5 +221,6 @@ class RepoReport:
     pull_requests: int = 0
     checks_not_required: int = 0
     deployments: int = 0
+    owner_acts: int = 0
     notes: list[str] = field(default_factory=list)
     exceptions: list[Exc] = field(default_factory=list)

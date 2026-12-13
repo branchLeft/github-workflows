@@ -61,6 +61,16 @@ on:
         type: string
         required: false
         default: '334340710'
+      run-lookback-hours:
+        description: >-
+          How far back to list a deploy workflow's runs, in hours, measured from
+          the start of the window. A run is read on each night it was last updated
+          inside the window, so a run held at its gate for days is read the night
+          it is approved. At least window-hours, at most 2160. Empty by default: the
+          larger of 240 hours and window-hours.
+        type: string
+        required: false
+        default: ''
       owner-logins:
         description: >-
           Owner accounts, separated by commas. An approval by one counts, and an
@@ -219,6 +229,7 @@ jobs:
           GH_TOKEN: ${{ secrets.ledger_token || github.token }}
           REPOS: ${{ inputs.repos || github.repository }}
           WINDOW_HOURS: ${{ inputs.window-hours }}
+          RUN_LOOKBACK_HOURS: ${{ inputs.run-lookback-hours }}
           ALLOWED_MERGERS: ${{ inputs.allowed-mergers }}
           ALLOWED_MERGER_IDS: ${{ inputs.allowed-merger-ids }}
           REVIEWER_LOGIN: ${{ inputs.reviewer-bot-login }}
@@ -232,6 +243,7 @@ jobs:
           python3 "$GITHUB_WORKSPACE/.gw/tools/ledger.py" audit \
             --repos "$REPOS" \
             --window-hours "$WINDOW_HOURS" \
+            --run-lookback-hours "$RUN_LOOKBACK_HOURS" \
             --allowed-mergers "$ALLOWED_MERGERS" \
             --allowed-merger-ids "$ALLOWED_MERGER_IDS" \
             --reviewer-login "$REVIEWER_LOGIN" \

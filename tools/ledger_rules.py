@@ -80,6 +80,12 @@ def merger_allowed(who: Actor | None, cfg: Config) -> bool:
     return mergers or identity_allowed(who, cfg.owners, cfg.owner_ids)
 
 
+def is_owner_act(who: Actor | None, cfg: Config) -> bool:
+    """An act of an owner, by login and numeric id. Without owner ids a login alone is not proof,
+    so nothing is the owner's own act then."""
+    return bool(cfg.owner_ids) and identity_allowed(who, cfg.owners, cfg.owner_ids)
+
+
 def is_reviewer_bot(who: Actor, cfg: Config) -> bool:
     return who.type == "Bot" and who.login == cfg.reviewer_login and who.id == cfg.reviewer_id
 
@@ -109,6 +115,22 @@ def has_approval(reviews: list[object], head: str, merged: datetime, cfg: Config
         )
         for state, commit, who in latest.values()
     )
+
+
+def last_approval(reviews: list[object], merged: datetime) -> str:
+    """The latest approval of any head given no later than the merge, in words for a note. Its
+    head is shown, so an approval of an earlier head is visible as one."""
+    given = [
+        (sent, maybe(r, "commit_id", str))
+        for r in reviews
+        if at(r, "state", str) == "APPROVED"
+        and (sent := moment(r, "submitted_at")) is not None
+        and sent <= merged
+    ]
+    if not given:
+        return "No approval was given before the merge."
+    sent, commit = max(given, key=lambda g: g[0])
+    return f"The last approval given before the merge was at {short(commit or 'unknown')} at {stamp(sent)}."
 
 
 # --- one repository ----------------------------------------------------------------------
@@ -141,13 +163,39 @@ class Judge:
         except ApiError as error:
             self.lose(f"{what}: {error}", subject)
 
+    def owner_note(self, text: str) -> None:
+        """An act of the owner's own account: a note, counted on the summary's first line."""
+        self.report.notes.append(text)
+        self.report.owner_acts += 1
+
+    def merge_note(
+        self,
+        p: object,
+        reviews: list[object],
+        merger: Actor | None,
+        n: int,
+        head: str,
+        merged: datetime,
+    ) -> str:
+        """The owner's merge without another approval, with what GitHub holds of it: the title,
+        the author, the merged head and the last approval given before the merge."""
+        title = clean(maybe(p, "title", str) or "untitled", 120)
+        author = maybe(p, "user.login", str) or "unknown"
+        link = f"https://github.com/{self.repo}/pull/{n}"
+        return (
+            f"{link} {name(merger)}: merged by the owner without another approval. "
+            f'PR #{n} "{title}" by {author}, merged head {short(head)}. '
+            f"{last_approval(reviews, merged)}"
+        )
+
     def push(self, e: Entry) -> None:
         commits, f = self.f.compared.get(e.id), self.f
-        text = f"Direct push to {f.branch} by {name(e.actor)}: {short(e.before)}..{short(e.after)}, no pull request."
+        span = f"{short(e.before)}..{short(e.after)}"
+        evidence = ""
         if commits is None:
-            text += " The commits could not be listed."
+            evidence = " The commits could not be listed."
         elif not commits:
-            text += " No new commits (the branch moved to an existing commit)."
+            evidence = " No new commits (the branch moved to an existing commit)."
         else:
             shas = [short(at(c, "sha", str)) for c in commits]
 
@@ -158,9 +206,23 @@ class Judge:
 
             more = f" and {len(shas) - SHOWN} more" if len(shas) > SHOWN else ""
             verified = sum(1 for c in commits if maybe(c, "commit.verification.verified", bool))
-            text += f" {len(shas)} commit(s): {', '.join(shas[:SHOWN])}{more}; authors {who_of('author')}; "
-            text += f"committers {who_of('committer')}; {verified} of {len(shas)} verified."
-        self.record(Kind.NO_PR, text)
+            evidence = (
+                f" {len(shas)} commit(s): {', '.join(shas[:SHOWN])}{more}; "
+                f"authors {who_of('author')}; committers {who_of('committer')}; "
+                f"{verified} of {len(shas)} verified."
+            )
+        text = f"Direct push to {f.branch} by {name(e.actor)}: {span}, no pull request.{evidence}"
+        verified_all = commits is not None and all(
+            maybe(c, "commit.verification.verified", bool) for c in commits
+        )
+        if is_owner_act(e.actor, self.cfg) and verified_all:
+            link = f"https://github.com/{f.repo}/commit/{e.after}"
+            self.owner_note(
+                f"{link} {name(e.actor)}: pushed by the owner with no pull request "
+                f"({span} on {f.branch}).{evidence}"
+            )
+        else:
+            self.record(Kind.NO_PR, text)
 
     def entry(self, e: Entry) -> None:
         """One feed entry. A merge's pull requests are noted for judging."""
@@ -235,7 +297,10 @@ class Judge:
             )
         if not has_approval(pd.reviews, head, merged, self.cfg):
             text = f"PR #{n} was merged at head {short(head)} with no approval by the reviewer or an owner at that head, given before the merge."
-            self.record(Kind.UNAPPROVED, text)
+            if is_owner_act(merger, self.cfg):
+                self.owner_note(self.merge_note(p, pd.reviews, merger, n, head, merged))
+            else:
+                self.record(Kind.UNAPPROVED, text)
         if red:
             more = f" and {len(red) - SHOWN} more" if len(red) > SHOWN else ""
             shown = ", ".join(clean(r, 60) for r in red[:SHOWN])

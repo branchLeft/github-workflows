@@ -14,7 +14,7 @@ from collections.abc import Callable
 from email.message import Message
 from typing import Protocol
 
-from ledger_model import RateLimitError, maybe, unreadable
+from ledger_model import PlanHasNoRulesError, RateLimitError, maybe, unreadable
 
 API = "https://api.github.com"
 LINK_NEXT_RE = re.compile(r'<([^>]+)>\s*;\s*rel="next"')
@@ -58,6 +58,25 @@ def is_rate_limit(code: int, headers: Message) -> bool:
     return code == 429 or (code == 403 and spent)
 
 
+NO_RULES_PLAN = "Upgrade to GitHub Pro or make this repository public to enable this feature."
+
+
+def _body(error: urllib.error.HTTPError) -> str:
+    try:
+        return error.read().decode("utf-8", "replace")
+    except OSError:
+        return ""
+
+
+def _is_no_rules_plan(body: str) -> bool:
+    """The exact message GitHub gives a plan with no branch rules, and no other answer."""
+    try:
+        decoded: object = json.loads(body)
+    except ValueError:
+        return False
+    return isinstance(decoded, dict) and decoded.get("message") == NO_RULES_PLAN
+
+
 class HttpApi:
     """GitHub REST, read only. Any failure is an ApiError, a redirect included, and the token
     is neither printed nor sent to any URL outside the base. A rate limit is waited out as
@@ -94,6 +113,7 @@ class HttpApi:
                         response.headers.get("Link", "")
                     )
             except urllib.error.HTTPError as error:
+                body = _body(error)
                 error.close()
                 if is_rate_limit(error.code, error.headers):
                     if waits >= RATE_RETRIES:
@@ -102,6 +122,9 @@ class HttpApi:
                     waits += 1
                     self._sleep(backoff_seconds(error.headers))
                     continue
+                if error.code == 403 and _is_no_rules_plan(body):
+                    msg = f"{label} answered HTTP 403: {NO_RULES_PLAN}"
+                    raise PlanHasNoRulesError(msg)
                 retry, failure = error.code >= 500, f"{label} answered HTTP {error.code}"
             except ValueError:
                 retry, failure = False, f"{label} answered something that is not JSON"
@@ -119,13 +142,21 @@ class HttpApi:
         """Every item of a paginated list. `key` names the list inside an object answer
         (for example `check_runs`); without it the answer itself is the list."""
         url, items, where = self._base + path, [], path.split("?", 1)[0]
+        total: int | None = None
         for _ in range(MAX_PAGES):
             parsed, link = self._request(url)
+            if key is not None and total is None:
+                total = maybe(parsed, "total_count", int)
             page = parsed if key is None else maybe(parsed, key, list)
             if not isinstance(page, list):
                 unreadable(f"{where} answered a shape this tool cannot read")
             items += page
             if (match := LINK_NEXT_RE.search(link)) is None:
+                if total is not None and total > len(items):
+                    unreadable(
+                        f"{where} counts {total} items but lists only {len(items)}: GitHub "
+                        "caps a filtered search at 1,000 results, so a longer one is not read"
+                    )
                 return items
             url = match.group(1)
         unreadable(f"{where} has more pages than this tool will read")
