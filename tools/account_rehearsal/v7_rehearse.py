@@ -186,7 +186,6 @@ def setup(r: Runner) -> str:
          PLANT_OUTSIDE, user=OLD)
     m.sh("plant a socket in the old home, as Docker or an agent's tool leaves one (its listener stops before the delete)",
          SOCKET_PLANT, user=OLD)
-    c.pw["blank"] = ""
     write_root_file(m, "the accounts file, as the cutover writes it", ACCOUNTS, accounts_text(uid))
     boot = boot_epoch(m)
     # The cutover ran at boot-7200 and the old account was stopped at boot-3600; the Mac has
@@ -211,7 +210,7 @@ def key_rows(r: Runner) -> None:
     """Card L1: the new key (its name is fixed), the passphrase guard, the test login, the go-back."""
     # The empty passphrase: the step must refuse, and the key it made must be removed again.
     r.block("L1.2", spec=Spec(checks=(stopped(), has("had no passphrase and was removed")),
-                              answers=("blank", "blank"), timeout=120.0),
+                              answers=("", ""), timeout=120.0),
             label="L1.2 an empty passphrase (the key is removed again)")
     file_state(r, "L1.2.blank.key", "L1", KEY_PATH, "absent", user=ADMIN)
     r.block("L1.2", spec=Spec(checks=(rc0(), has("SHA256:"), has("key made")),

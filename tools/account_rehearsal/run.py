@@ -179,7 +179,9 @@ class Runner:
         if use.typed is not None or typed is not None:
             name = typed or use.typed or ""
             value = "\n".join(self.ctx.values.get(part, part) for part in name.split("+"))
-        answers = tuple(self.ctx.pw[a] for a in use.answers)
+        # "" types an empty line (a blank passphrase); it is never stored in ctx.pw, because every
+        # value there is a secret the log scrubs, and an empty secret would scrub every character.
+        answers = tuple("" if a == "" else self.ctx.pw[a] for a in use.answers)
         ident = label or bid
         print(f"\n=== [{ident}] card {block.card} step {block.step}, as {which} ===", flush=True)
         print(f"block text:\n{body}", flush=True)
