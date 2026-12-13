@@ -585,7 +585,7 @@ def delete_rows(r: Runner) -> None:
                     f"PASS cutover stopped={now - 3600} boot={now - 7200} probes=29\n")
     m.sh("a marker in the agent account's home, to check it is untouched",
          f"sudo /bin/sh -c 'echo keep > {MARKER}'")
-    row(Spec(checks=(rc0(), has(r"^DONE delete: the old account is gone$")), timeout=900.0),
+    row(Spec(checks=(rc0(), has(r"^DONE delete: the old account and its home are gone$")), timeout=900.0),
         label="R2.2 delete, run for real (" + (", ".join(needed) or "no reading stood in") + " stood in)")
     if r.rows[-1].verdict != "PASS":
         r.ctx.values["DELETED"] = "no"
