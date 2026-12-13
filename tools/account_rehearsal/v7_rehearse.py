@@ -147,8 +147,10 @@ def setup(r: Runner) -> str:
          PLANT_OUTSIDE, user=OLD)
     write_root_file(m, "the accounts file, as the cutover writes it", ACCOUNTS, accounts_text(uid))
     boot = boot_epoch(m)
+    # The cutover ran at boot-7200 and the old account was stopped at boot-3600; the Mac has
+    # restarted since (boot). The delete must pass on this later restart.
     write_root_file(m, "the cutover result, as the cutover writes it", CUTOVER,
-                    f"PASS cutover stopped={boot - 3600} boot={boot} probes=29\n")
+                    f"PASS cutover stopped={boot - 3600} boot={boot - 7200} probes=29\n")
     m.sh("lock the old account the way the cutover does: no shell, not an administrator",
          f"sudo /usr/bin/dscl . -create /Users/{OLD} UserShell /usr/bin/false && "
          f"sudo /usr/sbin/dseditgroup -o edit -d {OLD} -t user admin")
@@ -279,10 +281,8 @@ def delete_rows(r: Runner) -> None:
         ("cutover result is missing", None, "cutover result is missing"),
         ("cutover says it did not pass", f"FAIL cutover stopped={boot - 3600} boot={boot} probes=28",
          "did not record a pass"),
-        ("the Mac restarted before the stop", f"PASS cutover stopped={boot + 10} boot={boot} probes=29",
-         "has not restarted"),
-        ("the cutover result is out of date", f"PASS cutover stopped={boot - 3600} boot={boot - 100} probes=29",
-         "has not restarted"),
+        ("no restart since the stop", f"PASS cutover stopped={boot + 10} boot={boot} probes=29",
+         "has not started since"),
     )
     for label, text, pattern in cutover_cases:
         try:
@@ -342,9 +342,14 @@ def delete_rows(r: Runner) -> None:
     finally:
         m.sh("take the old account out of administration again",
              f"sudo /usr/sbin/dseditgroup -o edit -d {OLD} -t user admin", check=False)
-    # The good case: the delete, then the proof that the record and the home are gone.
+    # The good case, on a later restart: the cutover recorded an earlier start-up, the Mac has
+    # started since the old account was stopped, and the delete passes.
+    now = boot_epoch(m)
+    write_root_file(m, "cutover result: the Mac restarted after the stop", CUTOVER,
+                    f"PASS cutover stopped={now - 3600} boot={now - 7200} probes=29\n")
     r.block("R2.3", spec=Spec(checks=(rc0(), has(r"^DONE delete: the old account is gone$")),
-                              typed="CONFIRM", timeout=900.0), label="R2.3 delete")
+                              typed="CONFIRM", timeout=900.0),
+            label="R2.3 delete after a later restart (must pass)")
     _, gone = m.sh("is the old account gone",
                    f"dscl . -read /Users/{OLD} UniqueID >/dev/null 2>&1 && echo record-there || echo record-gone; "
                    f"test -e /Users/{OLD} && echo home-there || echo home-gone", check=False)
