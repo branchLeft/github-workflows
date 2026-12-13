@@ -255,7 +255,8 @@ ls -la "$HOME" "$HOME/Library/Keychains"
         # listening after the process that started it (one step of the workflow) has gone.
         argv = ["sudo", "-n", "-H", "-u", user, "/usr/bin/env", "-i", f"HOME={home(user)}",
                 f"PATH={SAFE_PATH}", "/bin/sh", "-c",
-                f"/usr/bin/tail -f /dev/null | {STANDIN_BIN}/{binary} -k -l 127.0.0.1 {port}"]
+                f"/usr/bin/tail -f /dev/null | {STANDIN_BIN}/{binary} -k -l 127.0.0.1 {port} "
+                f"2>/private/tmp/rehearsal-listen-{port}.log"]
         proc = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                                 stderr=subprocess.DEVNULL, start_new_session=True)
         self.background.append(proc)
@@ -409,8 +410,8 @@ for app in Slack Zoom; do
   echo $app | sudo tee /Applications/$app.app/Contents/MacOS/$app >/dev/null
   sudo chown -R -h {p}:staff /Applications/$app.app
 done
-sudo chmod -R g+w /Applications/Xcode.app
-sudo chmod o+w /Applications/Ollama.app/Contents/MacOS/ollama
+sudo chmod -R go-w /Applications/Xcode.app /Applications/Xcode_*.app
+sudo chmod o-w /Applications/Ollama.app/Contents/MacOS/ollama
 sudo mkdir -p /Library/Frameworks/Rehearsal.framework/Versions/A
 echo framework | sudo tee /Library/Frameworks/Rehearsal.framework/Versions/A/Rehearsal >/dev/null
 sudo ln -s A /Library/Frameworks/Rehearsal.framework/Versions/Current

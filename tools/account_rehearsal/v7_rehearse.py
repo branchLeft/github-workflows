@@ -701,7 +701,17 @@ def proof_section(r: Runner) -> None:
     def listen_port() -> None:
         r.machine.standin_binaries()
         r.machine.listen(agent, "redis-server", 5432)
-        time.sleep(2)
+        # Wait until the stand-in listens; if it never does, show its own error text, not a silent pass.
+        for _ in range(30):
+            _, found = r.machine.sh("the stand-in listener on 5432 (case set-up)",
+                                    "sudo /usr/sbin/lsof -nP -iTCP:5432 -sTCP:LISTEN", check=False, show=False)
+            if "LISTEN" in found:
+                return
+            time.sleep(1)
+        _, err = r.machine.sh("the stand-in listener's own error text (case set-up)",
+                              "cat /private/tmp/rehearsal-listen-5432.log 2>&1; sudo ps -axo user,command | grep -i redis-server",
+                              check=False)
+        raise SystemExit(f"the stand-in listener on 5432 did not start: {err.strip()[:400]}")
 
     proof_case(r, "a service port listens (5432, of the agent account)", listener_stop(5432),
                listen_port,
