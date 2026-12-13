@@ -368,6 +368,40 @@ Good: no error. Delete the Proton Pass entry too.
 ---
 
 
+## Card 6a: close every session in the present account (before card 7)
+
+**Accounts on this page:** the *present account* is the macOS account you used until now (an administrator, where agents have run); the *new admin account* is your fresh administrator account, where you work from now on; the *agent account* is the standard account Claude runs in. Copy each command block and paste it into Terminal. The clipboard holds one thing at a time, so at every password prompt go in this order: paste the command and press Return; only when the prompt is showing, copy the password from its Proton Pass entry, paste it and press Return (type it by hand if the paste is refused). A value you supply is typed into a `read` line first; nothing here runs a file from a repository.
+**Ask:** Make sure every session in the present account has handed over and is closed, before anything is copied or ended.
+**Why yours:** Card 9 kills what is still running, and after card 17 nothing in the present account can be fetched.
+**Changes:** Nothing on disk.
+**Irreversible:** nothing here. After card 9 step 5, unsaved work in any session is gone, and no transcript moves.
+**Where:** the new admin account, Desk and Chrome; step 5 briefly in the present account.
+**Passwords on this card:** step 0 and step 7's second command take `macos / owner-admin-account / login-password`, field `Password`.
+
+0. [new admin account] Do card 7 step 0, then card 7 step 1 (it reads the present account's name and number).
+1. [new admin account, Desk] Read the lead's "ready to close" card. It must show: every open pull request and who continues it; `.worktrees: 0` and no sub-agent running; the handover commit hash; the bundle made after that commit; every scheduled task and every `~/.claude` or `~/.config/branchleft` item the agents want in the agent account, by name; and the line "transcripts will not move and cannot be resumed".
+   Good: all five on the card. Anything missing: reply, do not go on.
+2. [new admin account, Chrome] Open the handover branch from the card.
+   Good: its last commit is today's and has the card's hash.
+3. [new admin account] Run card 17 step 4's command, then card 17 step 5's command. Both only read. The first lists every repository in the present account's home, and the second lists what in `~/branchLeft` is in no repository.
+   Good: no `LOOK` line, `left in .worktrees: 0`, and every name printed by card 17 step 5 is one you have decided is disposable (or you have replied on the Desk to keep it). A `LOOK` line: tell the lead on the Desk, let it push or discard from its session, and repeat.
+4. [new admin account, Desk] Answer "close". Wait for the lead's "closed" card.
+5. [present account, then new admin account] Click the person icon, choose the present account. Quit Claude (Command-Q) and every Terminal. Open nothing else. Switch back.
+   Good: no Dock dots in the present account.
+6. [new admin account] List what still runs there. Good: `end of list`, possibly after `postgres`, `redis`, `ollama` or `limactl` lines: card 9 stops those, so they may stay. Any `claude`, `node`, `python`, `docker` or `Terminal` line means a session is still running: quit it and run again.
+   ```
+   old_ok && { /bin/ps -U "$OLD_USER" -o pid=,etime=,comm= | /usr/bin/grep -Ei 'claude|node|python|ollama|limactl|docker|postgres|redis|Terminal|/zsh|/bash'; echo "end of list"; }
+   ```
+7. [new admin account] Check the bundle is newer than the handover commit.
+   ```
+   old_ok && { OH="$(/usr/bin/dscl . -read "/Users/$OLD_USER" NFSHomeDirectory | /usr/bin/awk '{print $2}')"; cd /Users/Shared && /usr/bin/sudo -u "$OLD_USER" /usr/bin/stat -f '%Sm  %z bytes' -t '%Y-%m-%d %H:%M' "$OH/workspace-move.bundle"; }
+   ```
+   Good: a time later than step 2's commit time, and a size above 0.
+
+**Verify:** steps 3, 6 and 7. **Go back:** none. Reopen Claude in the present account before card 9 to continue. If anything ran after this card, repeat from step 1.
+
+---
+
 ## Card 7: give the agent account its starting set
 
 **Accounts on this page:** the *present account* is the macOS account you used until now (an administrator, where agents have run); the *new admin account* is your fresh administrator account, where you work from now on; the *agent account* is the standard account Claude runs in. Copy each command block and paste it into Terminal. The clipboard holds one thing at a time, so at every password prompt go in this order: paste the command and press Return; only when the prompt is showing, copy the password from its Proton Pass entry, paste it and press Return (type it by hand if the paste is refused). A value you supply is typed into a `read` line first; nothing here runs a file from a repository.
@@ -457,7 +491,7 @@ need AH K_NEW && { /usr/bin/sudo /usr/bin/stat -f '%Su %Sp %N' "$AH/.config/bran
 Good: five lines, each starting with the agent account's name; the two keys `-rw-------`.
 **Go back** (removes the copies only; the present account's files are untouched; any password as in step 4):
 ```
-need AH && { /usr/bin/sudo /bin/rm -rf "$AH/.config/branchleft" "$AH/branchLeft" "$AH/workspace-move.bundle" "$AH/.claude"; }
+agent_ok && need AH && [ "$AH" = "/Users/$AGENT_USER" ] && { /usr/bin/sudo /bin/rm -rf "$AH/.config/branchleft" "$AH/branchLeft" "$AH/workspace-move.bundle" "$AH/.claude"; }
 ```
 Irreversible only for the copies; the originals stay in the present account.
 
@@ -494,7 +528,7 @@ Irreversible only for the copies; the originals stay in the present account.
    Good: four lines, the last beginning with the agent account's name, then `parsed OK`. If the last line still begins with the present account's name: STOP. The installed rule is not in the form the wrapper runbook wrote; change nothing.
 4. [new admin account] Install it and check the whole sudo configuration. If it asks for a password: `macos / owner-admin-account / login-password`, field `Password`.
    ```
-   /usr/bin/sudo /bin/sh -c 'install -o root -g wheel -m 440 "$1" /etc/sudoers.d/branchleft-runbook && /usr/sbin/visudo -c' sh "$TMP"
+   /usr/bin/sudo /bin/sh -c '/usr/sbin/visudo -c -f "$1" && /usr/bin/install -o root -g wheel -m 440 "$1" /etc/sudoers.d/branchleft-runbook && /usr/sbin/visudo -c' sh "$TMP"
    ```
    Good: `parsed OK` for every file. On any error, remove the file at once with `/usr/bin/sudo /bin/rm /etc/sudoers.d/branchleft-runbook`: sudo keeps working, and the wrapper then works for nobody until this card is run again.
 5. [new admin account] Check what each account may do. If it asks for a password (it may ask once for each command that uses `sudo`, unless you typed it in this window in the last few minutes): `macos / owner-admin-account / login-password`, field `Password`.
@@ -511,7 +545,7 @@ Irreversible only for the copies; the originals stay in the present account.
 **Verify:** steps 5 and 6.
 **Go back** (swaps the names back; any password as in step 3):
 ```
-old_ok && agent_ok && { TMP="$(/usr/bin/mktemp)" && /usr/bin/sudo /bin/cat /etc/sudoers.d/branchleft-runbook | /usr/bin/sed "s/^$AGENT_USER ALL = (_branchleftrunbook)/$OLD_USER ALL = (_branchleftrunbook)/" > "$TMP" && /usr/sbin/visudo -c -f "$TMP" && /usr/bin/sudo /bin/sh -c 'install -o root -g wheel -m 440 "$1" /etc/sudoers.d/branchleft-runbook && /usr/sbin/visudo -c' sh "$TMP"; }
+old_ok && agent_ok && { TMP="$(/usr/bin/mktemp)" && /usr/bin/sudo /bin/cat /etc/sudoers.d/branchleft-runbook | /usr/bin/sed "s/^$AGENT_USER ALL = (_branchleftrunbook)/$OLD_USER ALL = (_branchleftrunbook)/" > "$TMP" && /usr/sbin/visudo -c -f "$TMP" && /usr/bin/sudo /bin/sh -c '/usr/bin/install -o root -g wheel -m 440 "$1" /etc/sudoers.d/branchleft-runbook && /usr/sbin/visudo -c' sh "$TMP"; }
 ```
 
 ---
@@ -559,7 +593,7 @@ old_ok && agent_ok && { TMP="$(/usr/bin/mktemp)" && /usr/bin/sudo /bin/cat /etc/
    Good: the new admin account's short name.
 5. [new admin account] End every program of the present account. Irreversible for unsaved work there. If it asks for a password: `macos / owner-admin-account / login-password`, field `Password`.
    ```
-   old_ok && { /usr/bin/sudo /usr/bin/pkill -KILL -u "$OLD_USER"; /bin/sleep 3; /usr/bin/sudo /bin/ps -U "$OLD_USER" -o pid=,comm= | /usr/bin/awk '{ sub(/^ +/, ""); sub(/^[0-9]+ +/, ""); p = $0; n = p; sub(/.*\//, "", n); s = (p ~ /^\/(System|usr\/libexec|usr\/sbin|usr\/bin|sbin|bin|Library\/Apple)\//); if (n ~ /^(sh|bash|zsh|dash|ksh|csh|tcsh|fish|perl|ruby|osascript|node)$/ || n ~ /^(python|perl|ruby|node)/) s = 0; if (!s && !(p in seen)) { seen[p] = 1; print "LOOK " (n == "" ? "(no name)" : n) " " (p == "" ? "(no readable path)" : p); bad = 1 } } END { if (!bad) print "nothing besides system helpers" }'; /usr/bin/sudo /bin/sh -c 'mkdir -p /var/db/branchleft-cards && date +%s > /var/db/branchleft-cards/card-9-stopped'; }
+   if [ "$(/usr/bin/stat -f %Su /dev/console)" != "$(/usr/bin/id -un)" ]; then echo "STOP: the screen in front belongs to another account. Nothing was ended."; else old_ok && { /usr/bin/sudo /usr/bin/pkill -KILL -u "$OLD_USER"; /bin/sleep 3; /usr/bin/sudo /bin/ps -U "$OLD_USER" -o pid=,comm= | /usr/bin/awk '{ sub(/^ +/, ""); sub(/^[0-9]+ +/, ""); p = $0; n = p; sub(/.*\//, "", n); s = (p ~ /^\/(System|usr\/libexec|usr\/sbin|usr\/bin|sbin|bin|Library\/Apple)\//); if (n ~ /^(sh|bash|zsh|dash|ksh|csh|tcsh|fish|perl|ruby|osascript|node)$/ || n ~ /^(python|perl|ruby|node)/) s = 0; if (!s && !(p in seen)) { seen[p] = 1; print "LOOK " (n == "" ? "(no name)" : n) " " (p == "" ? "(no readable path)" : p); bad = 1 } } END { if (!bad) print "nothing besides system helpers" }'; /usr/bin/sudo /bin/sh -c '/bin/mkdir -p /var/db/branchleft-cards && /bin/date +%s > /var/db/branchleft-cards/card-9-stopped'; }; fi
    ```
    Good: `nothing besides system helpers`. A `LOOK` line gives a program's name and its full path: the present account still runs it, or it started itself again. Run this step again; if the line is still there, carry on to step 6 (the restart ends it) and reply on the card with the line. A system helper is a program that lives in an Apple system folder (`/System`, `/usr/libexec`, `/usr/sbin`, `/usr/bin`, `/sbin`, `/bin`, `/Library/Apple`); shells and scripting programs (`sh`, `bash`, `zsh`, `python`, `perl`, `ruby`, `osascript`, `node`) are always listed, wherever they live. The check sees where a program lives, not what it was told to do. The step also records the time, so card 17 can check the Mac restarted afterwards.
 6. [new admin account] Restart the Mac from the Apple menu. At the start-up login screen choose the **new admin account** and type its password (`macos / owner-admin-account / login-password`, field `Password`). Do not log in to the present account or the agent account.
@@ -588,17 +622,20 @@ old_ok && agent_ok && { TMP="$(/usr/bin/mktemp)" && /usr/bin/sudo /bin/cat /etc/
 **Why now, and why only now:** a program that is already running in an account can imitate a password dialog or record keys. In this account nothing but Apple's own programs has run so far: Claude is not signed in, the clone from card 7 has not been run, no agent session exists. So the admin password is typed here **once, before any agent runs here**, and **never again** (step 6). You accepted this on 8 Dec.
 **Irreversible:** nothing, except that Docker's set-up installs a system-wide helper that stays on the Mac if you later delete this account.
 **Where:** step 1 starts in the new admin account; the rest are in the agent account. Do not open Claude in this card.
-**Reading this card in the agent account:** nothing is signed in there, so the Desk cannot be opened in it. Before step 1, in the new admin account: open TextEdit, choose Format, then Make Plain Text; copy the command blocks of steps 2, 3 and 5 one at a time and paste each into the file under the one before, with a blank line between, before you copy the next; choose File, Save, press Shift-Command-G, type `/Users/Shared`, name the file `card-10-commands` and save. In the agent account open TextEdit, choose File, Open, press Shift-Command-G, type `/Users/Shared`, open `card-10-commands.txt` and copy each command from it into Terminal. The file holds only the commands printed on this card: no password, key or name of yours. If the agent account cannot open it: STOP and reply on the card. After step 6, in the new admin account, put the file in the Bin.
+**Reading this card in the agent account:** nothing is signed in there, so the Desk cannot be opened in it. Before step 1, in the new admin account: open TextEdit, choose Format, then Make Plain Text; copy the command blocks of steps 2, 3 and 5 one at a time and paste each into the file under the one before, with a blank line between, before you copy the next; choose File, Save, press Shift-Command-G, type `/Users/Shared`, name the file `card-10-commands` and save. In the agent account open TextEdit, choose File, Open, press Shift-Command-G, type `/Users/Shared`, open `card-10-commands.txt` and copy each command from it into Terminal. The file holds only the commands printed on this card: no password, key or name of yours. Right after saving it, in the new admin account, run `/usr/bin/shasum -a 256 /Users/Shared/card-10-commands.txt` and write the digest on the card; step 2 compares it. If the agent account cannot open it: STOP and reply on the card. After step 6, in the new admin account, put the file in the Bin.
 **Passwords on this card:** the agent account's login takes `macos / agent-account / login-password`, field `Password`. The one administrator entry in steps 4 and 5 takes the new admin account's short name and `macos / owner-admin-account / login-password`, field `Password`. Two entries look alike: the words that tell them apart are `owner-admin-account` (the new admin account's) and `agent-account` (the agent account's); a prompt in one account never takes the other's.
 **Before you start:** card 9 done: the Mac was restarted and you are in the new admin account. Cards 10 to 13 are already posted.
 
 1. [new admin account, then agent account] Click the person icon in the menu bar and choose the agent account. Type its password (`macos / agent-account / login-password`, field `Password`). In the setup screens choose "Set Up Later" for the Apple Account and decline Siri, Screen Time and analytics.
    Good: an empty desktop with no Apple Account signed in; iCloud and iCloud Keychain off.
-2. [agent account] Open Terminal. Check the account is plain and empty of agent programs.
+2. [agent account] Open Terminal. First check the commands file: its digest must be the one written down in the new admin account when the file was saved, and its owner must be the new admin account. Then check the account is plain and empty of agent programs.
    ```
-   /usr/bin/id -un; /usr/bin/id -Gn | /usr/bin/tr ' ' '\n' | /usr/bin/grep -cx admin; /usr/bin/pgrep -u "$(/usr/bin/id -u)" -il 'claude|node|python|docker' | /usr/bin/wc -l
+   /usr/bin/shasum -a 256 /Users/Shared/card-10-commands.txt; /usr/bin/stat -f '%Su' /Users/Shared/card-10-commands.txt
    ```
-   Good: the agent account's short name, `0`, `0`. The clone from card 7 sits in `branchLeft` and has not been run.
+   ```
+   /usr/bin/id -un; A="$(/usr/bin/id -Gn | /usr/bin/tr ' ' '\n' | /usr/bin/grep -cx admin)"; B="$(/usr/bin/pgrep -u "$(/usr/bin/id -u)" -il 'claude|node|python|docker' | /usr/bin/wc -l | /usr/bin/tr -d ' ')"; echo "admin: $A  agent programs: $B"; [ "$A" = 0 ] && [ "$B" = 0 ] || echo "STOP: the agent account is an administrator or runs an agent program. Do nothing else."; /bin/ps -U "$(/usr/bin/id -u)" -o comm= | /usr/bin/grep -vE '^/(System|usr/libexec|usr/sbin|usr/bin|sbin|bin)/'; echo "end of list"
+   ```
+   Good: the digest, then the new admin account's short name (the file's owner). Any other digest or owner: STOP, and run nothing from the file. Then the agent account's short name, `admin: 0  agent programs: 0`, and a list of programs that are not Apple system helpers: these start at this account's first login, such as vendors' update agents, so write each name on the card. Then `end of list`. A line naming `claude`, `node`, `python`, `docker`, `ollama`, `postgres` or `redis` is a STOP. The clone from card 7 sits in `branchLeft` and has not been run.
 3. [agent account] Check that the two apps you are about to authorise are exactly as their makers signed them, before any admin password is typed. The line checks the signature and that Docker Inc and Anthropic signed them.
    ```
    /usr/bin/codesign --verify --deep --strict -R='anchor apple generic and certificate leaf[subject.OU] = "9BNSXJN65R"' /Applications/Docker.app && /usr/bin/codesign --verify --deep --strict -R='anchor apple generic and certificate leaf[subject.OU] = "Q6L2SF6YDW"' /Applications/Claude.app && echo "both apps are as their makers signed them"
@@ -691,7 +728,7 @@ old_ok && agent_ok && { TMP="$(/usr/bin/mktemp)" && /usr/bin/sudo /bin/cat /etc/
    Good: three paths, no `No such file`. (The present account's five targets were checked in card 5 step 7; its files have not been touched since.)
 7. [agent account] Run the probes. This is the green.
    ```
-   old_ok && { PU="$OLD_USER"; export PH NH PU; /bin/zsh -f /usr/local/libexec/branchleft-probes.zsh; }
+   old_ok && need NH PH && { PU="$OLD_USER"; export PH NH PU; /bin/zsh -f /usr/local/libexec/branchleft-probes.zsh; }
    ```
    Good: 29 lines, every one `REFUSED`. Any `REACHED` is a power the agent account still has: STOP and paste that line.
 8. [agent account] Check screen capture stays in this session. In the new admin account leave a window open that you would recognise, then switch back. Ask a Claude session here to take one screenshot with computer use and describe it.
@@ -710,7 +747,7 @@ old_ok && agent_ok && { TMP="$(/usr/bin/mktemp)" && /usr/bin/sudo /bin/cat /etc/
 
 12. [new admin account] Record that card 12 is done, only if step 4 showed five `OK`, step 7 showed 29 `REFUSED` and step 9 showed `0` and `0`. Card 14 refuses to start without this mark. If it asks for a password: `macos / owner-admin-account / login-password`, field `Password`.
     ```
-    /usr/bin/sudo /bin/sh -c 'mkdir -p /var/db/branchleft-cards && echo done > /var/db/branchleft-cards/card-12-done' && echo "card 12 recorded as done"
+    /usr/bin/sudo /bin/sh -c '/bin/mkdir -p /var/db/branchleft-cards && echo done > /var/db/branchleft-cards/card-12-done' && echo "card 12 recorded as done"
     ```
     Good: `card 12 recorded as done`.
 **Verify:** step 4 five `OK` and two `FAILED` (expected here), step 5 matches, step 7 all `REFUSED`, step 9 `0` and `0`.
@@ -745,13 +782,13 @@ old_ok && agent_ok && { TMP="$(/usr/bin/mktemp)" && /usr/bin/sudo /bin/cat /etc/
    Good: the heading, then only lines whose second column is the agent account's short name and whose third column ends `:5433`, `:6380` or `:11435`. Any line on `:5432`, `:6379` or `:11434`, or under another account's name: STOP and reply on the card.
 3. [agent account] Run card 12's step 7 again.
    ```
-   /bin/zsh -f /usr/local/libexec/branchleft-probes.zsh
+   need PH NH PU && /bin/zsh -f /usr/local/libexec/branchleft-probes.zsh
    ```
    Good: 29 lines, every one `REFUSED` (the variables from card 12 are still set in that Terminal; if it was closed, redo card 12 steps 1 to 3 first).
 
 4. [new admin account] Record that card 13 is done, only if steps 2 and 3 were as above. Card 14 refuses to start without this mark. If it asks for a password: `macos / owner-admin-account / login-password`, field `Password`.
    ```
-   /usr/bin/sudo /bin/sh -c 'mkdir -p /var/db/branchleft-cards && echo done > /var/db/branchleft-cards/card-13-done' && echo "card 13 recorded as done"
+   /usr/bin/sudo /bin/sh -c '/bin/mkdir -p /var/db/branchleft-cards && echo done > /var/db/branchleft-cards/card-13-done' && echo "card 13 recorded as done"
    ```
    Good: `card 13 recorded as done`.
 **Verify:** steps 2 and 3.
@@ -816,9 +853,9 @@ old_ok && agent_ok && { TMP="$(/usr/bin/mktemp)" && /usr/bin/sudo /bin/cat /etc/
     Good: every line starts `refused`. A `WRITABLE` line: STOP and paste it.
 9. [new admin account] Check Homebrew still belongs to you and works. `brew --version` runs Homebrew's own program, which agents could change until step 6; the two settings stop it updating or sending anything.
     ```
-    /usr/bin/stat -f '%Su:%Sg' /opt/homebrew /opt/homebrew/bin/brew; /bin/test -w /opt/homebrew/Cellar && echo "Homebrew is yours to write"; HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_ANALYTICS=1 /opt/homebrew/bin/brew --version | /usr/bin/head -1
+    /usr/bin/stat -f '%Su:%Sg' /opt/homebrew /opt/homebrew/bin/brew; /bin/test -w /opt/homebrew/Cellar && echo "Homebrew is yours to write"
     ```
-    Good: two lines `NEWNAME:admin` where NEWNAME is the new admin account's short name, then `Homebrew is yours to write`, then a line beginning `Homebrew`. Anything else: reply on the card.
+    Good: two lines `NEWNAME:admin`, where NEWNAME is the new admin account's short name (the first is Homebrew's folder, the second its `brew` program), then `Homebrew is yours to write`. Anything else: reply on the card. Do not run `brew` in the new admin account until it has been re-checked or reinstalled.
 10. [new admin account] Check the agent account can still run Homebrew's programs. If it asks for a password: `macos / owner-admin-account / login-password`, field `Password`.
     ```
     agent_ok && { cd /Users/Shared && /usr/bin/sudo -H -u "$AGENT_USER" /opt/homebrew/opt/postgresql@14/bin/postgres --version; }
@@ -831,7 +868,7 @@ old_ok && agent_ok && { TMP="$(/usr/bin/mktemp)" && /usr/bin/sudo /bin/cat /etc/
     Good: `both apps are as their makers signed them`. Any other output: STOP.
 12. [new admin account] Record that card 14 is done. It writes the mark only if step 7 printed `0 TOTAL` as its only line and step 5's saved list was not empty. If it asks for a password: `macos / owner-admin-account / login-password`, field `Password`.
     ```
-    F="$HOME/Documents/left-after-card-14.txt"; G="$HOME/Documents/ownership-before-card-14.gz"; [ "$(/usr/bin/head -1 "$F" 2>/dev/null | /usr/bin/awk '{print $1 " " $2}')" = "0 TOTAL" ] && [ "$(/usr/bin/wc -l < "$F" 2>/dev/null | /usr/bin/tr -d ' ')" = 1 ] && [ "$(/usr/bin/gzip -dc "$G" 2>/dev/null | /usr/bin/wc -l | /usr/bin/tr -d ' ')" -gt 0 ] && /usr/bin/sudo /bin/sh -c 'mkdir -p /var/db/branchleft-cards && echo done > /var/db/branchleft-cards/card-14-done' && echo "card 14 recorded as done" || { echo "STOP: step 7 did not print 0 TOTAL as its only line, or step 5's list is empty. Nothing recorded."; false; }
+    F="$HOME/Documents/left-after-card-14.txt"; G="$HOME/Documents/ownership-before-card-14.gz"; [ "$(/usr/bin/head -1 "$F" 2>/dev/null | /usr/bin/awk '{print $1 " " $2}')" = "0 TOTAL" ] && [ "$(/usr/bin/wc -l < "$F" 2>/dev/null | /usr/bin/tr -d ' ')" = 1 ] && [ "$(/usr/bin/gzip -dc "$G" 2>/dev/null | /usr/bin/wc -l | /usr/bin/tr -d ' ')" -gt 0 ] && /usr/bin/sudo /bin/sh -c '/bin/mkdir -p /var/db/branchleft-cards && echo done > /var/db/branchleft-cards/card-14-done' && echo "card 14 recorded as done" || { echo "STOP: step 7 did not print 0 TOTAL as its only line, or step 5's list is empty. Nothing recorded."; false; }
     ```
     Good: `card 14 recorded as done`.
 
@@ -855,7 +892,7 @@ Good: `given back`. Afterwards remove the mark with `/usr/bin/sudo /bin/rm -f /v
 **Before you start (agent work, reported on the Desk before this card is posted):** In the agent account the agents have built a Lima virtual machine named `ghrunner` (Ubuntu 24.04, arm64, `vz`, 4 CPUs, 6 GiB, 30 GiB, no folders shared in from the Mac and none listed in its configuration), under `$HOME/lima-vm/lima-2.2.1` in the agent account, started by a LaunchAgent of the agent account named `io.lima-vm.autostart.ghrunner`. Inside it, as user `lima`, they have put the GitHub runner program unpacked in `/home/lima/actions-runner` (not yet configured), the tools the workspace's CI preflight needs, and the file `/home/lima/actions-runner/register.sh` with exactly the text in step 5. They have also run the workspace's CI preflight inside it and posted that it printed `ci_runner_preflight: ok`.
 **Changes:** The runner `branchleft-agent-ghrunner` is registered at repository `branchLeft/workspace` with the labels `self-hosted`, `Linux` and `branchleft-workspace`, so the workflows need no change. It runs as a service inside the virtual machine.
 **What happens at a restart of the Mac:** with FileVault on, the Mac waits at the start-up screen until you unlock it as the new admin account. The runner's virtual machine is started by a LaunchAgent of the agent account, which loads only when the agent account is logged in. So after any restart the runner is offline until you also log in to the agent account (switch to it from the menu bar); it comes back about a minute later. It is not a root daemon: a root daemon would start earlier but would not run as the agent account.
-**The virtual machine runs only while the agent account is logged in.** It is a program of that account. It is logged out by: a restart of the Mac (card 9 step 6 and card 17 step 19), choosing Log Out in that account, and a shutdown. After each of those, click the person icon in the menu bar, choose the agent account, wait a minute, and choose the new admin account again: the agent account stays logged in in the background. Step 12 checks it, and card 17 step 20 repeats the login after its restart.
+**The virtual machine runs only while the agent account is logged in.** It is a program of that account. It is logged out by: a restart of the Mac (card 9 step 6 and card 17 step 24), choosing Log Out in that account, and a shutdown. After each of those, click the person icon in the menu bar, choose the agent account, wait a minute, and choose the new admin account again: the agent account stays logged in in the background. Step 12 checks it, and card 17 step 25 repeats the login after its restart.
 **Irreversible:** nothing. The go-back removes the registration and the service.
 **Where:** the new admin account, Chrome and a Terminal.
 **Passwords on this card:** every `sudo` prompt takes `macos / owner-admin-account / login-password`, field `Password` (sudo asks unless you typed it in this window in the last few minutes). The registration token is made on GitHub's page in step 6, works for one hour, and is typed or pasted only into the hidden prompt in step 7; it is never put on a command line or saved, so no Proton Pass entry holds it.
@@ -899,14 +936,14 @@ Good: `given back`. Afterwards remove the mark with `/usr/bin/sudo /bin/rm -f /v
    Good: a blank line.
 8. [new admin account] Register the runner. The code goes to the virtual machine through a pipe, never on a command line. If it asks for a password: `macos / owner-admin-account / login-password`, field `Password`.
    ```
-   agent_ok && need RUNNER_TOKEN && { printf '%s\n' "$RUNNER_TOKEN" | /usr/bin/sudo -H -u "$AGENT_USER" /bin/sh -c '"$HOME/lima-vm/lima-2.2.1/bin/limactl" shell ghrunner /home/lima/actions-runner/register.sh branchleft-agent-ghrunner'; }
+   agent_ok && need RUNNER_TOKEN && { cd /Users/Shared && printf '%s\n' "$RUNNER_TOKEN" | /usr/bin/sudo -H -u "$AGENT_USER" /bin/sh -c '"$HOME/lima-vm/lima-2.2.1/bin/limactl" shell ghrunner /home/lima/actions-runner/register.sh branchleft-agent-ghrunner'; }
    ```
    Good: the runner program's own lines ending `Runner successfully added`. Anything else, such as `Http response code: 404`: STOP, run step 9, and start again from step 6 with a new code.
 9. [new admin account] Forget the code in this Terminal and check it is gone.
    ```
-   unset RUNNER_TOKEN; echo "${#RUNNER_TOKEN}"
+   unset RUNNER_TOKEN; echo "${#RUNNER_TOKEN}"; /usr/bin/pbcopy < /dev/null && echo "clipboard cleared"
    ```
-   Good: `0`.
+   Good: `0`, then `clipboard cleared`: the runner's token is cleared from the Terminal and the clipboard, and was valid for one hour.
 10. [new admin account] Install and start the runner as a service inside the virtual machine. If it asks for a password: `macos / owner-admin-account / login-password`, field `Password`.
     ```
     agent_ok && { cd /Users/Shared && /usr/bin/sudo -H -u "$AGENT_USER" /bin/sh -c '"$HOME/lima-vm/lima-2.2.1/bin/limactl" shell ghrunner /bin/bash -c "cd /home/lima/actions-runner && sudo ./svc.sh install lima && sudo ./svc.sh start && sudo ./svc.sh status | head -5"'; }
@@ -922,7 +959,7 @@ Good: `given back`. Afterwards remove the mark with `/usr/bin/sudo /bin/rm -f /v
     Good: `agent account is logged in`, then a heading line and one line for `ghrunner` with the status `Running`. A `STOP` line: log in to the agent account (see the paragraph above), wait a minute, and run this step again.
 13. [new admin account] Record that card 15 is done, only if step 11 showed Idle and step 12 showed `Running`. Card 16 refuses to start without this mark. If it asks for a password: `macos / owner-admin-account / login-password`, field `Password`.
     ```
-    /usr/bin/sudo /bin/sh -c 'mkdir -p /var/db/branchleft-cards && echo done > /var/db/branchleft-cards/card-15-done' && echo "card 15 recorded as done"
+    /usr/bin/sudo /bin/sh -c '/bin/mkdir -p /var/db/branchleft-cards && echo done > /var/db/branchleft-cards/card-15-done' && echo "card 15 recorded as done"
     ```
     Good: `card 15 recorded as done`.
 **Verify:** steps 3 to 5 as above, step 9 `0`, step 11 shows Idle, steps 12 and 13 as above.
@@ -970,7 +1007,7 @@ Good: `given back`. Afterwards remove the mark with `/usr/bin/sudo /bin/rm -f /v
 
 7. [new admin account] Record that card 16 is done, only if steps 1, 2, 4, 5 and 6 were as above. Card 17 refuses to start without this mark. If it asks for a password: `macos / owner-admin-account / login-password`, field `Password`.
    ```
-   /usr/bin/sudo /bin/sh -c 'mkdir -p /var/db/branchleft-cards && echo done > /var/db/branchleft-cards/card-16-done' && echo "card 16 recorded as done"
+   /usr/bin/sudo /bin/sh -c '/bin/mkdir -p /var/db/branchleft-cards && echo done > /var/db/branchleft-cards/card-16-done' && echo "card 16 recorded as done"
    ```
    Good: `card 16 recorded as done`.
 **Verify:** steps 1, 2, 4, 5, 6 and 7 as above.
@@ -985,9 +1022,9 @@ Good: `given back`. Afterwards remove the mark with `/usr/bin/sudo /bin/rm -f /v
 **Why yours:** It deletes your old login and everything in it.
 **When:** straight after the proof. Step 2 checks, and stops you if not: card 9's restart has happened since the programs were ended, card 14 is recorded as done (everything it owned handed to the new admin account) and card 16 is recorded as done (the new test runner proven and the old one removed). Card 12 must have passed: card 14 refuses to start without it.
 **Why it matters:** while it exists, it is an administrator whose password was typed in a session where agents ran, and its sealed home holds the old keys. Deleting it ends that.
-**Irreversible:** step 17 deletes the present account and its home: its SSH keys, its GitHub and cloud logins (revoked in card 18), shell history, saved passwords in its Keychain, iCloud-synced files that have not finished syncing, Postgres, Redis and Ollama and their data, the old test runner's virtual machine, the copies of the App keys, and every personal file you did not copy out. It cannot be undone.
+**Irreversible:** step 22 deletes the present account and its home: its SSH keys, its GitHub and cloud logins (revoked in card 18), shell history, saved passwords in its Keychain, iCloud-synced files that have not finished syncing, Postgres, Redis and Ollama and their data, the old test runner's virtual machine, the copies of the App keys, and every personal file you did not copy out. It cannot be undone.
 **Where:** the new admin account, a Terminal.
-**Passwords on this card:** every `sudo` prompt takes `macos / owner-admin-account / login-password`, field `Password` (sudo asks unless you typed it in this window in the last few minutes). The delete in step 17 asks once more for an administrator's password: the same entry.
+**Passwords on this card:** every `sudo` prompt takes `macos / owner-admin-account / login-password`, field `Password` (sudo asks unless you typed it in this window in the last few minutes). The delete in step 22 asks once more for an administrator's password: the same entry.
 0. [new admin account] Settle the administrator password first, on its own, so that no later step has to ask for it unseen. Paste the command and press Return. Only when the line `Password:` is showing, copy the password from `macos / owner-admin-account / login-password`, field `Password`, paste it and press Return (copying the password replaces the command in the clipboard, so do not copy it ahead): the new admin account's, the one you log in with here. `owner-admin-account` is the entry for this account; the entry that has `agent-account` in its name belongs to the agent account and is not asked for here. Nothing shows while you paste or type.
    ```
    /usr/bin/sudo -v
@@ -1003,119 +1040,148 @@ Good: `given back`. Afterwards remove the mark with `/usr/bin/sudo /bin/rm -f /v
    old_ok && { M=/var/db/branchleft-cards; B="$(/usr/sbin/sysctl -n kern.boottime | /usr/bin/awk -F'[=,]' '{gsub(" ", "", $2); print $2}')"; S="$(/bin/cat "$M/card-9-stopped" 2>/dev/null)"; if [ -f "$M/card-14-done" ] && [ -f "$M/card-16-done" ] && [ -n "$S" ] && [ "$B" -gt "$S" ] 2>/dev/null; then echo "cards 9, 14 and 16 are recorded, and the Mac restarted after card 9"; else echo "STOP: card 9 (the restart), card 14 or card 16 is not recorded. Do not go on."; false; fi; }
    ```
    Good: `cards 9, 14 and 16 are recorded, and the Mac restarted after card 9`. The `STOP` line: do not go on; do the card it is about.
-3. [new admin account] Check the new admin account can unlock the disk after the present account is gone: it must be an administrator, hold the secure token, and be in the disk-unlock list. If it asks for a password: `macos / owner-admin-account / login-password`, field `Password`.
+3. [new admin account] Check the new admin account can unlock the disk after the present account is gone: it must be an administrator, hold the secure token, and be in the disk-unlock list, and it must be a Volume Owner of the disk. If it asks for a password: `macos / owner-admin-account / login-password`, field `Password`.
    ```
    old_ok && { NA="$(/usr/bin/id -un)"; /usr/sbin/dseditgroup -o checkmember -m "$NA" admin | /usr/bin/grep -c '^yes'; /usr/sbin/sysadminctl -secureTokenStatus "$NA" 2>&1 | /usr/bin/grep -c 'ENABLED'; /usr/bin/sudo /usr/bin/fdesetup list | /usr/bin/grep -c "^$NA,"; }
    ```
-   Good: `1`, `1`, `1`. Anything else: STOP and reply on the card. Deleting the present account while this is not true can leave nobody who can unlock the Mac. Step 17 checks the last two again and refuses to delete if they fail.
-4. [new admin account] List every repository in named folders of the present account's home (`branchLeft`, `Developer`, `Documents`, `Desktop`, `code`, `src`, `projects`; the agents' working copies in `.worktrees` are only counted) and check nothing is left only there. It never starts at the home itself, so it never reads `Library` or another app's data. A git checkout you keep in any other folder is not searched: step 5 lists the home, and if it shows such a folder, STOP and reply on the card with its name: no uncommitted change, no branch without a pushed copy, no stash. It runs Apple's `git` as the present account only, with its settings ignored, and changes nothing. A branch counts as pushed when it has a recorded upstream with nothing ahead: the agents' own list of pushed branches is the other half of this check.
+   Good: `1`, `1`, `1`. Anything else: STOP and reply on the card. Deleting the present account while this is not true can leave nobody who can unlock the Mac. Step 22 checks the last two again and refuses to delete if they fail.
    ```
-   old_ok && { cd /Users/Shared && /usr/bin/sudo -H -u "$OLD_USER" /bin/sh -c 'export GIT_OPTIONAL_LOCKS=0 GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null; g() { /usr/bin/git -c core.fsmonitor=false -c core.hooksPath=/dev/null -C "$d" "$@"; }; s=""; for f in branchLeft Developer Documents Desktop code src projects; do [ -d "$HOME/$f" ] && s="$s $f"; done; echo "searched in the home:$s (nothing else in the home is searched)"; for f in $s; do /usr/bin/find "$HOME/$f" -maxdepth 5 -name .git -prune -print 2>/dev/null; done | { n=0; while IFS= read -r gd; do if [ "$SECONDS" -gt 600 ]; then echo "LOOK  stopped after 600 seconds, $n repositories checked; run this step again"; break; fi; d="${gd%/.git}"; n=$((n+1)); if [ $((n % 20)) -eq 0 ]; then echo "... $n repositories checked, $SECONDS s"; fi; r=OK; why=""; dirty="$(g status --porcelain 2>/dev/null)" || { r=LOOK; why="$why git-failed"; }; refs="$(g for-each-ref --format="%(refname:short)|%(upstream)|%(upstream:track)" refs/heads 2>/dev/null)" || { r=LOOK; why="$why git-failed"; }; ahead="$(printf "%s\n" "$refs" | /usr/bin/grep -E "^[^|]*[|][|]|ahead" | /usr/bin/head -1)"; stash="$(g stash list 2>/dev/null)" || { r=LOOK; why="$why git-failed"; }; [ -n "$dirty" ] && { r=LOOK; why="$why uncommitted"; }; [ -n "$ahead" ] && { r=LOOK; why="$why unpushed($ahead)"; }; [ -n "$stash" ] && { r=LOOK; why="$why stash"; }; echo "$r  $d$why"; done; echo "checked $n repositories"; }; echo "left in .worktrees: $(( $(/bin/ls -1A "$HOME/.worktrees" 2>/dev/null | /usr/bin/wc -l) + 0 ))"'; }
+   old_ok && { NA="$(/usr/bin/id -un)"; U="$(/usr/bin/dscl . -read "/Users/$NA" GeneratedUID | /usr/bin/awk '{print $2}')"; need U && /usr/sbin/diskutil apfs listUsers / | /usr/bin/awk -v u="$U" 'index($0,u){f=1} f && /Volume Owner/{sub(/.*: */, ""); print; exit}'; }
    ```
-   Good: first `searched in the home:` and the names of the named folders that exist, then one line per repository, each starting `OK` (a progress line `... N repositories checked` appears every 20; it stops by itself after 10 minutes with a `LOOK` line, and then you run the step again), then `checked` and a number above 0, then `left in .worktrees: 0`. Any line starting `LOOK`, or a number above 0 after `left in .worktrees:` (the agents' working copies are not inspected here: every one must have been landed or pushed and removed before card 9): STOP and reply on the card with those lines: that work exists only in the present account.
-5. [new admin account] List what is in its home, by name. Names are shown with odd characters replaced by `?`. If it asks for a password: `macos / owner-admin-account / login-password`, field `Password`.
+   Good: `Yes` on its own line. Anything else, including nothing: STOP. The APFS Volume Owner is what lets this account unlock the disk after the present account is gone.
+4. [new admin account] List every repository in every folder of the present account's home, and check nothing is left only there. The home itself is never searched, and neither is `Library`: a git checkout is found by name, so a checkout in any folder is listed. It runs Apple's `git` as the present account only, with its settings ignored, and changes nothing. A branch counts as pushed when it has a recorded upstream with nothing ahead: the agents' own list of pushed branches is the other half of this check. If it asks for a password: `macos / owner-admin-account / login-password`, field `Password`.
    ```
-   old_ok && { cd /Users/Shared && /usr/bin/sudo -H -u "$OLD_USER" /bin/sh -c 'cd "$HOME" && /bin/ls -1Aq | /usr/bin/head -100'; }
+   old_ok && { cd /Users/Shared && /usr/bin/sudo -H -u "$OLD_USER" /bin/sh -c 'export GIT_OPTIONAL_LOCKS=0 GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null; g() { /usr/bin/git -c core.fsmonitor=false -c core.hooksPath=/dev/null -C "$d" "$@"; }; echo "searched in the home (every folder except Library, which is never read):"; for p in "$HOME"/*; do [ -d "$p" ] && [ ! -L "$p" ] && [ "${p##*/}" != Library ] && echo "  ${p##*/}"; done; for p in "$HOME"/*; do [ -d "$p" ] && [ ! -L "$p" ] && [ "${p##*/}" != Library ] && /usr/bin/find "$p" -maxdepth 5 -name .git -prune -print 2>/dev/null; done | { n=0; while IFS= read -r gd; do if [ "$SECONDS" -gt 600 ]; then echo "LOOK  stopped after 600 seconds, $n repositories checked; run this step again"; break; fi; d="${gd%/.git}"; n=$((n+1)); if [ $((n % 20)) -eq 0 ]; then echo "... $n repositories checked, $SECONDS s"; fi; r=OK; why=""; dirty="$(g status --porcelain 2>/dev/null)" || { r=LOOK; why="$why git-failed"; }; refs="$(g for-each-ref --format="%(refname:short)|%(upstream)|%(upstream:track)" refs/heads 2>/dev/null)" || { r=LOOK; why="$why git-failed"; }; ahead="$(printf "%s\n" "$refs" | /usr/bin/grep -E "^[^|]*[|][|]|ahead" | /usr/bin/head -1)"; stash="$(g stash list 2>/dev/null)" || { r=LOOK; why="$why git-failed"; }; [ -n "$dirty" ] && { r=LOOK; why="$why uncommitted"; }; [ -n "$ahead" ] && { r=LOOK; why="$why unpushed($ahead)"; }; [ -n "$stash" ] && { r=LOOK; why="$why stash"; }; echo "$r  $d$why"; done; echo "checked $n repositories"; }; echo "left in .worktrees: $(( $(/bin/ls -1A "$HOME/.worktrees" 2>/dev/null | /usr/bin/wc -l) + 0 ))"'; }
    ```
-   Good: a list that includes folders such as `Desktop`, `Documents`, `Downloads`, `Movies`, `Music`, `Pictures`. Read it all.
-6. [new admin account] See how big each of those is. It can take a few minutes. If it asks for a password: `macos / owner-admin-account / login-password`, field `Password`.
+   Good: first `searched in the home` and the names of the folders it covered, then one line per repository, each starting `OK` (a progress line `... N repositories checked` appears every 20; it stops by itself after 10 minutes with a `LOOK` line, and then you run the step again), then `checked` and a number above 0, then `left in .worktrees: 0`. Any line starting `LOOK`, or a number above 0 after `left in .worktrees:` (the agents' working copies are not inspected here: every one must have been landed or pushed and removed before card 9): STOP and reply on the card with those lines: that work exists only in the present account.
+5. [new admin account] List the folders and files in `branchLeft` that are in no repository. Nothing in this card copies them: each one must be disposable, or it must be kept by another route that you reply on the card. If it asks for a password: `macos / owner-admin-account / login-password`, field `Password`.
+   ```
+   old_ok && { cd /Users/Shared && /usr/bin/sudo -H -u "$OLD_USER" /bin/sh -c 'cd "$HOME/branchLeft" && for f in *; do [ -e "$f" ] || continue; [ -e "$f/.git" ] || echo "NO REPOSITORY  $f"; done' | /usr/bin/tr -cd '[:print:]\n'; }
+   ```
+   Good: one `NO REPOSITORY` line for each name, or nothing. Only names you have decided are disposable may go on past this step: reply on the card with any name you need kept, before card 17 step 22.
+6. [new admin account] List what is in its home, by name. Names are shown with odd characters replaced by `?`. If it asks for a password: `macos / owner-admin-account / login-password`, field `Password`.
+   ```
+   old_ok && { cd /Users/Shared && /usr/bin/sudo -H -u "$OLD_USER" /bin/sh -c 'cd "$HOME" && /bin/ls -1Aq; echo "entries: $(/bin/ls -1A | /usr/bin/wc -l | /usr/bin/tr -d " ")"'; }
+   ```
+   Good: every entry in the home, one per line, then `entries: N` with the total. Read all of it, including the last line.
+7. [new admin account] See how big each of those is. It can take a few minutes. If it asks for a password: `macos / owner-admin-account / login-password`, field `Password`.
    ```
    old_ok && { cd /Users/Shared && /usr/bin/sudo -H -u "$OLD_USER" /bin/sh -c 'cd "$HOME" && for d in ./*; do if [ "$d" = ./Library ]; then echo "not measured ./Library"; else /usr/bin/du -sh "$d" 2>/dev/null; fi; done | /usr/bin/tr -cd "[:print:]\t\n"'; }
    ```
    Good: one size and name per folder. `Library` is shown as `not measured`: macOS would ask permission for every app's data in it, and it is never copied. Decide which folders hold files you want to keep. `Library` and `branchLeft` are never copied, and nothing whose name starts with a dot.
-7. [new admin account] Type the name of one folder to keep, for example `Documents`, and press Return.
+8. [new admin account] List every loose file and every dot item in the home. The folder steps (12 to 14) copy only folders whose names do not start with a dot; the single-item steps (9 to 11) copy the rest, one at a time. Beside each name, write where its copy lives: a Proton Pass entry, a repository, or the card that rebuilds it. Any name with no copy: STOP and reply on the card. If it asks for a password: `macos / owner-admin-account / login-password`, field `Password`.
    ```
-   folder_ok() { local k="branchLeft" d="/Users/$OLD_USER/$FOLDER"; case "${FOLDER:l}" in ""|.*|-*|*/*|library|"${k:l}") echo "refused: $FOLDER"; return 1;; esac; if ( cd /Users/Shared && /usr/bin/sudo -u "$OLD_USER" /bin/test -L "$d" ); then echo "refused (a link, not a folder): $FOLDER"; return 1; fi; if ! ( cd /Users/Shared && /usr/bin/sudo -u "$OLD_USER" /bin/test -d "$d" ); then echo "refused (no such folder): $FOLDER"; return 1; fi; return 0; }; read -r FOLDER; export FOLDER
+   old_ok && { cd /Users/Shared && /usr/bin/sudo -H -u "$OLD_USER" /bin/sh -c 'cd "$HOME" && for f in .[!.]* ..?* *; do [ -e "$f" ] || [ -L "$f" ] || continue; [ "$f" = Library ] && continue; if [ -d "$f" ] && [ ! -L "$f" ] && [ "${f#.}" = "$f" ]; then continue; fi; echo "$f"; done' | /usr/bin/tr -cd '[:print:]\n'; }
    ```
-   Good: nothing printed.
-8. [new admin account] Copy it out. It is read as the present account and written as you, in one pipe, into the folder `from-present-account` in your `Documents` folder. It refuses an empty name, a name that starts with a dot or a dash or holds a slash, `Library` and `branchLeft` in any capitals (the Mac treats `library` and `LIBRARY` as `Library`), a link, and a name that is not a folder. Treat what arrives as data: never open a program, script or app in it. If it asks for a password: `macos / owner-admin-account / login-password`, field `Password`.
+   Good: one line per loose file, link or dot item, or nothing. Every name listed has a copy you have written down. A name with none: STOP.
+9. [new admin account] Type the name of one loose file or dot folder from step 8 to keep, for example `.ssh`, and press Return. A name with a slash, a dash first, `Library`, `branchLeft`, a link, or a folder whose name does not start with a dot is refused.
    ```
-   old_ok && need FOLDER && folder_ok && { /bin/mkdir -p "$HOME/Documents/from-present-account" && cd /Users/Shared && /usr/bin/sudo -u "$OLD_USER" /usr/bin/tar -C "/Users/$OLD_USER" -cf - "$FOLDER" | /usr/bin/tar -C "$HOME/Documents/from-present-account" -xf - && echo "copied: $FOLDER"; }
+   item_ok() { local d="/Users/$OLD_USER/$ITEM"; case "$ITEM" in ""|*/*|-*|.|..|Library|branchLeft) echo "refused: $ITEM"; return 1;; esac; case "${ITEM:l}" in library|branchleft) echo "refused: $ITEM"; return 1;; esac; if ( cd /Users/Shared && /usr/bin/sudo -u "$OLD_USER" /bin/test -L "$d" ); then echo "refused (a link, not an item to copy): $ITEM"; return 1; fi; if ( cd /Users/Shared && /usr/bin/sudo -u "$OLD_USER" /bin/test -d "$d" ) && [ "${ITEM#.}" = "$ITEM" ]; then echo "refused (a folder without a dot: steps 12 to 14 copy it): $ITEM"; return 1; fi; if ( cd /Users/Shared && /usr/bin/sudo -u "$OLD_USER" /bin/test -e "$d" ); then return 0; fi; echo "refused (no such item): $ITEM"; return 1; }; read -r ITEM; export ITEM; item_ok
    ```
-   Good: `copied:` and the folder's name. A line starting `refused` means the name was not allowed (empty, a dot or dash first, a slash, `Library` or `branchLeft` in any capitals, a link, or not a folder): choose another in step 7.
-9. [new admin account] Check the copy has as many files as the original. Repeat steps 7 to 9 for each folder you keep. If it asks for a password: `macos / owner-admin-account / login-password`, field `Password`.
-   ```
-   old_ok && need FOLDER && folder_ok && { OLDN="$(cd /Users/Shared && /usr/bin/sudo -u "$OLD_USER" /usr/bin/find "/Users/$OLD_USER/$FOLDER" -type f | /usr/bin/wc -l | /usr/bin/tr -d ' ')"; NEWN="$(/usr/bin/find "$HOME/Documents/from-present-account/$FOLDER" -type f | /usr/bin/wc -l | /usr/bin/tr -d ' ')"; echo "in the old account: $OLDN, copied: $NEWN"; }
-   ```
-   Good: the two numbers are equal and above 0. Different, or 0: STOP and paste the line.
-10. [new admin account] One list of everything you copied out, to read before anything is deleted: each folder, its file count and its size.
+   Good: nothing printed. A `refused` line: choose another name.
+10. [new admin account] Copy it out. It is read as the present account and written as you, in one pipe, into `Documents/from-present-account/loose-files`. A copy that reports an error is never accepted. Treat what arrives as data: never open a program, script or app in it. If it asks for a password: `macos / owner-admin-account / login-password`, field `Password`.
+    ```
+    old_ok && need ITEM && item_ok && { /bin/mkdir -p "$HOME/Documents/from-present-account/loose-files" && cd /Users/Shared && { /usr/bin/sudo -u "$OLD_USER" /usr/bin/tar -C "/Users/$OLD_USER" -cf - "$ITEM" | /usr/bin/tar -C "$HOME/Documents/from-present-account/loose-files" -xf -; P=("${pipestatus[@]}"); [ "${P[1]}" = 0 ] && [ "${P[2]}" = 0 ] && echo "copied: $ITEM" || echo "STOP: the copy reported an error (statuses ${P[1]} and ${P[2]}). Delete nothing."; }; } || echo "STOP: the copy did not start. Nothing was copied."
+    ```
+    Good: `copied:` and the name. Any `STOP` line, or `Operation not permitted` in the output: do not go on; delete nothing; reply on the card.
+11. [new admin account] Compare the copy with the original by digest, not by count: the digest covers each file's path and contents, and any error line makes the two differ. Nothing here prints a file's contents. If it asks for a password: `macos / owner-admin-account / login-password`, field `Password`.
+    ```
+    old_ok && need ITEM && item_ok && { A="$(cd /Users/Shared && /usr/bin/sudo -u "$OLD_USER" /bin/sh -c 'cd "$HOME" && /usr/bin/find "$1" -type f -exec /usr/bin/shasum -a 256 {} + 2>&1 | LC_ALL=C /usr/bin/sort' sh "$ITEM" | /usr/bin/shasum -a 256)"; B="$(cd "$HOME/Documents/from-present-account/loose-files" && /usr/bin/find "$ITEM" -type f -exec /usr/bin/shasum -a 256 {} + 2>&1 | LC_ALL=C /usr/bin/sort | /usr/bin/shasum -a 256)"; echo "original: ${A%% *}"; echo "copy:     ${B%% *}"; [ -n "$A" ] && [ "$A" = "$B" ] && echo "identical: $ITEM" || echo "STOP: the copy of $ITEM does not match its original. Delete nothing."; }
+    ```
+    Good: `identical:` and the name, with equal digests on the two lines above it. Anything else: STOP, and reply on the card. Repeat steps 8 to 11 for each loose item or dot folder you keep.
+12. [new admin account] Type the name of one folder to keep, for example `Documents`, and press Return.
+    ```
+    folder_ok() { local k="branchLeft" d="/Users/$OLD_USER/$FOLDER"; case "${FOLDER:l}" in ""|.*|-*|*/*|library|"${k:l}") echo "refused: $FOLDER"; return 1;; esac; if ( cd /Users/Shared && /usr/bin/sudo -u "$OLD_USER" /bin/test -L "$d" ); then echo "refused (a link, not a folder): $FOLDER"; return 1; fi; if ! ( cd /Users/Shared && /usr/bin/sudo -u "$OLD_USER" /bin/test -d "$d" ); then echo "refused (no such folder): $FOLDER"; return 1; fi; return 0; }; read -r FOLDER; export FOLDER
+    ```
+    Good: nothing printed.
+13. [new admin account] Copy it out. It is read as the present account and written as you, in one pipe, into the folder `from-present-account` in your `Documents` folder. It refuses an empty name, a name that starts with a dot or a dash or holds a slash, `Library` and `branchLeft` in any capitals (the Mac treats `library` and `LIBRARY` as `Library`), a link, and a name that is not a folder. Treat what arrives as data: never open a program, script or app in it. If it asks for a password: `macos / owner-admin-account / login-password`, field `Password`.
+    ```
+    old_ok && need FOLDER && folder_ok && { /bin/mkdir -p "$HOME/Documents/from-present-account" && cd /Users/Shared && { /usr/bin/sudo -u "$OLD_USER" /usr/bin/tar -C "/Users/$OLD_USER" -cf - "$FOLDER" | /usr/bin/tar -C "$HOME/Documents/from-present-account" -xf -; P=("${pipestatus[@]}"); [ "${P[1]}" = 0 ] && [ "${P[2]}" = 0 ] && echo "copied: $FOLDER" || echo "STOP: the copy reported an error (statuses ${P[1]} and ${P[2]}). Delete nothing."; }; } || echo "STOP: the copy did not start. Nothing was copied."
+    ```
+    Good: `copied:` and the folder's name. A line starting `refused` means the name was not allowed (empty, a dot or dash first, a slash, `Library` or `branchLeft` in any capitals, a link, or not a folder): choose another in step 12. Any `Operation not permitted`, or a `STOP` line: STOP, delete nothing, reply on the card.
+14. [new admin account] Check the copy has as many files as the original. Repeat steps 12 to 14 for each folder you keep. If it asks for a password: `macos / owner-admin-account / login-password`, field `Password`.
+    ```
+    old_ok && need FOLDER && folder_ok && { OLDN="$(cd /Users/Shared && /usr/bin/sudo -u "$OLD_USER" /usr/bin/find "/Users/$OLD_USER/$FOLDER" -type f | /usr/bin/wc -l | /usr/bin/tr -d ' ')"; NEWN="$(/usr/bin/find "$HOME/Documents/from-present-account/$FOLDER" -type f | /usr/bin/wc -l | /usr/bin/tr -d ' ')"; echo "in the old account: $OLDN, copied: $NEWN"; }
+    ```
+    Good: the two numbers are equal and above 0. Different, or 0: STOP and paste the line.
+15. [new admin account] One list of everything you copied out, to read before anything is deleted: each folder, its file count and its size.
     ```
     for d in "$HOME/Documents/from-present-account"/*(N/); do echo "$d  files: $(/usr/bin/find "$d" -type f | /usr/bin/wc -l | /usr/bin/tr -d ' ')  size: $(/usr/bin/du -sh "$d" | /usr/bin/awk '{print $1}')"; done; echo "folders copied: $(/bin/ls -1 "$HOME/Documents/from-present-account" 2>/dev/null | /usr/bin/wc -l | /usr/bin/tr -d ' ')"
     ```
     Good: one line per folder you chose, then `folders copied:` and the same count. Anything you meant to keep that is not listed: STOP, do not delete.
-11. [new admin account] Read this before you go on. This card does not copy the present account's Keychain (saved passwords and Wi-Fi), its Mail, Messages, Notes or Photos libraries, its browser profile or its settings. If any of those holds something only there, STOP now and reply on the card. If you use Time Machine, check that a backup of the present account finished today.
+16. [new admin account] Read this before you go on. This card does not copy the present account's Keychain (saved passwords and Wi-Fi), its Mail, Messages, Notes or Photos libraries, its browser profile or its settings. If any of those holds something only there, STOP now and reply on the card. If you use Time Machine, check that a backup of the present account finished today.
     Good: you have read it and nothing is lost.
-12. [new admin account] List the old SSH keys that go with the account. Hosts that trust only these keys can no longer be reached by key once the account is deleted. If it asks for a password: `macos / owner-admin-account / login-password`, field `Password`.
+17. [new admin account] List the old SSH keys that go with the account. Hosts that trust only these keys can no longer be reached by key once the account is deleted. If it asks for a password: `macos / owner-admin-account / login-password`, field `Password`.
     ```
     old_ok && { cd /Users/Shared && /usr/bin/sudo -H -u "$OLD_USER" /bin/sh -c 'for f in "$HOME"/.ssh/*.pub; do /usr/bin/ssh-keygen -lf "$f"; done 2>&1' | /usr/bin/tr -cd "[:print:]\n"; }
     ```
     Good: one line per old key (size, fingerprint, name, type). Go on only if you can still reach every host you need some other way: card 19's new key, or the provider's own console. If not, STOP and reply on the card.
-13. [new admin account] Check nothing of the present account is running except Apple's own system helpers. A program is printed as `LOOK` with its full path unless it lives in an Apple system folder. If it asks for a password: `macos / owner-admin-account / login-password`, field `Password`.
+18. [new admin account] Check nothing of the present account is running except Apple's own system helpers. A program is printed as `LOOK` with its full path unless it lives in an Apple system folder. If it asks for a password: `macos / owner-admin-account / login-password`, field `Password`.
     ```
     old_ok && { /usr/bin/sudo /bin/ps -U "$OLD_USER" -o pid=,comm= | /usr/bin/awk '{ sub(/^ +/, ""); sub(/^[0-9]+ +/, ""); p = $0; n = p; sub(/.*\//, "", n); s = (p ~ /^\/(System|usr\/libexec|usr\/sbin|usr\/bin|sbin|bin|Library\/Apple)\//); if (n ~ /^(sh|bash|zsh|dash|ksh|csh|tcsh|fish|perl|ruby|osascript|node)$/ || n ~ /^(python|perl|ruby|node)/) s = 0; if (!s && !(p in seen)) { seen[p] = 1; print "LOOK " (n == "" ? "(no name)" : n) " " (p == "" ? "(no readable path)" : p); bad = 1 } } END { if (!bad) print "nothing besides system helpers" }'; }
     ```
     Good: `nothing besides system helpers`. A `LOOK` line (a program's name and full path): STOP and reply on the card with the line; the present account is still running something. A system helper is a program that lives in an Apple system folder (`/System`, `/usr/libexec`, `/usr/sbin`, `/usr/bin`, `/sbin`, `/bin`, `/Library/Apple`); shells and scripting programs (`sh`, `bash`, `zsh`, `python`, `perl`, `ruby`, `osascript`, `node`) are always listed, wherever they live. The check sees where a program lives, not what it was told to do.
-14. [new admin account] One last look for anything outside its home that its number owns (card 14 steps 5 and 7). If it asks for a password: `macos / owner-admin-account / login-password`, field `Password`.
+19. [new admin account] One last look for anything outside its home that its number owns (card 14 steps 5 and 7). If it asks for a password: `macos / owner-admin-account / login-password`, field `Password`.
     ```
     old_ok && { E="$(/usr/bin/mktemp)"; X="$(/usr/bin/mktemp)"; /usr/bin/sudo /usr/bin/find /System/Volumes/Data -xdev \( -path "/System/Volumes/Data/Users/$OLD_USER" -o -path /System/Volumes/Data/private/var/folders -o -path "/System/Volumes/Data/Users/*/Library/Containers" -o -path "/System/Volumes/Data/Users/*/Library/Group Containers" \) -prune -o -user "$OLD_UID" -print 2>"$E" | /usr/bin/awk -F/ '{ k = "/" $5 "/" $6; n[k]++; t++ } END { for (k in n) printf "%10d %s\n", n[k], k; printf "%10d TOTAL\n", t }' | /usr/bin/sort -rn > "$X"; P=("${pipestatus[@]}"); RC=0; if sweep_errs "$E" "${P[1]}" && [ "${P[2]}" = 0 ] && [ "${P[3]}" = 0 ]; then /bin/cat "$X"; else echo "STOP: the search did not finish cleanly; any total means nothing."; RC=1; fi; /bin/rm -f "$E" "$X"; [ "$RC" = 0 ]; }
     ```
     It skips the `Library/Containers` and `Library/Group Containers` folders of every home: macOS asks permission for each app's data in them, and they hold only data that account's own programs made (the present account's whole home is skipped here anyway and card 17 deletes it). If a macOS window still asks whether Terminal may access data from other apps, click Don't Allow and reply on the card with the app it names: the search then stops with an error line instead of going on. It also skips the system's own temporary folders (`/private/var/folders`): the system makes a few for any account whose programs have run, steps 4 to 6 included, and they hold only caches.
     Good: `find errors: N expected (a file removed while it ran), 0 other`, then exactly one more line: `0 TOTAL`. Any folder line, `other` above 0 or a `STOP` line (ignore any total with it): STOP and paste it; do not go on.
-15. [new admin account] Type the present account's short name again, to confirm that you mean it, and press Return.
+20. [new admin account] Type the present account's short name again, to confirm that you mean it, and press Return.
     ```
     read -r CONFIRM; export CONFIRM
     ```
     Good: nothing printed.
-16. [new admin account] Check the two names are the same before anything is deleted.
+21. [new admin account] Check the two names are the same before anything is deleted.
     ```
     old_ok && need CONFIRM && { [ "$CONFIRM" = "$OLD_USER" ] && echo "same name" || echo "names differ"; }
     ```
-    Good: `same name`. `names differ`: go back to step 15.
-17. [new admin account] Delete the present account and its home. Irreversible. It runs only if the name you typed in step 15 matches, and only if the new admin account is in the disk-unlock list and holds the secure token. Before the delete it writes the account's number into a file only an administrator can read (steps 22 to 24 need it, because the name no longer resolves). Run step 0 again first, directly before this step: the block stops by itself, with nothing deleted, if the administrator password is not settled. With that done `sudo` does not ask during the block, so the only password left is the delete tool's own. Paste the block and press Return; only when that prompt is showing, copy the password, paste it and press Return (nothing shows; type it by hand if the paste is refused). It takes the same entry, `macos / owner-admin-account / login-password`, field `Password` (not `agent-account`). The wording of that prompt is not established: if it names another account, or asks for anything else: STOP and reply on the card, with what it showed. A window from macOS asking you to allow something: STOP and reply on the card. If the tool refuses or prints an error instead, do not run it again: use the fallback below.
+    Good: `same name`. `names differ`: go back to step 20.
+22. [new admin account] Delete the present account and its home. Irreversible. It runs only if the name you typed in step 20 matches, and only if the new admin account is in the disk-unlock list and holds the secure token. Before the delete it writes the account's number into a file only an administrator can read (steps 27 to 29 need it, because the name no longer resolves). Run step 0 again first, directly before this step: the block stops by itself, with nothing deleted, if the administrator password is not settled. With that done `sudo` does not ask during the block, so the only password left is the delete tool's own. Paste the block and press Return; only when that prompt is showing, copy the password, paste it and press Return (nothing shows; type it by hand if the paste is refused). It takes the same entry, `macos / owner-admin-account / login-password`, field `Password` (not `agent-account`). The wording of that prompt is not established: if it names another account, or asks for anything else: STOP and reply on the card, with what it showed. A window from macOS asking you to allow something: STOP and reply on the card. If the tool refuses or prints an error instead, do not run it again: use the fallback below.
     ```
-    old_ok && need CONFIRM && { NA="$(/usr/bin/id -un)"; if ! /usr/bin/sudo -n /usr/bin/true 2>/dev/null; then echo "STOP: the administrator password is not settled: do step 0 again, then this step. Nothing was deleted."; false; elif [ "$CONFIRM" = "$OLD_USER" ] && [ "$(/usr/sbin/sysadminctl -secureTokenStatus "$NA" 2>&1 | /usr/bin/grep -c 'ENABLED')" = 1 ] && [ "$(/usr/bin/sudo /usr/bin/fdesetup list | /usr/bin/grep -c "^$NA,")" = 1 ]; then /usr/bin/sudo /bin/sh -c 'umask 077; mkdir -p /var/db/branchleft-cards && echo "$1" > /var/db/branchleft-cards/old-account-number' sh "$OLD_UID" && /usr/bin/sudo /usr/sbin/sysadminctl -deleteUser "$OLD_USER" -adminUser "$NA" -adminPassword - && echo "account deleted"; else echo "STOP: the names differ, or $NA is missing the secure token or the disk-unlock entry. Nothing was deleted."; false; fi; }
+    old_ok && need CONFIRM && { NA="$(/usr/bin/id -un)"; if ! /usr/bin/sudo -n /usr/bin/true 2>/dev/null; then echo "STOP: the administrator password is not settled: do step 0 again, then this step. Nothing was deleted."; false; elif [ "$CONFIRM" = "$OLD_USER" ] && [ "$(/usr/sbin/sysadminctl -secureTokenStatus "$NA" 2>&1 | /usr/bin/grep -c 'ENABLED')" = 1 ] && [ "$(/usr/bin/sudo /usr/bin/fdesetup list | /usr/bin/grep -c "^$NA,")" = 1 ]; then /usr/bin/sudo /bin/sh -c 'umask 077; /bin/mkdir -p /var/db/branchleft-cards && echo "$1" > /var/db/branchleft-cards/old-account-number' sh "$OLD_UID" && /usr/bin/sudo /usr/sbin/sysadminctl -deleteUser "$OLD_USER" -adminUser "$NA" -adminPassword - && echo "account deleted"; else echo "STOP: the names differ, or $NA is missing the secure token or the disk-unlock entry. Nothing was deleted."; false; fi; }
     ```
-    Good: some lines from `sysadminctl`, then `account deleted`. The line starting `STOP` means nothing was deleted. **Not established:** Apple's documentation says deleting an account that holds a secure token needs another secure-token administrator's credentials, and the tool's help gives `-adminUser` with `-adminPassword -` (ask for it at a prompt) for that; this card's test machine had no real secure-token deletion to show what the prompt looks like. **Fallback if the tool refuses:** in System Settings open Users & Groups, click the `i` next to the present account, click "Delete User...", choose "Delete the home folder", confirm with the new admin account's password. Good: the account disappears from the list and step 18 shows it gone. Apple's tools also refuse to delete the last administrator or the last secure-token user, which is why step 3 comes first.
-18. [new admin account] Check it is gone and who can still unlock the disk. If it asks for a password: `macos / owner-admin-account / login-password`, field `Password`.
+    Good: some lines from `sysadminctl`, then `account deleted`. The line starting `STOP` means nothing was deleted. **Not established:** Apple's documentation says deleting an account that holds a secure token needs another secure-token administrator's credentials, and the tool's help gives `-adminUser` with `-adminPassword -` (ask for it at a prompt) for that; this card's test machine had no real secure-token deletion to show what the prompt looks like. **Fallback if the tool refuses:** in System Settings open Users & Groups, click the `i` next to the present account, click "Delete User...", choose "Delete the home folder", confirm with the new admin account's password. Good: the account disappears from the list and step 23 shows it gone. Apple's tools also refuse to delete the last administrator or the last secure-token user, which is why step 3 comes first.
+23. [new admin account] Check it is gone, who can still unlock the disk, and which Volume Owners the disk has. If it asks for a password: `macos / owner-admin-account / login-password`, field `Password`.
     ```
-    need OLD_USER && { /usr/bin/dscl . -list /Users UniqueID | /usr/bin/awk '$2>=500'; /bin/ls -d "/Users/$OLD_USER" 2>&1; /usr/bin/sudo /usr/bin/fdesetup list; }
+    need OLD_USER && { /usr/bin/dscl . -list /Users UniqueID | /usr/bin/awk '$2>=500'; /bin/ls -d "/Users/$OLD_USER" 2>&1; /usr/bin/sudo /usr/bin/fdesetup list; /usr/sbin/diskutil apfs listUsers /; }
     ```
-    Good: two lines, the new admin account and the agent account, with their numbers; then `No such file or directory`; then the new admin account's line from `fdesetup`.
-19. [new admin account] Restart the Mac from the Apple menu once more, and unlock it with the new admin account.
+    Good: two lines, the new admin account and the agent account, with their numbers; then `No such file or directory`; then the new admin account's line from `fdesetup`; then the `diskutil` list, in which the present account's name no longer appears and the new admin account is still a Volume Owner.
+24. [new admin account] Restart the Mac from the Apple menu once more, and unlock it with the new admin account.
     Good: the new admin account's desktop.
-20. [new admin account] The test runner's virtual machine runs only while the agent account is logged in, and the restart logged it out. Click the person icon in the menu bar, choose the agent account, wait a minute, then choose the new admin account again. Then, in a new Terminal window, type the agent account's short name and press Return.
+25. [new admin account] The test runner's virtual machine runs only while the agent account is logged in, and the restart logged it out. Click the person icon in the menu bar, choose the agent account, wait a minute, then choose the new admin account again. Then, in a new Terminal window, type the agent account's short name and press Return.
     ```
     need() { local v; for v in "$@"; do if [ -z "${(P)v}" ]; then echo "STOP: $v is empty. Nothing was run."; return 1; fi; done; }; short() { /usr/bin/id -un -- "$1" 2>/dev/null; }; norm() { local s; s="$(short "${(P)1}")"; if [ -n "$s" ]; then typeset -g "$1=$s"; fi; }; old_ok() { need OLD_USER OLD_UID || return 1; local o="$(short "$OLD_USER")" a="$(short "$AGENT_USER")" n="$(short "$NEW_USER")"; if [ -n "$o" ] && [ -z "${OLD_UID//[0-9]/}" ] && [ "$OLD_UID" -ge 500 ] && [ "$o" != "$(/usr/bin/id -un)" ] && [ "$o" != "$a" ] && [ "$o" != "$n" ] && [ "$(/usr/bin/id -u -- "$o")" = "$OLD_UID" ] && /usr/sbin/dseditgroup -o checkmember -m "$o" admin 2>/dev/null | /usr/bin/grep -q '^yes'; then return 0; fi; echo "STOP: $OLD_USER is not the present account (it is your own name, the agent account's or the new admin account's, a system account, not an administrator, unknown, or its number is not $OLD_UID). Nothing was run."; return 1; }; agent_ok() { need AGENT_USER || return 1; local a="$(short "$AGENT_USER")" o="$(short "$OLD_USER")" n="$(short "$NEW_USER")"; if [ -n "$a" ] && [ "$(/usr/bin/id -u -- "$a")" -ge 500 ] && [ "$a" != "$(/usr/bin/id -un)" ] && [ "$a" != "$o" ] && [ "$a" != "$n" ]; then return 0; fi; echo "STOP: $AGENT_USER is not the agent account (it is your own name, the present account's or the new admin account's, a system account, or unknown). Nothing was run."; return 1; }; sweep_errs() { local f="$1" s="$2" x y; x="$(/usr/bin/grep -c 'No such file or directory$' "$f" 2>/dev/null)"; y="$(/usr/bin/grep -vc 'No such file or directory$' "$f" 2>/dev/null)"; echo "find errors: $x expected (a file removed while it ran), $y other"; if [ "$y" -gt 0 ] || [ "$s" -gt 1 ] || { [ "$s" -eq 1 ] && [ "$x" -eq 0 ]; }; then /usr/bin/grep -v 'No such file or directory$' "$f" | /usr/bin/head -5; echo "STOP: the search did not run cleanly (exit status $s)."; return 1; fi; return 0; }; read -r AGENT_USER; norm AGENT_USER; export AGENT_USER
     ```
     Good: nothing printed.
-21. [new admin account] Check the agent account is logged in and its virtual machine runs. If it asks for a password: `macos / owner-admin-account / login-password`, field `Password`.
+26. [new admin account] Check the agent account is logged in and its virtual machine runs. If it asks for a password: `macos / owner-admin-account / login-password`, field `Password`.
     ```
     agent_ok && { cd /Users/Shared && /usr/bin/sudo /bin/launchctl print "user/$(/usr/bin/id -u "$AGENT_USER")" >/dev/null 2>&1 && echo "agent account is logged in" || echo "STOP: the agent account is not logged in"; /usr/bin/sudo -H -u "$AGENT_USER" /bin/sh -c '"$HOME/lima-vm/lima-2.2.1/bin/limactl" list ghrunner'; }
     ```
     Good: `agent account is logged in`, then a heading line and one line for `ghrunner` with the status `Running`. Anything else: log in to the agent account again, wait a minute, and repeat.
 
-22. [new admin account] The system keeps a private temporary and cache folder for each account under `/private/var/folders`. The searches in card 14 and in step 14 skip them, because the system makes them again while an account has programs running. Now that the account is deleted and the Mac has restarted, nothing makes them, but they still carry the old number, and the next account the Mac makes would get that number and own them. List them. If it asks for a password: `macos / owner-admin-account / login-password`, field `Password`.
+27. [new admin account] The system keeps a private temporary and cache folder for each account under `/private/var/folders`. The searches in card 14 and in step 19 skip them, because the system makes them again while an account has programs running. Now that the account is deleted and the Mac has restarted, nothing makes them, but they still carry the old number, and the next account the Mac makes would get that number and own them. List them. If it asks for a password: `macos / owner-admin-account / login-password`, field `Password`.
     ```
-    { N="$(/usr/bin/sudo /bin/cat /var/db/branchleft-cards/old-account-number 2>/dev/null)"; if [ -n "$N" ] && [ -z "${N//[0-9]/}" ] && [ "$N" -ge 500 ] && [ "$N" != "$(/usr/bin/id -u)" ] && ! /usr/bin/dscl . -list /Users UniqueID | /usr/bin/awk -v n="$N" '$2 == n { f = 1 } END { exit !f }'; then /usr/bin/sudo /usr/bin/find /private/var/folders -xdev -user "$N" \( -type d \( -perm -020 -o -perm -002 \) -prune -exec /bin/echo LOOK {} \; -o -prune -print \) | /usr/bin/awk '{ print; c++; if ($1 == "LOOK") l++ } END { print c + 0 " entries owned by the old number"; print l + 0 " of them are LOOK (another account can write into that folder; step 23 leaves it alone)" }'; else echo "STOP: the saved account number is missing, or an account has that number again. Nothing was run."; false; fi; }
+    { N="$(/usr/bin/sudo /bin/cat /var/db/branchleft-cards/old-account-number 2>/dev/null)"; if [ -n "$N" ] && [ -z "${N//[0-9]/}" ] && [ "$N" -ge 500 ] && [ "$N" != "$(/usr/bin/id -u)" ] && ! /usr/bin/dscl . -list /Users UniqueID | /usr/bin/awk -v n="$N" '$2 == n { f = 1 } END { exit !f }'; then /usr/bin/sudo /usr/bin/find /private/var/folders -xdev -user "$N" \( -type d \( -perm -020 -o -perm -002 \) -prune -exec /bin/echo LOOK {} \; -o -prune -print \) | /usr/bin/awk '{ print; c++; if ($1 == "LOOK") l++ } END { print c + 0 " entries owned by the old number"; print l + 0 " of them are LOOK (another account can write into that folder; step 28 leaves it alone)" }'; else echo "STOP: the saved account number is missing, or an account has that number again. Nothing was run."; false; fi; }
     ```
-    Good: some folder or file lines (each is the top of something the old account owned; it can sit inside another account's temporary folder; they hold only caches), then `N entries owned by the old number`, where N is the count of lines above it (it may be `0`), then `0 of them are LOOK`. A line starting `LOOK` is a folder that another account can write into: this step does not go into it, step 23 does not remove it, and step 24 will stop on it; STOP and reply on the card with the line. A line starting `STOP`: nothing was run; reply on the card with it.
-23. [new admin account] Remove exactly those entries. Irreversible, but they hold only temporary files and caches. The count is printed first. If it asks for a password: `macos / owner-admin-account / login-password`, field `Password`.
+    Good: some folder or file lines (each is the top of something the old account owned; it can sit inside another account's temporary folder; they hold only caches), then `N entries owned by the old number`, where N is the count of lines above it (it may be `0`), then `0 of them are LOOK`. A line starting `LOOK` is a folder that another account can write into: this step does not go into it, step 28 does not remove it, and step 29 will stop on it; STOP and reply on the card with the line. A line starting `STOP`: nothing was run; reply on the card with it.
+28. [new admin account] Remove exactly those entries. Irreversible, but they hold only temporary files and caches. The count is printed first. If it asks for a password: `macos / owner-admin-account / login-password`, field `Password`.
     ```
     { N="$(/usr/bin/sudo /bin/cat /var/db/branchleft-cards/old-account-number 2>/dev/null)"; if [ -n "$N" ] && [ -z "${N//[0-9]/}" ] && [ "$N" -ge 500 ] && [ "$N" != "$(/usr/bin/id -u)" ] && ! /usr/bin/dscl . -list /Users UniqueID | /usr/bin/awk -v n="$N" '$2 == n { f = 1 } END { exit !f }'; then K="$(/usr/bin/sudo /usr/bin/find /private/var/folders -xdev -user "$N" \( -type d \( -perm -020 -o -perm -002 \) -prune -o -prune -print \) | /usr/bin/wc -l | /usr/bin/tr -d ' ')"; echo "removing $K entries"; /usr/bin/sudo /usr/bin/find /private/var/folders -xdev -user "$N" \( -type d \( -perm -020 -o -perm -002 \) -prune -o -prune -exec /bin/rm -rf {} + \); echo "removed"; else echo "STOP: the saved account number is missing, or an account has that number again. Nothing was run."; false; fi; }
     ```
-    Good: `removing N entries` with the same number step 22 printed minus its `LOOK` lines, then `removed`. A line starting `STOP`: nothing was removed; reply on the card with it.
-24. [new admin account] Check nothing under `/private/var/folders` carries the old number any more, at any depth. If it asks for a password: `macos / owner-admin-account / login-password`, field `Password`.
+    Good: `removing N entries` with the same number step 27 printed minus its `LOOK` lines, then `removed`. A line starting `STOP`: nothing was removed; reply on the card with it.
+29. [new admin account] Check nothing under `/private/var/folders` carries the old number any more, at any depth. If it asks for a password: `macos / owner-admin-account / login-password`, field `Password`.
     ```
     { N="$(/usr/bin/sudo /bin/cat /var/db/branchleft-cards/old-account-number 2>/dev/null)"; if [ -n "$N" ] && [ -z "${N//[0-9]/}" ] && [ "$N" -ge 500 ] && [ "$N" != "$(/usr/bin/id -u)" ] && ! /usr/bin/dscl . -list /Users UniqueID | /usr/bin/awk -v n="$N" '$2 == n { f = 1 } END { exit !f }'; then E="$(/usr/bin/mktemp)"; X="$(/usr/bin/mktemp)"; /usr/bin/sudo /usr/bin/find /private/var/folders -xdev -user "$N" -print 2>"$E" | /usr/bin/awk '{ print; c++ } END { print c + 0 " TOTAL" }' > "$X"; P=("${pipestatus[@]}"); RC=0; if sweep_errs "$E" "${P[1]}" && [ "${P[2]}" = 0 ]; then /bin/cat "$X"; else echo "STOP: the search did not finish cleanly; any total means nothing."; RC=1; fi; /bin/rm -f "$E" "$X"; [ "$RC" = 0 ]; else echo "STOP: the saved account number is missing, or an account has that number again. Nothing was run."; false; fi; }
     ```
     Good: `find errors: N expected (a file removed while it ran), 0 other`, then exactly one more line: `0 TOTAL`. Any other line, including `STOP` (ignore any total with it): STOP and paste it; do not make another account until it is zero.
 
-25. [new admin account] Switch off what card 14 step 1 switched on. In System Settings, open Privacy & Security, then Full Disk Access and, after it, App Management: turn Terminal off in each list. Quit Terminal and open it again. Nothing from here on needs them; a later card that does will say so.
+30. [new admin account] Switch off what card 14 step 1 switched on. In System Settings, open Privacy & Security, then Full Disk Access and, after it, App Management: turn Terminal off in each list. Quit Terminal and open it again. Nothing from here on needs them; a later card that does will say so.
    Good: Terminal is listed and off in both lists.
 
-**Verify:** step 18 printed what it should, step 19 restarted cleanly, step 21 shows the agent account logged in and the machine `Running`, step 24 printed `0 TOTAL` and step 25 turned Terminal's two permissions off.
+**Verify:** step 23 printed what it should, step 24 restarted cleanly, step 26 shows the agent account logged in and the machine `Running`, step 29 printed `0 TOTAL` and step 30 turned Terminal's two permissions off.
 **Go back:** none. This is why it comes after the proof, the hand-over and the new runner.
-**Afterwards:** macOS will give the deleted account's number to the next account made. Card 14 and steps 22 to 24 made sure nothing outside the home carries that number. If you ever make another account, make it from the new admin account and say so on the Desk first.
+**Afterwards:** macOS will give the deleted account's number to the next account made. Card 14 and steps 27 to 29 made sure nothing outside the home carries that number. If you ever make another account, make it from the new admin account and say so on the Desk first.
 
 ---
 
@@ -1136,7 +1202,7 @@ Good: `given back`. Afterwards remove the mark with `/usr/bin/sudo /bin/rm -f /v
    /usr/bin/sudo -v
    ```
    Good: nothing is printed and the prompt comes back: the password was accepted, and the steps below will not ask for it again for a few minutes. `Sorry, try again.` means it was refused: type the password by hand from the Proton Pass entry and try once more. If that is refused too, STOP: nothing was changed; check you are in the new admin account and using the `owner-admin-account` entry, then reply on the card. If a later step shows `Password:` again, paste or type the same entry and carry on. `sudo` forgets the password when its window is closed and when the Mac restarts: after either, run this step again.
-1. [new admin account] Check that card 17 is finished: card 16 is recorded and the present account is gone (its number was saved by card 17 step 17 and no account holds it any more). If it asks for a password: `macos / owner-admin-account / login-password`, field `Password`.
+1. [new admin account] Check that card 17 is finished: card 16 is recorded and the present account is gone (its number was saved by card 17 step 22 and no account holds it any more). If it asks for a password: `macos / owner-admin-account / login-password`, field `Password`.
    ```
    M=/var/db/branchleft-cards; N="$(/usr/bin/sudo /bin/cat "$M/old-account-number" 2>/dev/null)"; if [ -f "$M/card-16-done" ] && [ -n "$N" ] && [ -z "${N//[0-9]/}" ] && [ "$N" -ge 500 ] && ! /usr/bin/dscl . -list /Users UniqueID | /usr/bin/awk -v n="$N" '$2 == n { f = 1 } END { exit !f }'; then echo "card 17 is done: the present account is gone"; else echo "STOP: card 16 is not recorded, or the present account still exists. Do not start this card; finish card 17 first."; false; fi
    ```

@@ -197,6 +197,8 @@ print -r -- "dummy history" > "$HOME/.zsh_history"
 /usr/bin/openssl genrsa -out "$HOME/.config/rehearsal/rehearsal-reviewer.pem" 2048 2>/dev/null
 /bin/chmod 600 "$HOME/.config/rehearsal/"*.pem
 print -r -- "personal note" > "$HOME/Documents/notes.txt"
+print -r -- "loose" > "$HOME/loose-note.txt"
+print -r -- "loose" > "$HOME/loose-uncopied.txt"
 print -r -- "user note" > "$HOME/.claude/CLAUDE.md"
 print -r -- "rtk note" > "$HOME/.claude/RTK.md"
 print -r -- "name: demo" > "$HOME/.claude/skills/demo/SKILL.md"
