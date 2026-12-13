@@ -6,7 +6,7 @@ These cards come after the cutover (the cards that move the agents into the agen
 2. R1, copy out what you keep (within three days of the cutover)
 3. R2, hand over, delete and clean up (within three days of the cutover)
 4. L2, revoke the GitHub logins (after R2)
-5. L3, revoke the other logins (after R2, any day)
+L3, revoke the other logins, is not in this order and not in the total: it goes out only when a row of the agents' list says delete, and today none does.
 
 L4, screen control for the agents, is not in this order: it is done only when the agents show on the Desk that a task needs the screen.
 
@@ -38,17 +38,17 @@ What the blocks read from the cutover:
    ```
    ( /bin/mkdir -p -m 700 "$HOME/.ssh" && [ ! -e "$HOME/.ssh/owner-workstation-2026-12" ] || { echo "STOP: a key with that name already exists. Nothing was made."; exit 1; }; /usr/bin/ssh-keygen -t ed25519 -a 100 -f "$HOME/.ssh/owner-workstation-2026-12" -C owner-workstation-2026-12 || { echo "STOP: the key was not made. Run this step again."; exit 1; }; if /usr/bin/ssh-keygen -y -P "" -f "$HOME/.ssh/owner-workstation-2026-12" >/dev/null 2>&1; then /bin/rm -f "$HOME/.ssh/owner-workstation-2026-12" "$HOME/.ssh/owner-workstation-2026-12.pub"; echo "STOP: the key had no passphrase and was removed. Run this step again and type the passphrase both times."; exit 1; fi; echo "key made" )
    ```
-   Good: a fingerprint (a short code that identifies the key), a small picture (you can ignore it), and `key made`. `already exists`: a key was made before. Go on to step 3 and print it; if step 3 prints nothing, STOP and reply on the card. Any other `STOP`: run this step again.
+   Good: `key made`. `already exists`: a key was made before. Go on to step 3 and print it; if step 3 prints nothing, STOP and reply on the card. Any other `STOP`: run this step again.
 3. [new admin account] Print the public half. A public key is not secret. Select the line and paste it into the Desk answer box.
    ```
    ( [ -s "$HOME/.ssh/owner-workstation-2026-12.pub" ] && /bin/cat "$HOME/.ssh/owner-workstation-2026-12.pub" ) || { echo "STOP: there is no public key to print. Run step 2 first."; false; }
    ```
    Good: one line beginning `ssh-ed25519`. The agents then open one pull request that adds this key where the hosts' keys are delivered. You merge it on GitHub.
-4. [new admin account, Chrome] When the merge card for that pull request comes, open its Files tab. Search the page (Command-F) for the 12 characters this step prints. Do not check by eye.
+4. [new admin account] Run this only if the Desk asks you to. The agents check the pull request's Files tab themselves, against the line you pasted in step 3, and post the result on the Desk.
    ```
    ( /usr/bin/awk '{ print substr($2, length($2) - 11), $3 }' "$HOME/.ssh/owner-workstation-2026-12.pub" ) || { echo "STOP: there is no public key to check. Run step 2 first."; false; }
    ```
-   Good: 12 characters, then the key's name, `owner-workstation-2026-12`. In the pull request every added line must be unrelated to keys, or an `ssh-ed25519` line that ends in those 12 characters and then the key's name. Any other added line that holds a key (starting `ssh-`, `ecdsa-` or `sk-`, or with options such as `command=` or `cert-authority` in front), and any change to `TrustedUserCAKeys` or `AuthorizedKeysFile`: close the pull request without merging.
+   Good: the agents post that the pull request adds only the new key's line. If it adds any other key, or changes `TrustedUserCAKeys` or `AuthorizedKeysFile`: close the pull request without merging.
 5. [new admin account] After the merge, test the new key. The merge card gives the login. It is an address that looks like name@host. Type it and press Return. ssh may ask "Are you sure you want to continue connecting": compare the fingerprint it shows with the one on the merge card, and type yes only if they are the same. Then it asks for the key's passphrase: type or paste `ssh / owner-workstation / new-key-passphrase`, field `Password`.
    ```
    ( read -r "TARGET?Type the login from the merge card, as name@host, and press Return: "; [[ "$TARGET" =~ '^[a-z_][a-z0-9_-]*@[a-z0-9.-]+$' ]] || { echo "STOP: the login is not in the form name@host. Nothing was tried."; exit 1; }; /usr/bin/ssh -o IdentitiesOnly=yes -o ConnectTimeout=20 -i "$HOME/.ssh/owner-workstation-2026-12" -- "$TARGET" true && echo "key login ok" ) || { echo "STOP: the login with the new key failed. Nothing was changed. Reply on the card with this line."; false; }
@@ -59,10 +59,10 @@ What the blocks read from the cutover:
    ( [ -e "$HOME/.ssh/owner-workstation-2026-12" ] || { echo "STOP: no key is saved under that name. Nothing was removed."; exit 1; }; read -r "ANS?This deletes the new private key for good. To go on, type REMOVE and press Return: "; [ "$ANS" = REMOVE ] || { echo "STOP: you did not type REMOVE. Nothing was removed."; exit 1; }; /bin/rm -f "$HOME/.ssh/owner-workstation-2026-12" "$HOME/.ssh/owner-workstation-2026-12.pub" && echo "key files removed" )
    ```
    Good: `key files removed`.
-7. [new admin account, Chrome] After R2 is done and step 5 printed `key login ok`, the agents open a second pull request that removes the old public key from the hosts. Open its Files tab and check that it only removes lines (no line is added). Merge it when the Desk card asks. Good: the old key is gone from the hosts' keys, and step 5 still works.
+7. [new admin account, Chrome] After R2 is done and step 5 printed `key login ok`, the agents open a second pull request that removes the old public key from the hosts. The agents check that it only removes lines. Merge it when the Desk card asks. Good: the old key is gone from the hosts' keys, and step 5 still works.
 
-**Verify:** step 2 printed a fingerprint; step 4 printed 12 characters and the name; step 5 printed `key login ok` after the merge; step 7 is checked on the Desk after R2 is done.
-**Minutes:** steps 1 to 3 on one day (about 10 minutes hands-on, with the Proton Pass entry and its web check); steps 4, 5 and 7 when the agents post the pull request and after the merge (about 7 minutes).
+**Verify:** step 2 printed `key made`; the agents post their check of the pull request on the Desk; step 5 printed `key login ok` after the merge; step 7 is checked on the Desk after R2 is done.
+**Minutes:** steps 1 to 3 on one day (about 6 minutes hands-on); steps 4, 5 and 7 when the Desk asks, after the merge (about 4 minutes). Total for L1: about 10 minutes.
 **Not rehearsed:** steps 1, 4 and 7 (Proton Pass and GitHub in a browser); step 5 needs a real host.
 
 ---
@@ -137,26 +137,23 @@ What the blocks read from the cutover:
 ## Card L2: Revoke the GitHub logins
 
 **Title:** Account move, part 2: 4 of 6
-**Ask:** At GitHub, delete the logins and keys that the old account's tools held. Leave any that the secrets register (the list of every login and key) names as CI's or a host's.
-**Why yours:** They are your GitHub logins. Deleting them cannot be undone.
-**What stops working:** any tool that uses a token you delete. If the secrets register names it as CI's or a host's, stop before it.
-**Stop:** between entries. Nothing here has to be finished in one sitting.
+**Ask:** At GitHub, revoke the GitHub command-line sign-in, and remove the old test runner.
 
-1. [new admin account, Chrome] GitHub, Settings, then Applications, then Authorized OAuth Apps (the apps you allowed into your GitHub account). Revoke the entries whose row in the login table, at the end of these cards, says delete in the Verdict column. Any other entry, including one you do not recognise: leave it and reply on the card. This cannot be undone. Revoking signs the GitHub command line out everywhere. Sign in again if you use it.
-   Good: the list holds nothing you revoked, except the entries whose row says leave it.
-2. [new admin account, Chrome] GitHub, Settings, then Developer settings, then Personal access tokens (classic and fine-grained; long passwords for tools). Delete each token whose row in the login table says delete in the Verdict column. This cannot be undone. A token whose row says leave it: leave it. A token with no row: STOP and reply on the card.
-   Good: the lists hold only tokens whose row says leave it.
-3. [new admin account, Chrome] GitHub, Settings, then SSH and GPG keys (the keys that log you in or sign your changes). Delete the keys named for the old Mac, if their row says delete in the Verdict column. This cannot be undone. Agent commits will no longer be verified as you after this; that is wanted.
-   Good: no key named for the old Mac remains.
-4. [new admin account, Chrome] GitHub, branchLeft/workspace, Settings, Actions, Runners. Remove the old runner (the machine that runs GitHub checks; it shows Offline), but only after the Desk says the new runner, branchleft-agent-ghrunner, has run a job that passed.
-   Good: only branchleft-agent-ghrunner is listed. You have deleted N, the number written above the login table.
+**Checks:** this card goes out only after the workspace's two checks, `hooks-suite` and `register-checks`, have both passed on the new runner. The agents put the two links at the top of this card. If they are missing: STOP and reply on the card.
 
-**Minutes:** about 10 hands-on.
-**Not rehearsed:** all four steps are GitHub pages in a browser.
+1. [new admin account, Chrome] GitHub, Settings, then Applications, then Authorized OAuth Apps (the apps you allowed into your GitHub account). Revoke the GitHub CLI entry. This signs `gh` out everywhere, also in the new admin account. Sign in again there if you use it.
+   Good: the GitHub CLI entry is gone from the list.
+2. [new admin account, Chrome] GitHub, branchLeft/workspace, Settings, Actions, Runners. Remove the old test runner (the machine that runs GitHub checks; it shows Offline).
+   Good: only branchleft-agent-ghrunner is listed. You have deleted 2.
+
+**Minutes:** about 4 hands-on.
+**Not rehearsed:** both steps are GitHub pages in a browser.
 
 ---
 
 ## Card L3: Revoke the other logins
+
+**Not yet:** this card goes out only when a row of the agents' list says delete. Today none does. N rows of this card say delete.
 
 **Title:** Account move, part 2: 5 of 6
 **Ask:** At each provider, delete the tokens and keys the old account's tools used. One provider per sitting is fine.
@@ -169,14 +166,14 @@ What the blocks read from the cutover:
    Good: gone from the list.
 3. [new admin account, Chrome] npmjs.com, Access Tokens: delete the publish token (the token that lets a program publish a package to npm), only if its row says delete in the Verdict column.
    Good: gone from the list.
-4. [new admin account, Chrome] Claude Console, the API keys page (Anthropic's web page for its keys). Find the key the agents used for extra sessions. The login table names its Proton Pass entry; if you do not know which key it is, STOP and reply on the card. Use its menu. Disable it if the menu offers that. If not, STOP and reply on the card. Leave every other key and the spending limit (budget) as they are.
+4. [new admin account, Chrome] Claude Console, the API keys page (Anthropic's web page for its keys). Find the key the agents used for extra sessions. The login table names its Proton Pass entry; if you do not know which key it is, STOP and reply on the card. Use its menu. Disable it only if its row says disable and the menu offers that. If not, STOP and reply on the card. Leave every other key and the spending limit (budget) as they are.
    Good: the key is shown disabled, or it is gone from the list, and no other key changed.
 5. [new admin account, Chrome] Google: on the page that lists apps with access to your Google Account, remove Google Cloud SDK. Pulumi (a cloud set-up tool), if you have a login: delete its access tokens.
-   Good: neither is listed. You have deleted N, the number written above the login table.
+   Good: neither is listed. You have deleted N.
 
 These stay on purpose: the agents' two GitHub App keys, Claude's sign-in in the agent account, the new runner's registration.
 
-**Minutes:** about 14 hands-on across the five providers.
+**Minutes:** about 14 hands-on across the five providers. Not in the total.
 **Not rehearsed:** every step is a provider console in a browser.
 
 ---
