@@ -143,6 +143,8 @@ What the blocks read from the cutover:
 
 **Verify:** step 1 printed `DONE hand over`; step 3 printed `DONE delete`; step 4 printed `DONE clean-up`.
 **Minutes:** about 12 hands-on (step 0 one minute, step 1 two minutes, step 2 one minute, step 3 five minutes including the login window look, step 4 two minutes, step 5 one minute). The waiting is the hand-over and the search, several minutes each on a real disk.
+**More:** the delete itself was run for real on a test Mac, against a throwaway old account with files in its home, with the block's own checks before and after. Only the token reading was stood in for, with the line macOS prints for an account that has a token, because the test Mac's new admin account has none. That reading is the first thing to look at on a real Mac: if it says DISABLED, the block stops and nothing is deleted.
+
 **Not rehearsed:** the restart before the delete and the login window look belong to the cutover and the owner's own screen; the restart is not repeated here. The check for cron, at and processes runs straight before the delete, which is after the restart, so it is the after-restart check as well. Apple's own password window for the delete is rehearsed with a stand-in password, not the real window. Step 5 is System Settings.
 
 ---
