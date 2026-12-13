@@ -465,8 +465,8 @@ def sec_8_9(r: Runner) -> None:
             primary=False, spec=Spec((call(lambda o, cc: None if o.rc != 0 else
                                            "the check passed an invalid file"),
                                       has(r"syntax error")), ("admin",)))
-    sudo_ok = r.terminal("admin").run("/usr/bin/sudo -n /usr/bin/true && echo sudo still works",
-                                      answers=(), typed=None, timeout=60.0)
+    sudo_ok = r.terminal("admin").run("/usr/bin/sudo -v && echo sudo still works",
+                                      answers=(r.ctx.pw["admin"],), typed=None, timeout=60.0)
     r.side("8.x3", "8", sudo_ok.rc == 0 and "sudo still works" in sudo_ok.out,
            f"after the refused install sudo still runs: rc {sudo_ok.rc}")
     m.sh("remove the scratch rule file", f"rm -f {bad_rule}")
@@ -487,7 +487,7 @@ def sec_8_9(r: Runner) -> None:
     # its own login, so the card refuses here and nothing is ended; then the same step with only
     # that console check taken out, so the kill itself is rehearsed
     guard = ('if [ "$(/usr/bin/stat -f %Su /dev/console)" != "$(/usr/bin/id -un)" ]; then echo '
-             '"STOP: the screen in front belongs to another account. Nothing was ended."; else ')
+             '"STOP: the screen in front belongs to another account. Nothing was ended."; false; else ')
     text95 = r.fixture.blocks["9.5"].text
     assert guard in text95 and "; }; fi" in text95, "9.5 no longer has the console guard"
     r.block("9.5", text=text95, label="9.5 (refusal: the screen in front belongs to another account)",
@@ -516,8 +516,8 @@ def sec_10_13(r: Runner) -> None:
     r.not_rehearsable("10.1")
     r.terminal("agent")
     # the card's commands file, as the new admin account saved it: its digest is step 2's first check
-    m.sh("save the card 10 commands file as the new admin account", f"echo rehearsal > "
-         f"/Users/Shared/card-10-commands.txt && chown {c.admin} /Users/Shared/card-10-commands.txt")
+    m.sh("save the card 10 commands file as the new admin account",
+         f"sudo sh -c 'echo rehearsal > /Users/Shared/card-10-commands.txt && chown {c.admin} /Users/Shared/card-10-commands.txt'")
     r.block("10.2")
     r.block("10.2.2")
     run_codesign(r)
@@ -792,6 +792,10 @@ OLD_ITEMS = {
 
 def hide_marker(r: Runner, name: str, action: Callable[[], object]) -> None:
     """Move one mark away, run the action (a control that must stop), put the mark back."""
+    # the mark is written by its card earlier in the real order; a section that starts later
+    # finds it absent, so the control writes it first (a rehearsal seed, not the card's own step)
+    r.machine.sh(f"record {name} as it stands before a control, if it is absent (rehearsal seed)",
+                 f"sudo sh -c 'test -e {MARKS}/{name} || touch {MARKS}/{name}'")
     r.machine.sh(f"hide the mark {name} for a control",
                  f"sudo mv {MARKS}/{name} {MARKS}/{name}.hold")
     try:
@@ -1678,7 +1682,7 @@ def summary(rows: list[Row], fixture: Fixture) -> int:
             counts.setdefault(row.card, {}).setdefault(row.verdict, 0)
             counts[row.card][row.verdict] += 1
     lines += ["", "| card | " + " | ".join(STATUS_ORDER) + " |", "|---|---|---|---|---|"]
-    for card in sorted(counts, key=int):
+    for card in sorted(counts, key=lambda c: (int(c.rstrip('a')), c)):
         lines.append(f"| {card} | " + " | ".join(str(counts[card].get(s, 0))
                                                    for s in STATUS_ORDER) + " |")
     text = "\n".join(lines)
