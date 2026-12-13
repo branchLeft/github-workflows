@@ -101,7 +101,7 @@ SABOTAGES = (
     S(
         READ,
         "a run last updated before the window is not read again",
-        "if at_moment(found[i], \"updated_at\") >= f.since",
+        'if at_moment(found[i], "updated_at") >= f.since',
         "if True",
     ),
     S(
@@ -131,8 +131,69 @@ SABOTAGES = (
     S(
         READ,
         "the no-rules answer is a note, not an unreadable record",
-        "        except PlanHasNoRulesError:\n            return Required(None, False,",
-        "        except ValueError:\n            return Required(None, False,",
+        "        except PlanHasNoRulesError:\n",
+        "        except ValueError:\n",
+    ),
+    S(
+        READ,
+        "the no-rules answer is a note only for a private repository",
+        "            if f.private is not True:\n                raise\n",
+        "            if False:\n                raise\n",
+    ),
+    S(
+        HTTP,
+        "a 403 with another message is not the no-rules answer",
+        'return isinstance(decoded, dict) and decoded.get("message") == NO_RULES_PLAN',
+        "return isinstance(decoded, dict)",
+    ),
+    S(
+        READ,
+        "a run with no updated time is unreadable, not read",
+        'if at_moment(found[i], "updated_at") >= f.since',
+        'if found[i].get("updated_at") is None or at_moment(found[i], "updated_at") >= f.since',
+    ),
+    S(
+        HTTP,
+        "a listing GitHub counts longer than it lists is unreadable",
+        "if total is not None and total > len(items):",
+        "if False:",
+    ),
+    S(
+        CLI,
+        "the lookback defaults to the window when the window is longer",
+        'float(raw["run_lookback_hours"] or max(DEFAULT_LOOKBACK_HOURS, hours))',
+        'float(raw["run_lookback_hours"] or DEFAULT_LOOKBACK_HOURS)',
+    ),
+    S(
+        CLI,
+        "the summary's first line counts the owner's own acts",
+        'return f"No exceptions in {counts(report)}." + owner_sentence(report)',
+        'return f"No exceptions in {counts(report)}."',
+    ),
+    S(RULES, "an owner act is counted", "self.report.owner_acts += 1", "pass"),
+    S(
+        RULES,
+        "an owner push with an unverified commit is a record",
+        "if is_owner_act(e.actor, self.cfg) and verified_all:",
+        "if is_owner_act(e.actor, self.cfg):",
+    ),
+    S(
+        RULES,
+        "an owner-authored commit pushed by another account is a record",
+        "if is_owner_act(e.actor, self.cfg) and verified_all:",
+        'if verified_all and all(maybe(c, "author.login", str) == "owner-one" for c in commits or []):',
+    ),
+    S(
+        RULES,
+        "a lookalike login with the owner's id is not an owner act",
+        "return bool(cfg.owner_ids) and identity_allowed(who, cfg.owners, cfg.owner_ids)",
+        "return bool(cfg.owner_ids) and who is not None and who.id in cfg.owner_ids",
+    ),
+    S(
+        RULES,
+        "an owner login typed as a Bot is not an owner act",
+        "return bool(cfg.owner_ids) and identity_allowed(who, cfg.owners, cfg.owner_ids)",
+        "return bool(cfg.owner_ids) and who is not None and who.login.casefold() in cfg.owners and who.id in cfg.owner_ids",
     ),
     S(
         READ,

@@ -25,6 +25,13 @@ A commit on a default branch came from a pull request that
 
 Dependabot pull requests follow the same approval rule. The ledger reports whatever left that route.
 
+An act of an owner is the owner's own, and is noted rather than reported, when `owner-ids` names the owner. Two acts are noted, each with its link, and the run stays green for them:
+
+- a merge without approval (`merged by the owner without another approval`), with the pull request's title, author, merged head and the last approval given before the merge, so an approval of an earlier head shows;
+- a push with no pull request (`pushed by the owner with no pull request`), with the commits, their authors and committers, and how many are verified. A push in which any commit is not verified stays an exception.
+
+Each note is counted on the summary's first line (`N change(s) by your own account: check it was yours` or `check they were yours`), in the JSON `totals` under `owner_acts`, and in the per-repository table, so the owner sees every such act at a glance. A login alone is not proof, so with no `owner-ids` they stay exceptions. A rewrite of the branch is an exception whoever made it.
+
 ## The primary source: the branch's activity feed
 
 The ledger does not trust commit dates, which the author of a commit chooses. Its primary source is the feed GitHub writes for the branch, `GET /repos/{owner}/{repo}/activity?ref=refs/heads/{default}`. Each entry has a type, an actor, and the `before` and `after` commits of the ref.
@@ -48,9 +55,9 @@ Each exception is one record: repository, kind, commit sha, pull request number 
 
 | Kind | Reported when |
 | --- | --- |
-| `no-pull-request` | A `push` entry in the feed, a merge entry with no merged pull request into the branch, a merge commit that is not its pull request's `merge_commit_sha`, or a listed commit the feed does not account for. An open or unmerged pull request that holds the commit is not a route. The record names the actor and the authors, committers and verified count. It does not say whether the commit was legitimate. |
+| `no-pull-request` | A `push` entry in the feed, a merge entry with no merged pull request into the branch, a merge commit that is not its pull request's `merge_commit_sha`, or a listed commit the feed does not account for. An open or unmerged pull request that holds the commit is not a route. The record names the actor and the authors, committers and verified count. It does not say whether the commit was legitimate. An owner's own push is a note instead, see [the route](#the-route). |
 | `history-rewritten` | A `force_push`, `branch_deletion` or `branch_creation` entry. |
-| `unapproved-merge` | A merged pull request has no qualifying approval at its final head, given no later than `merged_at`. A reviewer's latest decisive review counts: a later change request or a dismissal withdraws an approval, a comment does not, an approval of an earlier head is not an approval of this one, and an approval submitted after the merge approves nothing that was merged. |
+| `unapproved-merge` | A merged pull request has no qualifying approval at its final head, given no later than `merged_at`. A reviewer's latest decisive review counts: a later change request or a dismissal withdraws an approval, a comment does not, an approval of an earlier head is not an approval of this one, and an approval submitted after the merge approves nothing that was merged. An owner's own merge is a note instead, see [the route](#the-route). |
 | `unexpected-merger` | A pull request was merged by an account that is not allowed, or whose merger is not recorded. A login ending in `[bot]` is accepted only as a `Bot`, any other only as a `User`, and a numeric id must match when ids are given. Owner accounts are allowed mergers. |
 | `red-at-merge` | A check the branch's rules **require** (see below) was red as of `merged_at`: its latest attempt that started no later than the merge (per name and app, over every run read for the head with `filter=all`) had not completed by the merge ("pending at merge"), or ended `failure`, `cancelled`, `timed_out` or `startup_failure`. A re-run after the merge cannot hide it. A required context with no run and no status at the merge is red too ("required check missing"). In a repository whose rules use a merge queue, the required checks run on the merge group's commit and not on the pull request's head, so they are read at the pull request's `merge_commit_sha` as of `merged_at` instead; a queued pull request with no `merge_commit_sha` is `unreadable`. A commit status counts the same way: the latest per context at the merge, red unless `success`; a status that failed only after the merge is red. `neutral`, `skipped`, `stale` and `success` are fine. A check that is not required never raises this record; the summary counts them instead. |
 | `no-checks` | The head had no check run and no status at the merge, and nothing was red. |
@@ -58,15 +65,13 @@ Each exception is one record: repository, kind, commit sha, pull request number 
 | `deployment-by-unexpected-actor` | An `approved` approval of a run is by an account outside the allowed list: the reviewer bot, the allowed mergers and the owners, each by login, type and numeric id. |
 | `deployment-off-branch` | A run deployed to an environment, gated or not, at a commit that is not on the default branch. Runs are matched by the default branch and by manual dispatch, and the head commit is compared with the branch. |
 | `environment-ungated` | An environment the caller says must be gated has neither required reviewers nor an enabled custom protection rule. |
-| `unreadable` | Anything the ledger tried to read and could not, or could read but not understand: an API error, a shape it does not know, a repository the token cannot see, a gap in the feed. After bounded retries of a rate limit, the repository is one `unreadable` record. It is never skipped and never read as clean. |
+| `unreadable` | Anything the ledger tried to read and could not, or could read but not understand: an API error, a shape it does not know, a repository the token cannot see, a gap in the feed, a listing GitHub counts longer than it returns (a filtered search is capped at 1,000 results). After bounded retries of a rate limit, the repository is one `unreadable` record. It is never skipped and never read as clean. |
 
 ### Which checks are required
 
 The required checks are read from `GET /repos/{o}/{r}/rules/branches/{default}`: the union of the contexts of every `required_status_checks` rule that applies to the branch. The route is "the checks the branch's rules require were green", so only those are judged. A check that is not required (an advisory lint, a job still running when an owner merged, a matrix job cancelled before it expanded) is not an exception.
 
-An act of an owner is the owner's own and is noted, not reported, when `owner-ids` names the owner: a merge without approval (`merged by the owner without another approval`) and a push with no pull request (`pushed by the owner with no pull request`) are listed in the notes with their link, and the run stays green for them. A login alone is not proof, so with no `owner-ids` they stay exceptions. A rewrite of the branch is an exception whoever made it.
-
-A private repository on a GitHub plan without branch rules answers the rules read with HTTP 403 and GitHub's message that the plan must be upgraded. That exact answer (status 403 and that message) means the repository has no rules: the report notes `GitHub enforces no merge rules here: the plan has none`, and every check run at the merged head is judged, as in the fallback below. Every other rule still runs there. Any other 403 is `unreadable`.
+A private repository on a GitHub plan without branch rules answers the rules read with HTTP 403 and GitHub's message that the plan must be upgraded. That exact answer, from a private repository (its repository read says `private: true`), means the repository has no rules: the report notes `GitHub enforces no merge rules here: the plan has none`, and every check run at the merged head is judged, as in the fallback below. Every other rule still runs there. Any other 403, and that same answer from a public repository or from any other endpoint, is `unreadable`.
 
 If no list can be read, every check is judged and the report says so (a note under the summary table, and `notes` in the JSON): when the rules endpoint answers an error the repository also gets an `unreadable` record; when the branch has no `required_status_checks` rule there is only the note. In that fallback a run cancelled before its matrix expanded (its name still holds the unexpanded template) is ignored, and a check unfinished at the merge is red only if it had not ended `success` by the time of reading.
 
@@ -98,6 +103,8 @@ A night with ordinary, approved deployments is green. The ledger does not read a
 - **What an agent read.** The ledger sees what reached a branch and who touched it. Reading a file, a secret or a log leaves no trace in these endpoints.
 - **An exception made inside an actor's permissions.** A merge by an allowed account, with a qualifying approval, green checks and a pull request that should not have been written, is clean. The ledger checks the route, not the judgement.
 - **An approval that left no record.** An administrator bypass of an environment is not listed in the approvals; the ledger reports the deployment as unapproved and notes that administrators could bypass, but cannot tell a bypass from an approval it did not receive.
+- **An act under the owner's own sign-in.** An agent on the owner's machine that uses the owner's stored git or `gh` sign-in acts as the owner's account, and GitHub cannot tell that from the owner. Such a push or merge is shown as the owner's note, not an exception. The count on the first line is there so the owner can see it and say that it was not them.
+- **Who pushed a pull request's head.** The data does not say who pushed a commit to a pull request's head. A merge by the owner's account through auto-merge, of a head pushed after the owner's approval, is therefore an owner's note, and it cannot be told from the owner pressing merge without an approval. The note shows the last approval and the head it was given at, so the gap is visible; the tool does not guess.
 - **Anything outside the window, and the feed's own limits.** The window is 26 hours by default so a nightly run overlaps the one before it. The feed is asked for the smallest period that holds the window, and a run that was skipped for longer than the window leaves a gap nobody reads.
 - **A deployment waiting for approval (`action_required`).** A run held at its gate has no deployment yet and is not judged. The run is listed while its `created` time is within `run-lookback-hours` of the window's start, and it is read on each night it was last updated inside the window: the night it is approved, starts, finishes or is re-run. A run held at its gate for longer than the lookback is not listed at all, so an approval given after that is missed.
 - **A re-run of an old run.** A re-run (attempt 2) of a run created before the lookback is outside the `created` filter, and it shares the first attempt's approval record. A deployment made that way is not seen.
@@ -113,7 +120,7 @@ All have defaults, so a caller passes only what differs.
 | --- | --- | --- |
 | `repos` | the caller's repository | `owner/name`, separated by commas, spaces or new lines. |
 | `window-hours` | `26` | How far back to read. More than 0, at most 744. |
-| `run-lookback-hours` | `240` | How far before the window a deploy workflow's runs are listed by creation. At least `window-hours`, at most 2160. A run is read only if it was last updated inside the window. |
+| `run-lookback-hours` | the larger of `240` and `window-hours` | How far before the window a deploy workflow's runs are listed by creation. At least `window-hours`, at most 2160. A run is read only if it was last updated inside the window. |
 | `allowed-mergers` | `branchleft-agent[bot]` | Logins that may merge, separated by commas. Compared without regard to case. |
 | `allowed-merger-ids` | the id of that bot | Numeric ids of the accounts in `allowed-mergers`. When set, a merger needs one of them. |
 | `reviewer-bot-login` | `branchleft-reviewer[bot]` | The bot whose approval the route requires. |
@@ -133,7 +140,7 @@ The job holds read scopes only and writes nothing to any repository. The red run
 ## The output
 
 - **A JSON file**, the artifact `ledger-report`, kept 30 days: the window, the totals (`repos`, `commits`, `pull_requests`, `deployments`, `exceptions`), one entry per repository (with its activity entries), and every exception.
-- **A job summary.** With exceptions, a table of them. Without, the plain line `No exceptions in N commits, M pull requests, K deployments across R repos`, followed by a table of what each repository contributed. A clean result shows what was looked at: a repository that quietly returned zero entries is visible. A deployment is a run of a configured deploy workflow.
+- **A job summary.** With exceptions, a table of them. Without, the plain line `No exceptions in N commits, M pull requests, K deployments across R repos`, followed by a table of what each repository contributed. With an owner's own acts, the first line ends with their count, for example `2 changes by your own account: check they were yours.`, and the JSON `totals` carries `owner_acts`. A clean result shows what was looked at: a repository that quietly returned zero entries is visible. A deployment is a run of a configured deploy workflow.
 - **The exit status.** 0 for no exception and nothing unreadable, 1 for at least one record of any kind (`unreadable` included), 2 for a malformed call, which is a refusal and never a pass.
 
 A repository the ledger cannot read is one `unreadable` record. A failure on one entry, pull request or run is one `unreadable` record and the rest are still read.

@@ -226,7 +226,7 @@ class World:
     def __init__(self, repo: str = REPO) -> None:
         self.repo = repo
         self.api = FakeApi()
-        self.api.answers[f"/repos/{repo}"] = {"default_branch": "main"}
+        self.api.answers[f"/repos/{repo}"] = {"default_branch": "main", "private": True}
         self.entries: list[Json] = []
         self.commits: list[object] = []
         self.head = START
@@ -269,8 +269,9 @@ class World:
         author: Json | None = OWNER,
         committer: Json | None = OWNER,
         actor: Json | None = OWNER,
+        verified: bool = True,
     ) -> None:
-        listed = commit_json(sha, author, committer)
+        listed = commit_json(sha, author, committer, verified)
         self.api.answers[f"/repos/{self.repo}/compare/{self.head}...{sha}"] = {"commits": [listed]}
         self._entry("push", sha, actor)
         self.commits.append(listed)
@@ -298,6 +299,8 @@ class World:
         kind: str = "pr_merge",
         merge_commit: str | None = None,
         on_merge_commit: bool = False,
+        title: str = "A change",
+        author: str = "agent-app[bot]",
     ) -> None:
         """`on_merge_commit`: the checks ran on the merge commit (a merge queue), not the head."""
         repo = self.repo
@@ -313,6 +316,8 @@ class World:
         ]
         self.api.answers[f"/repos/{repo}/pulls/{number}"] = {
             "number": number,
+            "title": title,
+            "user": {"login": author},
             "html_url": f"https://github.com/{repo}/pull/{number}",
             "head": {"sha": head},
             "merge_commit_sha": merge_commit or sha,
@@ -759,6 +764,25 @@ class NoRulesOnThePlan(unittest.TestCase):
         self.assertEqual(kinds(report), [Kind.UNREADABLE])
         self.assertFalse(any("no merge rules" in n for n in report.notes))
 
+    def test_the_exact_answer_on_a_public_repository_is_unreadable_and_not_a_note(self) -> None:
+        # GitHub sends this message only for a private repository; a public one cannot have it.
+        world = self.world(PlanHasNoRulesError(f"GET rules answered HTTP 403: {NO_RULES_PLAN}"))
+        world.api.answers[f"/repos/{REPO}"] = {"default_branch": "main", "private": False}
+        world.add_merged_pull(1, "a" * 40, "b" * 40)
+        report = world.audit()
+        self.assertEqual(kinds(report), [Kind.UNREADABLE])
+        self.assertFalse(any("no merge rules" in n for n in report.notes))
+
+    def test_the_exact_answer_on_another_endpoint_is_unreadable_and_not_a_note(self) -> None:
+        world = World()
+        world.add_merged_pull(1, "a" * 40, "b" * 40)
+        world.api.answers[f"/repos/{REPO}/pulls/1/reviews"] = PlanHasNoRulesError(
+            f"GET reviews answered HTTP 403: {NO_RULES_PLAN}"
+        )
+        report = world.audit()
+        self.assertEqual(kinds(report), [Kind.UNREADABLE])
+        self.assertFalse(any("no merge rules" in n for n in report.notes))
+
 
 class OwnerActs(unittest.TestCase):
     """An act of the owner, by login and numeric id, is the owner's own and is noted, not
@@ -770,7 +794,9 @@ class OwnerActs(unittest.TestCase):
         world.add_merged_pull(4, "a" * 40, "b" * 40, merged_by=OWNER, reviews=[])
         report = world.audit(cfg(owner_ids="5"))
         self.assertEqual(report.exceptions, [])
-        self.assertTrue(any("merged by the owner without another approval" in n for n in report.notes))
+        self.assertTrue(
+            any("merged by the owner without another approval" in n for n in report.notes)
+        )
 
     def test_an_owner_merge_with_the_wrong_owner_id_stays_an_exception(self) -> None:
         world = World()
@@ -800,6 +826,146 @@ class OwnerActs(unittest.TestCase):
         world = World()
         world.add_activity("force_push", "c" * 40, actor=OWNER)
         self.assertEqual(kinds(world.audit(cfg(owner_ids="5"))), [Kind.REWRITTEN])
+
+    def prepare(self, world: World) -> None:
+        world.api.answers[f"/repos/{REPO}/activity"] = list(reversed(world.entries))
+        world.api.answers[f"/repos/{REPO}/branches/main"] = {"commit": {"sha": world.head}}
+
+    def summary(self, world: World) -> led.Report:
+        self.prepare(world)
+        return led.audit_all(world.api, cfg(owner_ids="5"), NOW)
+
+    def test_the_first_line_counts_the_owners_own_acts_and_says_check_they_were_yours(self) -> None:
+        world = World()
+        world.add_direct_commit("c" * 40, actor=OWNER)
+        world.add_merged_pull(4, "a" * 40, "b" * 40, merged_by=OWNER, reviews=[])
+        report = self.summary(world)
+        self.assertEqual(report.exceptions(), [])
+        self.assertEqual(report.total("owner_acts"), 2)
+        line = "2 changes by your own account: check they were yours."
+        self.assertTrue(led.clean_line(report).endswith(line))
+        self.assertIn(line, led.render_markdown(report))
+
+    def test_a_single_owner_act_is_named_in_the_singular(self) -> None:
+        world = World()
+        world.add_merged_pull(4, "a" * 40, "b" * 40, merged_by=OWNER, reviews=[])
+        self.assertTrue(
+            led.clean_line(self.summary(world)).endswith(
+                "1 change by your own account: check it was yours."
+            )
+        )
+
+    def test_the_stdout_line_carries_the_owners_own_acts(self) -> None:
+        world = World()
+        world.add_direct_commit("c" * 40, actor=OWNER)
+        self.prepare(world)
+        with tempfile.TemporaryDirectory() as directory:
+            args = led.build_parser().parse_args(
+                [
+                    "audit",
+                    "--repos",
+                    REPO,
+                    "--reviewer-login",
+                    "reviewer-app[bot]",
+                    "--reviewer-id",
+                    "222",
+                    "--owners",
+                    "owner-one",
+                    "--owner-ids",
+                    "5",
+                    "--allowed-mergers",
+                    "agent-app[bot]",
+                    "--json-out",
+                    str(Path(directory) / "report.json"),
+                ]
+            )
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                code = led.run_audit(args, api=world.api, now=NOW)
+        self.assertEqual(code, 0)
+        self.assertIn("1 change by your own account: check it was yours.", out.getvalue())
+        self.assertTrue(out.getvalue().startswith("No exceptions in"))
+
+    def test_the_json_totals_count_the_owners_own_acts_under_their_own_key(self) -> None:
+        world = World()
+        world.add_direct_commit("c" * 40, actor=OWNER)
+        blob = led.report_json(self.summary(world))
+        self.assertEqual(
+            blob["totals"],
+            {
+                "repos": 1,
+                "commits": 1,
+                "pull_requests": 0,
+                "deployments": 0,
+                "checks_not_required": 0,
+                "owner_acts": 1,
+                "exceptions": 0,
+            },
+        )
+
+    def test_the_push_note_carries_the_commits_authors_committers_and_verified_count(self) -> None:
+        world = World()
+        world.add_direct_commit("c" * 40, actor=OWNER)
+        report = world.audit(cfg(owner_ids="5"))
+        (note,) = [n for n in report.notes if "pushed by the owner" in n]
+        self.assertIn("ccccccc", note)
+        self.assertIn("authors owner-one", note)
+        self.assertIn("committers owner-one", note)
+        self.assertIn("1 of 1 verified", note)
+
+    def test_an_owner_push_with_an_unverified_commit_stays_an_exception(self) -> None:
+        world = World()
+        world.add_direct_commit("c" * 40, actor=OWNER, verified=False)
+        self.assertEqual(kinds(world.audit(cfg(owner_ids="5"))), [Kind.NO_PR])
+
+    def test_an_owner_authored_commit_pushed_by_another_account_stays_an_exception(self) -> None:
+        world = World()
+        world.add_direct_commit("c" * 40, author=OWNER, committer=OWNER, actor=AGENT)
+        self.assertEqual(kinds(world.audit(cfg(owner_ids="5"))), [Kind.NO_PR])
+
+    def test_a_lookalike_login_with_the_owner_id_stays_an_exception(self) -> None:
+        lookalike = {"login": "owner-one-2", "id": 5, "type": "User"}
+        world = World()
+        world.add_direct_commit("c" * 40, actor=lookalike)
+        world.add_merged_pull(4, "a" * 40, "b" * 40, merged_by=lookalike, reviews=[])
+        found = kinds(world.audit(cfg(owner_ids="5")))
+        self.assertIn(Kind.NO_PR, found)
+        self.assertIn(Kind.UNAPPROVED, found)
+        self.assertIn(Kind.MERGER, found)
+
+    def test_the_owner_login_typed_as_a_bot_stays_an_exception(self) -> None:
+        typed_bot = {"login": "owner-one", "id": 5, "type": "Bot"}
+        world = World()
+        world.add_direct_commit("c" * 40, actor=typed_bot)
+        self.assertEqual(kinds(world.audit(cfg(owner_ids="5"))), [Kind.NO_PR])
+        world = World()
+        world.add_merged_pull(4, "a" * 40, "b" * 40, merged_by=typed_bot, reviews=[])
+        found = kinds(world.audit(cfg(owner_ids="5")))
+        self.assertIn(Kind.UNAPPROVED, found)
+        self.assertIn(Kind.MERGER, found)
+
+    def test_the_merge_note_carries_the_title_author_and_merged_head(self) -> None:
+        world = World()
+        world.add_merged_pull(
+            4, "a" * 40, "b" * 40, merged_by=OWNER, reviews=[], title="Fix the thing"
+        )
+        report = world.audit(cfg(owner_ids="5"))
+        (note,) = [n for n in report.notes if "merged by the owner" in n]
+        self.assertIn("/pull/4", note)
+        self.assertIn("Fix the thing", note)
+        self.assertIn("by agent-app[bot]", note)
+        self.assertIn("merged head bbbbbbb", note)
+
+    def test_an_owner_merge_note_shows_the_last_approval_at_an_earlier_head(self) -> None:
+        # Auto-merge: a head pushed after the approval is merged on the owner's account. The data
+        # cannot say who pushed that head, so it stays a note, and the note shows the gap.
+        world = World()
+        earlier = review_json(REVIEWER, "APPROVED", "c" * 40)
+        world.add_merged_pull(4, "a" * 40, "b" * 40, merged_by=OWNER, reviews=[earlier])
+        report = world.audit(cfg(owner_ids="5"))
+        self.assertEqual(report.exceptions, [])
+        (note,) = [n for n in report.notes if "merged by the owner" in n]
+        self.assertIn("last approval given before the merge was at ccccccc", note)
 
 
 class UnexpectedMerger(unittest.TestCase):
@@ -1539,6 +1705,14 @@ class RunsCreatedBeforeTheWindow(unittest.TestCase):
         found = world.audit(self.config()).exceptions
         self.assertEqual([e.kind for e in found], [Kind.DEPLOY])
 
+    def test_a_run_with_no_updated_time_is_unreadable_and_not_read_as_clean(self) -> None:
+        run = self.run_of(self.CREATED_FIVE_DAYS_BEFORE, "")
+        del run["updated_at"]
+        world = self.world([run])
+        self.approve(world, STRANGER)
+        found = world.audit(self.config()).exceptions
+        self.assertEqual([e.kind for e in found], [Kind.UNREADABLE])
+
     def test_the_listing_asks_for_runs_created_the_lookback_before_the_window(self) -> None:
         world = self.world([])
         world.audit(self.config())
@@ -1719,6 +1893,36 @@ class Unreadable(unittest.TestCase):
         self.assertIn("reading stopped for this repository", found.description)
 
 
+class RunLookback(unittest.TestCase):
+    """With no lookback named, it is the larger of 240 hours and the window, so a longer window
+    works without one. A lookback the caller names must still reach back at least the window."""
+
+    def raw(self, window: str, lookback: str) -> dict[str, str]:
+        return {
+            "repos": REPO,
+            "window_hours": window,
+            "allowed_mergers": "agent-app[bot]",
+            "allowed_merger_ids": "",
+            "reviewer_login": "reviewer-app[bot]",
+            "reviewer_id": "222",
+            "owners": "owner-one",
+            "owner_ids": "",
+            "deploy_workflows": "{}",
+            "gated_environments": "{}",
+            "run_lookback_hours": lookback,
+        }
+
+    def test_with_no_lookback_a_long_window_gets_a_lookback_as_long_as_itself(self) -> None:
+        self.assertEqual(led.parse_config(self.raw("500", "")).run_lookback_hours, 500.0)
+
+    def test_with_no_lookback_a_short_window_gets_the_default_of_240_hours(self) -> None:
+        self.assertEqual(led.parse_config(self.raw("26", "")).run_lookback_hours, 240.0)
+
+    def test_a_named_lookback_shorter_than_the_window_is_refused(self) -> None:
+        with self.assertRaises(ConfigError):
+            led.parse_config(self.raw("500", "240"))
+
+
 class Output(unittest.TestCase):
     def report(self, world: World) -> led.Report:
         world.audit()
@@ -1730,7 +1934,7 @@ class Output(unittest.TestCase):
         report = self.report(world)
         self.assertEqual(
             led.clean_line(report),
-            "No exceptions in 1 commits, 1 pull requests, 0 deployments across 1 repos",
+            "No exceptions in 1 commits, 1 pull requests, 0 deployments across 1 repos.",
         )
         self.assertIn(
             "No exceptions in 1 commits, 1 pull requests, 0 deployments across 1 repos.",
@@ -1774,6 +1978,7 @@ class Output(unittest.TestCase):
                 "pull_requests": 0,
                 "deployments": 0,
                 "checks_not_required": 0,
+                "owner_acts": 0,
                 "exceptions": 1,
             },
         )
@@ -1989,6 +2194,12 @@ class HttpClient(unittest.TestCase):
         )
         self.serve("/runs2", 200, '{"total_count": 3, "check_runs": [3]}')
         self.assertEqual(self.api.pages("/runs", "check_runs"), [1, 2, 3])
+
+    def test_a_listing_longer_than_it_can_be_read_is_unreadable(self) -> None:
+        # GitHub caps a filtered runs search at 1,000 results: it counts more than it lists.
+        self.serve("/runs", 200, '{"total_count": 1500, "workflow_runs": [1, 2]}')
+        with self.assertRaises(ApiError):
+            self.api.pages("/runs", "workflow_runs")
 
     def test_a_wrong_shape_is_an_error(self) -> None:
         self.serve("/obj", 200, '{"a": 1}')

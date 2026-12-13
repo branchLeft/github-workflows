@@ -142,13 +142,21 @@ class HttpApi:
         """Every item of a paginated list. `key` names the list inside an object answer
         (for example `check_runs`); without it the answer itself is the list."""
         url, items, where = self._base + path, [], path.split("?", 1)[0]
+        total: int | None = None
         for _ in range(MAX_PAGES):
             parsed, link = self._request(url)
+            if key is not None and total is None:
+                total = maybe(parsed, "total_count", int)
             page = parsed if key is None else maybe(parsed, key, list)
             if not isinstance(page, list):
                 unreadable(f"{where} answered a shape this tool cannot read")
             items += page
             if (match := LINK_NEXT_RE.search(link)) is None:
+                if total is not None and total > len(items):
+                    unreadable(
+                        f"{where} counts {total} items but lists only {len(items)}: GitHub "
+                        "caps a filtered search at 1,000 results, so a longer one is not read"
+                    )
                 return items
             url = match.group(1)
         unreadable(f"{where} has more pages than this tool will read")

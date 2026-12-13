@@ -29,8 +29,9 @@ REPO_RE = re.compile(r"^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$")
 WORKFLOW_RE = re.compile(r"^[A-Za-z0-9._-]+\.ya?ml$")
 ENVIRONMENT_RE = re.compile(r"^[A-Za-z0-9._ -]{1,64}$")
 MAX_WINDOW_HOURS = 24 * 31
+DEFAULT_LOOKBACK_HOURS = 240.0
 MAX_RUN_LOOKBACK_HOURS = 24 * 90
-COUNTED = ("commits", "pull_requests", "deployments", "checks_not_required")
+COUNTED = ("commits", "pull_requests", "deployments", "checks_not_required", "owner_acts")
 
 
 @dataclass(frozen=True)
@@ -90,7 +91,7 @@ def parse_config(raw: Mapping[str, str]) -> Config:
     if not 0 < hours <= MAX_WINDOW_HOURS:
         refuse(f"the window must be more than 0 and at most {MAX_WINDOW_HOURS} hours")
     try:
-        lookback = float(raw["run_lookback_hours"])
+        lookback = float(raw["run_lookback_hours"] or max(DEFAULT_LOOKBACK_HOURS, hours))
     except ValueError:
         refuse("the run lookback is not a number of hours")
     if not hours <= lookback <= MAX_RUN_LOOKBACK_HOURS:
@@ -137,8 +138,19 @@ def counts(report: Report) -> str:
     )
 
 
+def owner_sentence(report: Report) -> str:
+    """The owner's own acts, counted on the first line so that each is seen at a glance. Empty
+    when there are none."""
+    count = report.total("owner_acts")
+    if not count:
+        return ""
+    if count == 1:
+        return " 1 change by your own account: check it was yours."
+    return f" {count} changes by your own account: check they were yours."
+
+
 def clean_line(report: Report) -> str:
-    return f"No exceptions in {counts(report)}"
+    return f"No exceptions in {counts(report)}." + owner_sentence(report)
 
 
 def cell(text: str) -> str:
@@ -149,10 +161,13 @@ def render_markdown(report: Report) -> str:
     """The job summary: the exceptions (or the plain clean line), then what each repository
     contributed, so a repository that quietly returned nothing is visible."""
     found = report.exceptions()
-    lines = ["## Ledger", "", clean_line(report) + "."]
+    lines = ["## Ledger", "", clean_line(report)]
     if found:
         unread = sum(1 for e in found if e.kind == Kind.UNREADABLE)
-        lines[2] = f"{len(found)} exception(s), {unread} of them unreadable, in {counts(report)}."
+        lines[2] = (
+            f"{len(found)} exception(s), {unread} of them unreadable, in {counts(report)}."
+            + owner_sentence(report)
+        )
         lines += [
             "",
             "| Repo | Kind | Subject | Who | When | Description |",
@@ -170,13 +185,14 @@ def render_markdown(report: Report) -> str:
         "",
     ]
     lines += [
-        "| Repo | Default branch | Activity entries | Commits | Pull requests | Checks not required | Deployments | Exceptions |"
+        "| Repo | Default branch | Activity entries | Commits | Pull requests | Checks not required | Deployments | Owner acts | Exceptions |"
     ]
-    lines += ["| --- | --- | --- | --- | --- | --- | --- | --- |"]
+    lines += ["| --- | --- | --- | --- | --- | --- | --- | --- | --- |"]
     for r in report.repos:
         lines.append(
             f"| {cell(r.repo)} | {cell(r.default_branch or 'unknown')} | {r.activity_entries} | {r.commits} "
-            f"| {r.pull_requests} | {r.checks_not_required} | {r.deployments} | {len(r.exceptions)} |"
+            f"| {r.pull_requests} | {r.checks_not_required} | {r.deployments} | {r.owner_acts} "
+            f"| {len(r.exceptions)} |"
         )
     notes = [f"- {cell(r.repo)}: {cell(note)}" for r in report.repos for note in r.notes]
     return "\n".join(lines + (["", "Notes:", "", *notes] if notes else [])) + "\n"
@@ -205,7 +221,7 @@ def build_parser() -> argparse.ArgumentParser:
         audit.add_argument(flag, required=True)
     for flag, default in (
         ("--window-hours", "26"),
-        ("--run-lookback-hours", "240"),
+        ("--run-lookback-hours", ""),
         ("--deploy-workflows", "{}"),
         ("--gated-environments", "{}"),
     ):
@@ -236,6 +252,8 @@ def run_audit(args: argparse.Namespace, api: Api | None = None, now: datetime | 
             handle.write(render_markdown(report))
     found = report.exceptions()
     print(f"{len(found)} exception(s):" if found else clean_line(report))
+    if found and owner_sentence(report):
+        print(owner_sentence(report).strip())
     for e in found:
         print(f"  {e.repo} {e.kind} {short(e.sha) if e.sha else '-'} {e.who}: {e.description}")
     return 1 if found else 0

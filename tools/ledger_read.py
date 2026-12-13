@@ -132,6 +132,7 @@ class Reader:
 
     def _read(self, f: Fetched) -> None:
         info = self._try(f, "", partial(self._get, f, ""))
+        f.private = maybe(info, "private", bool)
         branch = maybe(info, "default_branch", str)
         if branch is None:
             if info is not None:
@@ -158,11 +159,18 @@ class Reader:
                 self._run(f, workflow, run)
 
     def _rules(self, f: Fetched, tail: str) -> Required:
-        """The required checks. A plan with no branch rules has none to name: every check is
-        judged instead, and the report says so."""
+        """The required checks. A private repository on a plan with no branch rules has none to
+        name: every check is judged instead, and the report says so. The same answer anywhere
+        else is an error, and is recorded as unreadable.
+
+        Raises:
+            PlanHasNoRulesError: the answer for a repository that is not private.
+        """
         try:
             return read_required(self._pages(f, tail))
         except PlanHasNoRulesError:
+            if f.private is not True:
+                raise
             return Required(None, False, "GitHub enforces no merge rules here: the plan has none")
 
     # -- the activity feed and the commit list ------------------------------------------
@@ -280,18 +288,16 @@ class Reader:
         """The runs created a lookback before the window, last updated inside it. A run is
         updated when it is approved, starts, finishes or is re-run, so each run is read on the
         night it changed. A run last updated before the window was read on an earlier night."""
-        created = quote(">=" + stamp(f.since - timedelta(hours=self._cfg.run_lookback_hours)), safe="")
+        created = quote(
+            ">=" + stamp(f.since - timedelta(hours=self._cfg.run_lookback_hours)), safe=""
+        )
         found: dict[int, object] = {}
         # The runs of the default branch, and every manual dispatch: a dispatch can name any ref.
         for query in (f"branch={quote(f.branch, safe='')}", "event=workflow_dispatch"):
             tail = f"/actions/workflows/{workflow}/runs?{query}&created={created}&per_page=100"
             for run in self._pages(f, tail, "workflow_runs"):
                 found[at(run, "id", int)] = run
-        return [
-            found[i]
-            for i in sorted(found)
-            if at_moment(found[i], "updated_at") >= f.since
-        ]
+        return [found[i] for i in sorted(found) if at_moment(found[i], "updated_at") >= f.since]
 
     def _deployed(self, f: Fetched, run: object) -> list[str]:
         """Environments this run's jobs started a deployment in: a deployment belongs to the run

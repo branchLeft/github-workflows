@@ -189,6 +189,7 @@ class Fetched:
     now: datetime
     since: datetime
     branch: str = ""
+    private: bool | None = None
     head: str = ""
     feed: list[Entry] = field(default_factory=list)
     feed_ok: bool = False
@@ -220,5 +221,6 @@ class RepoReport:
     pull_requests: int = 0
     checks_not_required: int = 0
     deployments: int = 0
+    owner_acts: int = 0
     notes: list[str] = field(default_factory=list)
     exceptions: list[Exc] = field(default_factory=list)

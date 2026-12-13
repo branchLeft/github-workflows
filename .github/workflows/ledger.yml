@@ -66,10 +66,11 @@ on:
           How far back to list a deploy workflow's runs, in hours, measured from
           the start of the window. A run is read on each night it was last updated
           inside the window, so a run held at its gate for days is read the night
-          it is approved. At least window-hours, at most 2160. 240 by default.
+          it is approved. At least window-hours, at most 2160. Empty by default: the
+          larger of 240 hours and window-hours.
         type: string
         required: false
-        default: '240'
+        default: ''
       owner-logins:
         description: >-
           Owner accounts, separated by commas. An approval by one counts, and an
