@@ -7,6 +7,7 @@ from . import (
     action_report,
     apply_gate,
     apply_task,
+    changed_tasks,
     concurrency,
     continue_apply,
     delivery,
@@ -19,6 +20,7 @@ from . import (
     log_line,
     pin,
     push,
+    read_health,
     release_trigger,
     rerun_and_gate,
     scan,
@@ -51,6 +53,8 @@ CASES: list[Case] = [
         hosts_at_once,
         hop_waves,
         release_trigger,
+        changed_tasks,
+        read_health,
     )
     for case in module.CASES
 ]

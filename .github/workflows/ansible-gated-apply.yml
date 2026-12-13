@@ -259,7 +259,8 @@ on:
           run that changed something, a lost connection, an answer that is not the
           expected line): each host's verdict is written to the step summary, the
           log and the summary name every host that failed and the reason, and the
-          job still ends red. A host whose plan failed or was withheld is never
+          job still ends red. A host that applied and answered health=red ends the
+          run red at once and no later wave is started. A host whose plan failed or was withheld is never
           applied either way. The hosts are applied at once in waves: a selected
           host that is the address of ssh_jump2_host is applied after the others
           have ended, and one that is the address of ssh_jump_host after that, so
@@ -1438,6 +1439,12 @@ jobs:
             echo "::error::$1"
             exit 1
           }
+          # A host that applied and then answered health=red. Its own exit status, 12, is not a host's
+          # (host_fanout.py reads it as the unhealthy result) and no other failure of this step ends with it.
+          unhealthy() {
+            echo "::error::$1"
+            exit 12
+          }
           case "$CONTINUE_PAST_FAILED_APPLY" in true | false) ;; *) fail "continue-past-failed-apply must be true or false." ;; esac
           destination_pattern='^[a-z_][a-z0-9_-]{0,31}@[A-Za-z0-9]([A-Za-z0-9.-]{0,251}[A-Za-z0-9])?$'
           [ -n "$APPLY_HOSTS" ] || fail "The guard published no host to apply."
@@ -1690,11 +1697,11 @@ jobs:
             done
             timeout "$limit" ssh "${args[@]}" "$@"
           }
-          re='^pull-trigger verdict=([a-z-]+) exit=([0-9]+) reason=([a-z-]+) mode=apply commit=([0-9a-f]{40}) playbook=[A-Za-z0-9_./-]+ changed=([0-9]+|-)( floor=[0-9a-f]{40})?$'
+          re='^pull-trigger verdict=([a-z-]+) exit=([0-9]+) reason=([a-z-]+) mode=apply commit=([0-9a-f]{40}) playbook=[A-Za-z0-9_./-]+ changed=([0-9]+|-)( floor=[0-9a-f]{40})?( health=(green|red|known-red) count=([0-9]{1,6}))?$'
           # The line of a pushed host. A copy of the one in the ssh-check-hosts
           # action; a test holds the two equal. Each host is judged by its route
           # and by the one line its route speaks.
-          push_re='^push-receiver verdict=([a-z-]+) exit=([0-9]+) reason=([a-z-]+) mode=(check|apply) commit=([0-9a-f]{40}) playbook=[A-Za-z0-9_./-]+ changed=([0-9]+)( floor=[0-9a-f]{40})?$'
+          push_re='^push-receiver verdict=([a-z-]+) exit=([0-9]+) reason=([a-z-]+) mode=(check|apply) commit=([0-9a-f]{40}) playbook=[A-Za-z0-9_./-]+ changed=([0-9]+)( floor=[0-9a-f]{40})?( health=(green|red|known-red) count=([0-9]{1,6}))?$'
 
           # The bundle of a pushed host, made once before any host is asked and
           # read from its start by each call. The same text as in the action.
@@ -1776,7 +1783,7 @@ jobs:
           ask() {
             local num="$1" dest="$2" label="$3" route=pull
             shift 3
-            local rc=0 out line accepted ok=1 matched=no f_verdict="" f_exit="" f_reason="" f_commit="" f_changed="" f_floor="" why="" scan_out scan_hits scan_task playbook detail
+            local rc=0 out line accepted ok=1 matched=no f_verdict="" f_exit="" f_reason="" f_commit="" f_changed="" f_floor="" f_health="" f_count="" why="" scan_out scan_hits scan_task playbook detail
             if [ -n "$PUSH_HOSTS" ] && grep -qxF -- "$dest" <<< "$PUSH_HOSTS"; then
               route=push
             fi
@@ -1810,6 +1817,8 @@ jobs:
                   f_commit="${BASH_REMATCH[5]}"
                   f_changed="${BASH_REMATCH[6]}"
                   f_floor="${BASH_REMATCH[7]# floor=}"
+                  f_health="${BASH_REMATCH[9]}"
+                  f_count="${BASH_REMATCH[10]}"
                 fi
               elif [[ "$line" =~ $re ]]; then
                 matched=yes
@@ -1819,10 +1828,18 @@ jobs:
                 f_commit="${BASH_REMATCH[4]}"
                 f_changed="${BASH_REMATCH[5]}"
                 f_floor="${BASH_REMATCH[6]# floor=}"
+                f_health="${BASH_REMATCH[8]}"
+                f_count="${BASH_REMATCH[9]}"
               fi
             fi
             if [ "$matched" != yes ]; then
               fail "Host $num, $label: the host did not answer with one summary line (exit $rc)."
+            fi
+            # A well formed reply that said red stops every later wave, whatever its exit status and verdict,
+            # so the mark is made before the reply is judged. The reply may still be refused below, and then
+            # the run keeps the status of a refusal and the host is never named settled.
+            if [ "$f_health" = red ]; then
+              : > "$fanout/$(printf '%05d' "$num").fanout.red"
             fi
             if [ "$f_commit" != "$SHA" ] || [ "$f_exit" != "$rc" ]; then
               fail "Host $num, $label: the summary line names another commit or exit status (exit $rc)."
@@ -1871,6 +1888,18 @@ jobs:
               fi
               fail "Host $num, $label: $why"
             fi
+            # The health field, when the host sent one, is judged here once the verdict is one this call
+            # accepts (a red reply that is refused was already marked, above). Green and known-red are
+            # applied. Red is applied and unhealthy: the host's job ends
+            # with the status of its own and the host is never named settled. Nothing the host wrote is
+            # printed but the word and the number, and the pattern allows only those.
+            if [ "$f_health" = red ]; then
+              unhealthy "Host $num, $label: applied and unhealthy (health red, count $f_count)."
+            fi
+            REPLY_HEALTH=""
+            if [ -n "$f_health" ]; then
+              REPLY_HEALTH="health $f_health, count $f_count"
+            fi
             : > "$errfile"
             REPLY_VERDICT="$f_verdict"
             # The playbook the one accepted summary line holds, which its pattern bounds to a path.
@@ -1888,11 +1917,14 @@ jobs:
           # One host: the apply, then the second run, which must change nothing. Any
           # refusal ends it through fail.
           apply_host() {
-            local first
+            local first first_health
             ask "$1" "$2" "apply" "10:applied" "0:unchanged"
             first="$REPLY_VERDICT"
+            first_health="$REPLY_HEALTH"
             ask "$1" "$2" "the second run, which must change nothing" "0:unchanged"
-            printf 'Host %s: %s, then a second run that changed nothing.\n' "$1" "$first" >> "$GITHUB_STEP_SUMMARY"
+            # Without a health field in either reply the line is the one it always was.
+            first_health="${first_health:-$REPLY_HEALTH}"
+            printf 'Host %s: %s%s, then a second run that changed nothing.\n' "$1" "$first" "${first_health:+ ($first_health)}" >> "$GITHUB_STEP_SUMMARY"
             # Only a host whose apply and second run both passed leaves its playbook here; the names
             # of the settled hosts are made from these files and never from the host list.
             printf '%s\n' "$REPLY_PLAYBOOK" > "$fanout/$(printf '%05d' "$1").fanout.playbook"
@@ -1955,10 +1987,18 @@ jobs:
             fi
           done <<< "$HOSTS"
           # The waves: each wave is started at once and waited for to its end, whatever its hosts'
-          # results, before the next begins, so a failure in a wave never stops the next. A host
-          # of wave 1 is no hop; wave 2 is the second hop; wave 3 is the first hop.
+          # results, before the next begins. A host of wave 1 is no hop; wave 2 is the second hop;
+          # wave 3 is the first hop. A failure never stops the next wave, with one exception: a host that answered
+          # health=red in a well formed reply, whatever its exit status and verdict. The wave it is in ends as
+          # any wave does, and no later wave is started; the hosts
+          # of a wave that is not started get a failed result that says so, and are never named settled.
+          halted=false
           if [ "$CONTINUE_PAST_FAILED_APPLY" = true ]; then
             for wave in 1 2 3; do
+              if [ "$halted" = true ]; then
+                python3 "$fanout_script" hold --dir "$fanout" --waves "$fanout/waves.txt" --wave "$wave" || fail "The hosts of wave $wave could not be held."
+                continue
+              fi
               j=0
               in_wave=0
               while IFS= read -r dest; do
@@ -1974,6 +2014,14 @@ jobs:
               if [ "$in_wave" -gt 0 ]; then
                 echo "wave $wave has ended."
               fi
+              # The command says unhealthy=yes or unhealthy=no and exits 0. Anything else, a crash among it,
+              # ends the step: a wave is never started on an answer that was not read.
+              unhealthy_answer=$(python3 "$fanout_script" unhealthy --dir "$fanout") || unhealthy_answer="unread"
+              case "$unhealthy_answer" in
+                unhealthy=yes) halted=true ;;
+                unhealthy=no) ;;
+                *) fail "The results of the hosts of wave $wave could not be read." ;;
+              esac
             done
           fi
           # Every listed host is reported, whatever happened to it; the exit status is the
@@ -1994,6 +2042,7 @@ jobs:
           echo "applied_hosts=$applied_hosts" >> "$GITHUB_OUTPUT"
           failed=$(jq -r '.failed | length' "$fanout/fanout.json")
           failed_hosts=$(jq -r '.failed | map(tostring) | join(", ")' "$fanout/fanout.json")
+          unhealthy_hosts=$(jq -r '[.hosts[] | select(.status == "unhealthy") | .number | tostring] | join(", ")' "$fanout/fanout.json")
           if [ "$fanout_rc" -ne 0 ] && [ "$failed" -eq 0 ]; then
             fail "The report of the hosts ended with exit $fanout_rc but named no failed host."
           fi
@@ -2001,6 +2050,10 @@ jobs:
             fail "The report of the hosts named failed hosts but ended with exit 0."
           fi
           if [ "$CONTINUE_PAST_FAILED_APPLY" != true ] && [ "$failed" -ne 0 ]; then
+            if [ -n "$unhealthy_hosts" ]; then
+              echo "::error::Host(s) $unhealthy_hosts ended applied and unhealthy, so the run is red and no later host is asked."
+              exit 12
+            fi
             exit 1
           fi
           for failed_number in $(jq -r '.failed[]' "$fanout/fanout.json"); do
@@ -2023,6 +2076,15 @@ jobs:
             fi
           fi
           if [ "$failed" -gt 0 ]; then
+            if [ -n "$unhealthy_hosts" ]; then
+              printf 'Failed: host(s) %s. Host(s) %s ended applied and unhealthy: no wave after the one they were in was started.\n' "$failed_hosts" "$unhealthy_hosts" >> "$GITHUB_STEP_SUMMARY"
+              echo "::error::Host(s) $unhealthy_hosts ended applied and unhealthy, so the run is red and no later wave starts."
+              exit 12
+            fi
+            if [ "$halted" = true ]; then
+              printf 'Failed: host(s) %s. A host answered health red: no wave after the one it was in was started.\n' "$failed_hosts" >> "$GITHUB_STEP_SUMMARY"
+              fail "A host answered health red, so no later wave was started, and $failed host(s) failed their apply (host(s) $failed_hosts); the run is red."
+            fi
             printf 'Failed: host(s) %s. Each host after a failed one was still asked.\n' "$failed_hosts" >> "$GITHUB_STEP_SUMMARY"
             fail "$failed host(s) failed their apply: $failed_hosts. The other planned hosts were still applied; the run is red."
           fi

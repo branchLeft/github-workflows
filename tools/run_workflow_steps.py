@@ -20,6 +20,12 @@ import yaml
 USAGE_ERROR = 99
 EXPRESSION = re.compile(r"\$\{\{\s*([^}]*?)\s*\}\}")
 INPUT_REFERENCE = re.compile(r"inputs\.([A-Za-z0-9_-]+)")
+# The only non-input expressions answered, each with a fixed stand-in. The token stand-in
+# is not a credential and has no token shape.
+CONTEXT_STAND_INS = {
+    "github.token": "placeholder-not-a-credential",
+    "github.repository": "example-org/example-repo",
+}
 
 
 class UsageError(Exception):
@@ -27,9 +33,11 @@ class UsageError(Exception):
 
 
 def substitute(text: str, values: dict[str, str]) -> str:
-    """Replace every `${{ inputs.NAME }}` in ``text``; any other expression is refused."""
+    """Replace every `${{ inputs.NAME }}` in ``text``, answer the CONTEXT_STAND_INS; refuse the rest."""
 
     def replace(match: re.Match[str]) -> str:
+        if match.group(1) in CONTEXT_STAND_INS:
+            return CONTEXT_STAND_INS[match.group(1)]
         reference = INPUT_REFERENCE.fullmatch(match.group(1))
         if reference is None:
             raise UsageError(f"unsupported expression: {match.group(0)}")

@@ -194,6 +194,16 @@ inputs:
       Empty (the default) keeps none.
     required: false
     default: ''
+  roles-dir:
+    description: >-
+      The directory of the caller's repository, as a path from its root, that holds
+      one directory per role. A host that would change gets log lines naming the tasks
+      that changed, each by its role and the name and file:line the repository itself
+      holds at sha, read through the GitHub API with the job's own token. The rendered
+      name a host printed is never shown. Empty turns the naming off and leaves the
+      count.
+    required: false
+    default: 'ansible/roles'
 
 outputs:
   has-changes:
@@ -817,6 +827,9 @@ runs:
         JUMP_HOST: ${{ inputs.jump-host }}
         JUMP2_HOST: ${{ inputs.jump2-host }}
         PREVIOUS_TASK_RECORD: ${{ inputs.previous-task-record }}
+        GH_TOKEN: ${{ github.token }}
+        REPO: ${{ github.repository }}
+        ROLES_DIR: ${{ inputs.roles-dir }}
       run: |
         set -euo pipefail
         export LC_ALL=C
@@ -936,27 +949,39 @@ runs:
           if [ -e "$base.route" ]; then
             route=$(cat "$base.route")
           fi
-          re='^pull-trigger verdict=([a-z-]+) exit=([0-9]+) reason=([a-z-]+) mode=check commit=([0-9a-f]{40}) playbook=[A-Za-z0-9_./-]+ changed=([0-9]+|-)( floor=[0-9a-f]{40})?$'
-          push_re='^push-receiver verdict=([a-z-]+) exit=([0-9]+) reason=([a-z-]+) mode=(check|apply) commit=([0-9a-f]{40}) playbook=[A-Za-z0-9_./-]+ changed=([0-9]+)( floor=[0-9a-f]{40})?$'
+          re='^pull-trigger verdict=([a-z-]+) exit=([0-9]+) reason=([a-z-]+) mode=check commit=([0-9a-f]{40}) playbook=[A-Za-z0-9_./-]+ changed=([0-9]+|-)( floor=[0-9a-f]{40})?( health=(green|red|known-red) count=([0-9]{1,6}))?$'
+          push_re='^push-receiver verdict=([a-z-]+) exit=([0-9]+) reason=([a-z-]+) mode=(check|apply) commit=([0-9a-f]{40}) playbook=[A-Za-z0-9_./-]+ changed=([0-9]+)( floor=[0-9a-f]{40})?( health=(green|red|known-red) count=([0-9]{1,6}))?$'
           matched=no
+          # An answer to a check never carries the health field: only the answer to an apply does. The
+          # patterns read the field so that this refusal can say what was wrong, and nothing of the
+          # field is kept or printed.
+          health_in_check=no
           if [ "$line_count" = 1 ]; then
             if [ "$route" = push ]; then
               if [[ "$line" =~ $push_re ]] && [ "${BASH_REMATCH[4]}" = check ]; then
-                matched=yes
-                f_verdict="${BASH_REMATCH[1]}"
-                f_exit="${BASH_REMATCH[2]}"
-                f_reason="${BASH_REMATCH[3]}"
-                f_commit="${BASH_REMATCH[5]}"
-                f_changed="${BASH_REMATCH[6]}"
+                if [ -n "${BASH_REMATCH[8]}" ]; then
+                  health_in_check=yes
+                else
+                  matched=yes
+                  f_verdict="${BASH_REMATCH[1]}"
+                  f_exit="${BASH_REMATCH[2]}"
+                  f_reason="${BASH_REMATCH[3]}"
+                  f_commit="${BASH_REMATCH[5]}"
+                  f_changed="${BASH_REMATCH[6]}"
+                fi
               fi
             elif [ "$route" = pull ]; then
               if [[ "$line" =~ $re ]]; then
-                matched=yes
-                f_verdict="${BASH_REMATCH[1]}"
-                f_exit="${BASH_REMATCH[2]}"
-                f_reason="${BASH_REMATCH[3]}"
-                f_commit="${BASH_REMATCH[4]}"
-                f_changed="${BASH_REMATCH[5]}"
+                if [ -n "${BASH_REMATCH[7]}" ]; then
+                  health_in_check=yes
+                else
+                  matched=yes
+                  f_verdict="${BASH_REMATCH[1]}"
+                  f_exit="${BASH_REMATCH[2]}"
+                  f_reason="${BASH_REMATCH[3]}"
+                  f_commit="${BASH_REMATCH[4]}"
+                  f_changed="${BASH_REMATCH[5]}"
+                fi
               fi
             fi
           fi
@@ -966,7 +991,9 @@ runs:
             note="the SSH connection failed (exit 255)"
             kind="unreachable"
           elif [ "$matched" != yes ]; then
-            if [ "$rc" = 124 ]; then
+            if [ "$health_in_check" = yes ]; then
+              note="the check answer carried a health field, which only an apply answer may carry"
+            elif [ "$rc" = 124 ]; then
               note="the call was stopped at its limit (exit 124)"
             else
               note="the host did not answer with one summary line (exit $rc)"
@@ -1121,6 +1148,17 @@ runs:
             level=notice
           fi
           echo "::$level::$(plain "$label: kind=$kind; note=${note:--}; scan-hits=${hits:-none}; diff-bytes=$size; running-total=$total_bytes; limit=$tripped; playbook=$playbook")"
+          # A host that would change gets the tasks that changed, one log line each, so a drift is read
+          # from the log and not only from the job summary. changed_tasks.py prints the role and the
+          # name and file:line that the repository's own source holds at the commit, never a name the
+          # host rendered, a loop item or a diff line; whatever goes wrong it prints a count only. Its
+          # failure is never the check's: the verdict, the exit and the summary are settled above.
+          if [ "$kind" = drift ] && [ -n "$ROLES_DIR" ]; then
+            changed_lines=$(python3 "$GITHUB_ACTION_PATH/changed_tasks.py" "$cleaned" --label "$label" --repo "$REPO" --sha "$SHA" --roles-dir "$ROLES_DIR" 2> /dev/null) || changed_lines=""
+            while IFS= read -r changed_line; do
+              [ -z "$changed_line" ] || echo "$(plain_task "$changed_line")"
+            done <<< "$changed_lines"
+          fi
           # A host whose diff is withheld, for a secret pattern or for size, also gets where its
           # bytes are: up to 15 lines of bytes and TASK name, largest first, and for each pattern
           # that matched, the task it fell under. host_output_scan.py --report builds every line

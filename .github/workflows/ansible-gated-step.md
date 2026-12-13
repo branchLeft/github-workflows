@@ -160,3 +160,5 @@ green. The self-test workflow runs it on every pull request.
 - The id of `github.triggering_actor` has no context of its own: the guard reads it
   from the users endpoint of the API, by that login, with the job's token, and a
   failed or empty read refuses. It is the id the login holds at that moment.
+
+The answer line may end with ` health=green|red|known-red count=N`. Green and known-red are applied (the summary gains `Health: word, count N.`); red ends the send with exit status 12 and no second run; any other form of the field is refused as a malformed answer. See the README, "The health field of a reply line", and `tools/test_read_health.py`.

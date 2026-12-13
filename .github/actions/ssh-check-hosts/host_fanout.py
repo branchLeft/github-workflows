@@ -20,11 +20,15 @@ from typing import TextIO
 USAGE_ERROR = 2
 FAILED_EXIT = 1
 TIMED_OUT = 124
+# The exit status of a host's job whose reply said `health=red`: applied, and unhealthy. It is the job's own
+# status, never a host's: the apply step and the step sender end with it too. See host_fanout.comments.md, block 3.
+UNHEALTHY_EXIT = 12
 LOG_LIMIT = 40000
 DETAIL_LIMIT = 200
 OK = "ok"
 FAILED = "failed"
 TIMEOUT = "timeout"
+UNHEALTHY = "unhealthy"
 NOT_RUN = "not-run"
 KEPT_COMMANDS = ("::error::", "::warning::", "::notice::")
 PREFIX = re.compile(r"^Host [0-9]+, ")
@@ -106,6 +110,8 @@ def read_result(directory: Path, number: int, text: str) -> HostResult | None:
     if code == 0:
         return HostResult(number, OK, 0, started, ended, note_of(directory, number))
     reason = clean(first_error(text)) or f"exit {code}"
+    if code == UNHEALTHY_EXIT:
+        return HostResult(number, UNHEALTHY, code, started, ended, clean(first_error(text)) or "applied and unhealthy")
     stopped = code == TIMED_OUT or "(exit 124)" in reason
     return HostResult(number, TIMEOUT if stopped else FAILED, code, started, ended, reason)
 
@@ -375,9 +381,55 @@ def waves_command(out_file: Path, environ: Mapping[str, str], out: TextIO) -> in
     return 0
 
 
+def any_unhealthy(directory: Path) -> bool:
+    """Whether any host's job in the directory ended with the unhealthy status, or left the mark of a reply that said red.
+
+    The mark is an empty `.fanout.red` file the apply job writes when a reply was well formed and said `health=red`,
+    whatever its exit status and verdict, so a reply the job refused still stops the waves after it.
+    """
+    if any(directory.glob("*.fanout.red")):
+        return True
+    return any(read_text(path).strip() == str(UNHEALTHY_EXIT) for path in directory.glob("*.fanout.exit"))
+
+
+def unhealthy_command(directory: Path) -> int:
+    """Say `unhealthy=yes` or `unhealthy=no` and exit 0; a usage error, and nothing said, when the directory is not one.
+
+    The caller acts on the words and on the exit status together: a crash of the script says neither word.
+    """
+    if not directory.is_dir():
+        print("::error::The directory of the host jobs does not exist.", file=sys.stderr)
+        return USAGE_ERROR
+    print("unhealthy=yes" if any_unhealthy(directory) else "unhealthy=no")
+    return 0
+
+
+HELD_MESSAGE = "not started: a host of an earlier wave answered health red, so no later wave starts."
+
+
+def hold_command(directory: Path, waves_file: Path, wave: int) -> int:
+    """Leave a failed result for every host of `wave`, so that a wave that is not started is reported, never missing.
+
+    The log is one fixed error line and the status is 1. Nothing of any host is read or printed.
+    """
+    if not directory.is_dir() or not 1 <= wave <= WAVE_COUNT:
+        print("::error::The directory of the host jobs or the wave is not one.", file=sys.stderr)
+        return USAGE_ERROR
+    try:
+        waves = read_waves(waves_file)
+    except WaveError as error:
+        print(f"::error::{error}", file=sys.stderr)
+        return USAGE_ERROR
+    for number in sorted(number for number, held in waves.items() if held == wave):
+        (directory / f"{stem(number)}.fanout.log").write_text(f"::error::Host {number}, {HELD_MESSAGE}\n", encoding="utf-8")
+        (directory / f"{stem(number)}.fanout.exit").write_text(f"{FAILED_EXIT}\n", encoding="utf-8")
+    return 0
+
+
 def main(argv: Sequence[str] | None = None, environ: Mapping[str, str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="Report the jobs of the hosts, after all have finished, or put them in waves.")
-    parser.add_argument("action", choices=["report", "waves"])
+    parser = argparse.ArgumentParser(description="Report the jobs of the hosts, after all have finished, put them in waves, or hold a wave.")
+    parser.add_argument("action", choices=["report", "waves", "unhealthy", "hold"])
+    parser.add_argument("--wave", type=int)
     parser.add_argument("--dir", type=Path)
     parser.add_argument("--numbers")
     parser.add_argument("--title", default="Hosts")
@@ -391,6 +443,14 @@ def main(argv: Sequence[str] | None = None, environ: Mapping[str, str] | None = 
         if args.out is None:
             parser.error("waves needs --out")
         return waves_command(args.out, os.environ if environ is None else environ, sys.stdout)
+    if args.action == "unhealthy":
+        if args.dir is None:
+            parser.error("unhealthy needs --dir")
+        return unhealthy_command(args.dir)
+    if args.action == "hold":
+        if args.dir is None or args.waves is None or args.wave is None:
+            parser.error("hold needs --dir, --waves and --wave")
+        return hold_command(args.dir, args.waves, args.wave)
     if args.dir is None or args.numbers is None:
         parser.error("report needs --dir and --numbers")
     try:

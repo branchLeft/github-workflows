@@ -14,6 +14,9 @@ NO_STDIN_PROTECTION_ACTION = [
     Edit(ACTION, 'check_job "$i" "$dest" "$route" &', 'check_job "$i" "$dest" "$route"'),
 ]
 
+# The optional health field that ends the reply patterns (tools/test_read_health.py).
+FIELD = "( health=(green|red|known-red) count=([0-9]{1,6}))?$'"
+
 CASES: list[Case] = [
     Case(
         "drift exits green on one changed host",
@@ -55,12 +58,12 @@ CASES: list[Case] = [
     ),
     Case(
         "check judge regex drops the dash count of a refusal",
-        [Edit(ACTION, "changed=([0-9]+|-)( floor=[0-9a-f]{40})?$'", "changed=([0-9]+)( floor=[0-9a-f]{40})?$'")],
+        [Edit(ACTION, "changed=([0-9]+|-)( floor=[0-9a-f]{40})?" + FIELD, "changed=([0-9]+)( floor=[0-9a-f]{40})?" + FIELD)],
         [DRIFT_REPORT("test_a_real_refusal_line_with_no_count_is_read_as_its_refusal")],
     ),
     Case(
         "check judge regex drops the floor of a rollback refusal",
-        [Edit(ACTION, "changed=([0-9]+|-)( floor=[0-9a-f]{40})?$'", "changed=([0-9]+|-)$'")],
+        [Edit(ACTION, "changed=([0-9]+|-)( floor=[0-9a-f]{40})?" + FIELD, "changed=([0-9]+|-)" + FIELD)],
         [DRIFT_REPORT("test_a_real_refusal_line_that_carries_the_hosts_floor_is_read_as_its_refusal")],
     ),
     Case(

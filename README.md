@@ -585,6 +585,7 @@ same time"), the step records each host that failed and waits for the rest:
   changed nothing.` or `Host N: FAILED, <the reason the step prints>`. The same reason is
   an error line in the job log, and the closing error names every failed host by number.
 - The step still ends red when any host failed, so the `Ansible checks passed` job is red.
+- One exception to "a failure never stops the next wave": a host that applied and answered `health=red` (see "The health field of a reply line") stops the waves after its own.
 - A host that was not listed by the plan (its plan failed or was withheld) is never asked,
   whatever this input says. This input and `skip-failed-hosts` are independent.
 - Leave it `false` when a commit can depend on an order across hosts: a host after a
@@ -598,6 +599,43 @@ before approving.
 
 Named limits: without this input an apply that fails on one host still stops the hosts
 after it (the first failure ends the run, as before); the hosts before it were applied.
+
+#### The health field of a reply line
+
+A host's one summary line may end with one more field, after `floor=` when that is there:
+
+```text
+pull-trigger verdict=V exit=N reason=R mode=M commit=SHA playbook=P changed=C health=H count=K
+```
+
+`H` is `green`, `red` or `known-red`; `K` is a number of one to six digits. The same two fields end the
+`push-receiver` line and the `mode=step` line (after `step=`). Every reader accepts a line with the
+field and a line without it, so a host can start sending it without turning a delivery red. The readers
+are the apply job (a pulled and a pushed host), the `ssh-check-hosts` action (the plan, and so the drift
+check, which calls it), and `ansible-gated-step.yml`.
+
+- Without the field, every verdict, exit status, output and summary is what it was.
+- `green` and `known-red` are applied. The step summary line then reads `Host N: applied (health green,
+  count 0), then a second run that changed nothing.`
+- `red` is a new verdict, **applied and unhealthy**. When the verdict itself is one the call accepts, the
+  host's job ends with exit status
+  12, a status no other failure of the step has, and the log says `Host N, apply: applied and unhealthy
+  (health red, count K).` The host gets no second run, is never named in `applied_hosts` or
+  `settled_hosts` (so its release is never tagged settled), and the step ends with status 12. Without
+  `continue-past-failed-apply` the hosts after it are not asked; with it, the waves after the one it was in
+  are not started (the hosts of a wave not started are reported as failed, "not started", and are never
+  settled). A red on the second run is read the same way. Nothing else is done with it: no return, no page.
+- A well-formed reply that says `health=red` stops every later wave whatever its exit status and verdict,
+  also when the call refuses it (an exit 30 `failed` on the first ask, an exit 10 `applied` on the second
+  run). The run then keeps the status of that refusal, which is 1, the host is never named settled, and
+  the log says `A host answered health red, so no later wave was started`. A field that is not well
+  formed stops nothing: it is refused as a malformed reply.
+- Any other form is refused as a malformed reply is: an unknown word, a repeated field, a field without its
+  count or with a count that is not 1 to 6 digits, text after it, or the field out of place. The log says
+  `the host did not answer with one summary line`.
+- Only the fixed words and the number are ever printed. The text the host sent is not.
+- A check-mode reply (the plan and the drift check) never carries the field. One that does is refused, and
+  the note says `the check answer carried a health field, which only an apply answer may carry`.
 
 #### Which runs reach a host
 
@@ -853,8 +891,10 @@ The receiver answers with one summary line on standard
 output, with the same fields as the pull trigger's line and the same exit statuses:
 
 ```text
-push-receiver verdict=V exit=N reason=R mode=M commit=SHA playbook=P changed=C
+push-receiver verdict=V exit=N reason=R mode=M commit=SHA playbook=P changed=C [floor=F] [health=H count=K]
 ```
+
+The two last fields are optional; see "The health field of a reply line".
 
 **How a pushed host is chosen and held to the plan.**
 
@@ -1027,7 +1067,8 @@ README changes, so does this list.
 - The remote command is the 40-digit commit id and nothing else; the mode is
   fixed by the key's forced command.
 - Standard output is one line: `pull-trigger verdict=V exit=N reason=R mode=M
-  commit=SHA playbook=P changed=C`. Standard error is the playbook's output,
+  commit=SHA playbook=P changed=C`, which may end with `health=H count=K` (see "The health field
+  of a reply line"). Standard error is the playbook's output,
   with `--diff` in check mode.
 - The exit status is 0 (unchanged), 10 (applied), 11 (check mode would change),
   20, 21, 30, 31 or 40 (refused, busy, failed, timed out, error). A second request
@@ -1041,6 +1082,7 @@ README changes, so does this list.
 | Plan row says the diff matched a secret pattern | A line of the diff looks like a credential (see "What the scan reads" for the shapes that do not count), or holds the check key | Fix the task with `no_log: true` and `diff: false` (ANS-16). The diff is withheld and the job fails. The log and the summary section "where the withheld output is" name the task each pattern fell under (see "Where a withheld host's bytes are"). |
 | Plan row says the diff is too large | More than 300 KB for a host or 900 KB in all | Split the change. The approver must be able to read the whole plan. The same section lists the 15 largest tasks by bytes. |
 | Apply job red, reason `rollback` | The host already ran a newer commit on main than the one approved. The failure message names the planned commit, and names the host's last applied commit when the host's one summary line carries the optional `floor=` field. Without that field the message says the floor is in the host's journal, because the host's stderr is withheld from the public log: read it there. | Nothing to do on a linear main: the newer commit includes this one's changes. With a merge commit the floor can be a mainline commit that does not contain a planned side-branch commit, so check before relying on that. If that newer apply failed, fix forward with a new commit, as for any red host. |
+| Apply job red, "applied and unhealthy", exit status 12 | A host applied and its reply said `health=red` | Nothing further is done by the workflow. The host is not settled and, with waves, the later waves were not started. Read the host's own journal. |
 | Apply job red, "second run" | The apply left something to change, so the role is not idempotent (ANS-11) | Fix the role. The host is already at the applied state. |
 | Apply job red on one host | Hosts after it were not touched; hosts before it were applied | Read the host's log, fix forward with a new commit. |
 | Gate job red, "expected skipped" | A plan or apply ran in a run that cannot reach a host | A defect in a caller's use of the workflow. |
@@ -1134,8 +1176,9 @@ README changes, so does this list.
 `tools/run_workflow_steps.py WORKFLOW JOB --input NAME=VALUE --step "Step name"`
 runs the named steps of one job exactly as their `run:` text is written, in order,
 under `bash -e`, in the job's default working directory. `--step-input STEP
-NAME=VALUE` replaces one input for one step. It understands only the expression
-`${{ inputs.NAME }}`. Any other expression, a step with `uses`, `if`, `shell` or a
+NAME=VALUE` replaces one input for one step. It understands the expression
+`${{ inputs.NAME }}`, and answers `github.token` and `github.repository` with fixed
+stand-ins. Any other expression, a step with `uses`, `if`, `shell` or a
 `working-directory` of its own, a missing step or input, or an expression in run
 text, stops it with exit status 99 before any step runs. Otherwise it stops at the
 first failing step and returns that step's status. A step's lines for `GITHUB_PATH`
@@ -1324,6 +1367,43 @@ is copied. A header counts only as a whole line `TASK [name]` and a run of stars
 at 120 characters, and any character outside letters, digits, space and `_ . / : ; , ( ) = -` becomes
 `?`. A name that itself reads as a secret is replaced by its number in the output. The scan that
 withholds is unchanged and the caps are the same.
+
+#### Which task changed
+
+A host that would change (`kind=drift`) adds lines to the job log, after its `host N: kind=drift`
+line, so a drift can be read through the API from the log and not only from the signed-in job summary:
+
+```text
+host 3: changed tasks: 1 task(s) with 1 changed result(s)
+host 3: changed task: role=host_baseline; task=[Install the unattended upgrades package]; source=ansible/roles/host_baseline/tasks/main.yml:2; results=1
+```
+
+`.github/actions/ssh-check-hosts/changed_tasks.py` builds them. It finds the tasks that have a
+`changed:` result under their `TASK [role : name]` header in the host's cleaned output, then reads the
+role's `tasks/*.yml` from the caller's repository at the commit being checked (the contents API, with
+the job's own `github.token`, at most five roles and 40 files each, in two minutes), and prints the
+role, the name and the file and line that the repository itself holds. It never prints:
+
+- the name the host rendered (a template can carry an address or a host name), a loop item, a diff
+  line, a path built from a variable, or anything a module returned. They are read only to count and
+  to look a name up;
+- a source name that reads as a secret to the scan above (only its file and line);
+- a role directory the repository does not list.
+
+A rendered name is matched to every source name of its role that it equals or whose fixed text fits
+it, and each template is shown as `...`. When one source name fits, it is printed. When more than one
+fits (a fixed name and a template, or two templates), no name is chosen: the row reads
+`task=[one of N source names]` with each file and line, up to three. A task that no source name
+matches, or that fits more than three, or whose rendered name is longer than 120 characters, is
+`unnamed task in role X`; one that is in no role is `unnamed task outside any role`. At most 10 task
+rows are printed, and a last line says how many were not listed. The headline counts the results of
+the tasks that have a header; results under no header (a handler) are in their own row.
+
+It fails closed: no `TASK` header in the output, a source that cannot be read, a wrong argument, an
+exception or a run that passes 30 seconds prints `host N: changed tasks: not read (K changed
+result(s) counted)` and nothing else (K is not given when no changed result was found in the output).
+Its failure is ignored by the step, so the verdict, the exit code, the approval digest and the job
+summary are those of a run without it. It adds no job summary text.
 
 #### What a red run means, and how to clear it
 
@@ -1984,6 +2064,7 @@ job loads the host check"), and it takes the secrets as inputs.
 | `only-hosts` | empty | One line of host names, separated by spaces, that picks the hosts `apply-hosts` holds: only the named hosts that are clean or would change (the playbook name, `alpha` for `ansible/playbooks/alpha.yml`). A host that would change and is not named is held back and listed in `unnamed-changing-hosts`. Empty keeps every clean or changing host. Refused with `fail-on-changes`. See "Which hosts the apply covers, and what a run settled" under `ansible-gated-apply.yml`. |
 | `previous-task-record` | empty | The path of the task record of the caller's previous run. A host that fails on the task it names for that host is flagged as a repeat. Empty, missing or unreadable flags nothing and is never a failure. |
 | `task-record-name` | empty | The name of the run artifact that keeps this run's task record, for the next run to read. Empty keeps none. |
+| `roles-dir` | `ansible/roles` | The directory of the caller's repository that holds one directory per role. A host that would change gets log lines naming its changed tasks (see "Which task changed"). Empty turns the naming off and leaves the count. |
 
 | Output | Meaning |
 | --- | --- |
@@ -2012,6 +2093,7 @@ exit status):
 | 30, 31, 40, or an answer that contradicts itself | `failed` | red | red |
 | 255, the SSH call failed | `unreachable` | red | red |
 | not one summary line for this commit | `no-answer` | red | red |
+| a check reply that carries the `health=` field | `no-answer` | red | red |
 | any of the above with a diff that matched a secret pattern or is too large | `withheld` | red | red |
 
 With `skip-failed-hosts` true, every row marked red in the Plan column is a failed host that is left out of

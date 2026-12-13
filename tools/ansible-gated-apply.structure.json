@@ -101,6 +101,11 @@
         "description": "With push-hosts, the value of github.event.repository.private, passed as it is. A bundle carries the whole history of the repository to the host, so only the exact value false is accepted: an empty or any other value refuses.",
         "required": false
       },
+      "roles-dir": {
+        "default": "ansible/roles",
+        "description": "The directory of the caller's repository, as a path from its root, that holds one directory per role. A host that would change gets log lines naming the tasks that changed, each by its role and the name and file:line the repository itself holds at sha, read through the GitHub API with the job's own token. The rendered name a host printed is never shown. Empty turns the naming off and leaves the count.",
+        "required": false
+      },
       "sha": {
         "description": "The commit to ask about, 40 lowercase hex digits.",
         "required": true
@@ -246,18 +251,21 @@
             "DRY_RUN": "${{ inputs.dry-run }}",
             "ENVIRONMENT": "${{ inputs.environment }}",
             "FAIL_ON_CHANGES": "${{ inputs.fail-on-changes }}",
+            "GH_TOKEN": "${{ github.token }}",
             "HOST_KEYS": "${{ inputs.host-check-keys }}",
             "JUMP2_HOST": "${{ inputs.jump2-host }}",
             "JUMP_HOST": "${{ inputs.jump-host }}",
             "ONLY_HOSTS": "${{ inputs.only-hosts }}",
             "PREVIOUS_TASK_RECORD": "${{ inputs.previous-task-record }}",
+            "REPO": "${{ github.repository }}",
+            "ROLES_DIR": "${{ inputs.roles-dir }}",
             "SHA": "${{ inputs.sha }}",
             "SKIP_FAILED_HOSTS": "${{ inputs.skip-failed-hosts }}",
             "SSH_KEY": "${{ inputs.check-key }}"
           },
           "id": "report",
           "name": "Judge the answers, scan the diff and write the result",
-          "run-sha256": "0efcf95ab34a334a5d312d22b6c1705ee147c25f74250609cf4a6db019803df0",
+          "run-sha256": "5fca3bef6da2f6f7ff61df872715726673ce40e7eda8ced549dd77d649d8a266",
           "shell": "bash"
         },
         {
@@ -799,7 +807,7 @@
             },
             "id": "apply",
             "name": "Apply on each host, then run it again to prove nothing is left to change",
-            "run-sha256": "e302af306bc165f965b24712e8c9a5b614e516c8ec012902ee4d78442dd750df"
+            "run-sha256": "be33778bfc99a288073659e526af6e09ae8ef3d5670dad2892e0d559e555e283"
           }
         ],
         "timeout-minutes": "${{ inputs.apply-timeout-minutes }}"
@@ -1249,7 +1257,7 @@
           },
           "continue-past-failed-apply": {
             "default": false,
-            "description": "false (the default) stops the apply at the first host whose apply fails: the hosts after it get nothing in that run. true goes on to the hosts that remain after one host's apply fails (a failed first run, a second run that changed something, a lost connection, an answer that is not the expected line): each host's verdict is written to the step summary, the log and the summary name every host that failed and the reason, and the job still ends red. A host whose plan failed or was withheld is never applied either way. The hosts are applied at once in waves: a selected host that is the address of ssh_jump2_host is applied after the others have ended, and one that is the address of ssh_jump_host after that, so a host that other hosts are reached through is not applied while they are. Leave it false when a commit can depend on an order across hosts, because a host after a failed one then runs without it.",
+            "description": "false (the default) stops the apply at the first host whose apply fails: the hosts after it get nothing in that run. true goes on to the hosts that remain after one host's apply fails (a failed first run, a second run that changed something, a lost connection, an answer that is not the expected line): each host's verdict is written to the step summary, the log and the summary name every host that failed and the reason, and the job still ends red. A host that applied and answered health=red ends the run red at once and no later wave is started. A host whose plan failed or was withheld is never applied either way. The hosts are applied at once in waves: a selected host that is the address of ssh_jump2_host is applied after the others have ended, and one that is the address of ssh_jump_host after that, so a host that other hosts are reached through is not applied while they are. Leave it false when a commit can depend on an order across hosts, because a host after a failed one then runs without it.",
             "required": false,
             "type": "boolean"
           },
@@ -1582,6 +1590,10 @@
             "run-sha256": "c02c86ab3688e2e3e26c2a4ae3bf8e7876bb0c65233850e9e90d10dc108cff0f"
           },
           {
+            "name": "Run the tests of the optional health field on a host's reply line",
+            "run-sha256": "45bf13c96357573c5e958dab583ae4894cb1ac035785e97513e78d71457786a7"
+          },
+          {
             "name": "Run the tests of the script that scans a host's output",
             "run-sha256": "616d72aec95dde46a63a864ab7470832b153ea2b6d67769cb14a2ec601ba05c7"
           },
@@ -1611,6 +1623,9 @@
           ".github/dependabot.yml",
           "tools/test_ansible_gated_apply.py",
           "tools/test_host_fanout.py",
+          "tools/test_read_health.py",
+          ".github/workflows/ansible-gated-step.yml",
+          "tools/test_ansible_gated_step.py",
           "tools/test_host_output_scan.py",
           "tools/test_host_select.py",
           "tools/test_ssh_task_record.py",
@@ -1636,6 +1651,9 @@
           ".github/dependabot.yml",
           "tools/test_ansible_gated_apply.py",
           "tools/test_host_fanout.py",
+          "tools/test_read_health.py",
+          ".github/workflows/ansible-gated-step.yml",
+          "tools/test_ansible_gated_step.py",
           "tools/test_host_output_scan.py",
           "tools/test_host_select.py",
           "tools/test_ssh_task_record.py",

@@ -16,14 +16,17 @@ from ..suites import (
 )
 from ..text import indented
 
+# The optional health field that ends the reply patterns (tools/test_read_health.py).
+FIELD = "( health=(green|red|known-red) count=([0-9]{1,6}))?$'"
+
 CASES: list[Case] = [
     Case(
         "apply judge regex drops the dash count of a refusal",
         [
             Edit(
                 GATED_APPLY,
-                "changed=([0-9]+|-)( floor=[0-9a-f]{40})?$'",
-                "changed=([0-9]+)( floor=[0-9a-f]{40})?$'",
+                "changed=([0-9]+|-)( floor=[0-9a-f]{40})?" + FIELD,
+                "changed=([0-9]+)( floor=[0-9a-f]{40})?" + FIELD,
             ),
         ],
         [APPLY("test_a_real_refusal_line_with_no_count_fails_the_apply_with_its_reason_and_asks_no_second_run")],

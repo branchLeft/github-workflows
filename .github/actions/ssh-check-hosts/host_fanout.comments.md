@@ -65,8 +65,34 @@ adds a last column, Wave, to the table and a `wave` to each host of fanout.json.
 cannot be read is a usage error and nothing is reported.
 
 The step starts the hosts of wave 1, waits for every one of them to end, whatever its result,
-starts the hosts of wave 2 and waits, then wave 3. A failure in a wave never stops the next:
+starts the hosts of wave 2 and waits, then wave 3. A failure in a wave never stops the next, except a host
+that ended unhealthy, which stops the waves after its own (block 3).
 continue-past-failed-apply is true when the waves are used, and its contract is that every
-selected host is attempted. The plan step has no waves: a plan is a check-mode run, which changes
+selected host is attempted, a host in a wave that is not started apart. The plan step has no waves: a plan is a check-mode run, which changes
 nothing on a host, so a host that is a hop cannot lose a session to it.
 ```
+
+## Block 3 (the unhealthy status, `unhealthy` and `hold`)
+
+A host's reply line may end with `health=green|red|known-red count=N` (README, "The health field of a
+reply line"). A reply that says `red` after an accepted verdict ends that host's job with the status
+`UNHEALTHY_EXIT`, 12. It is the job's own status, not a host's: the apply step and the step sender end with it
+too, and a test holds every place that names it equal. `read_result` reports such a host as `unhealthy`, which is
+never ok, so the table and `fanout.json` name it and the step is red.
+
+host_fanout.py unhealthy --dir DIR
+
+says `unhealthy=yes` when any host's job in DIR ended with that status, or left the empty `NNNNN.fanout.red`
+mark that the apply job makes for a well-formed reply that said red (whatever its exit status and verdict, also
+one the job then refused), and `unhealthy=no` otherwise; both with exit 0. When DIR is not a directory it says
+nothing and exits 2. The apply step runs it after each wave and takes only the two words as an answer: any other
+output, or any other exit status, a crash among them, ends the step, so a wave is never started on an answer
+that was not read.
+
+host_fanout.py hold --dir DIR --waves FILE --wave N
+
+writes, for each host the waves file puts in wave N, a log of one fixed error line (`not started: a host of an
+earlier wave answered health red, so no later wave starts.`) and the exit status 1, so a wave that was
+not started is reported failed with that reason and is never missing and never settled. It reads nothing of any
+host. The apply step runs it for each wave after the first one that held a red host, instead of starting the
+wave. A failure that is not red still never stops a later wave.

@@ -992,6 +992,9 @@ class StructureTests(unittest.TestCase):
                 "JUMP_HOST": "${{ inputs.jump-host }}",
                 "JUMP2_HOST": "${{ inputs.jump2-host }}",
                 "PREVIOUS_TASK_RECORD": "${{ inputs.previous-task-record }}",
+                "GH_TOKEN": "${{ github.token }}",
+                "REPO": "${{ github.repository }}",
+                "ROLES_DIR": "${{ inputs.roles-dir }}",
             },
         }
         for step_id, expected in cases.items():
@@ -1110,8 +1113,10 @@ class StructureTests(unittest.TestCase):
         inputs = ACTION_DOC["inputs"]
         self.assertEqual(
             set(inputs),
-            {"hosts", "known-hosts", "check-key", "host-check-keys", "jump-host", "jump-key", "jump2-host", "jump2-key", "jump2-hosts", "push-hosts", "push-playbook", "push-dry-run-stub", "push-repo-private", "sha", "dry-run", "dry-run-stub", "working-directory", "host-timeout", "total-timeout", "environment", "fail-on-changes", "skip-failed-hosts", "only-hosts", "previous-task-record", "task-record-name"},
+            {"hosts", "known-hosts", "check-key", "host-check-keys", "jump-host", "jump-key", "jump2-host", "jump2-key", "jump2-hosts", "push-hosts", "push-playbook", "push-dry-run-stub", "push-repo-private", "sha", "dry-run", "dry-run-stub", "working-directory", "host-timeout", "total-timeout", "environment", "fail-on-changes", "skip-failed-hosts", "only-hosts", "previous-task-record", "task-record-name", "roles-dir"},
         )
+        self.assertEqual(inputs["roles-dir"]["default"], "ansible/roles")
+        self.assertIs(inputs["roles-dir"]["required"], False)
         self.assertEqual(inputs["fail-on-changes"]["default"], "false")
         self.assertEqual(inputs["skip-failed-hosts"]["default"], "false")
         self.assertIs(inputs["skip-failed-hosts"]["required"], False)
@@ -1920,12 +1925,15 @@ def report_env(**changes: str) -> dict[str, str]:
         "JUMP_HOST": "",
         "JUMP2_HOST": "",
         "PREVIOUS_TASK_RECORD": "",
+        "GH_TOKEN": "fake-" "token-for-the-stub",
+        "REPO": "org/repo",
+        "ROLES_DIR": "",
     }
     values.update(changes)
     return values
 
 
-CLEAN = summary_line("unchanged", 0, "check", "@SHA@", 0)
+CLEAN =summary_line("unchanged", 0, "check", "@SHA@", 0)
 WOULD_CHANGE = summary_line("would-change", 11, "check", "@SHA@", 2)
 
 
@@ -3916,6 +3924,144 @@ def settle_env(**changes: str) -> dict[str, str]:
     }
     values.update(changes)
     return values
+
+
+# Answers the contents API of the source the roles are read from: a directory as FILES/PATH.json, a file as FILES/PATH.
+CONTENTS_GH_STUB = """#!/usr/bin/env bash
+echo "$*" >> "$STUB_DIR/gh.log"
+[ ! -f "$STUB_DIR/gh.fail" ] || exit 1
+for a in "$@"; do case "$a" in repos/*) path="${a#*/contents/}";; esac; done
+case " $* " in
+  *vnd.github.raw*) cat "$STUB_DIR/contents/$path" ;;
+  *) cat "$STUB_DIR/contents/$path.json" ;;
+esac
+"""
+# Built from pieces, so no address is committed as a literal.
+TEST_ADDRESS = ".".join(("10", "9", "8", "7"))
+SOURCE_TASKS = "- name: Same task\n  a: 1\n\n- name: Write the config for {{ host_address }}\n  b: 2\n"
+
+
+class ChangedTaskLogTests(unittest.TestCase):
+    """A host that would change gets log lines naming the tasks that changed, from the repository's own source.
+
+    The script alone is tested in test_changed_tasks.py.
+    """
+
+    ROLES = "ansible/roles"
+
+    def sandbox(self, drift_stderr: str) -> Sandbox:
+        sandbox = Sandbox(self, CONTENTS_GH_STUB)
+        sandbox.host(HOST_ONE, 11, WOULD_CHANGE, drift_stderr)
+        sandbox.host(HOST_TWO, 0, CLEAN)
+        contents = sandbox.stubs / "contents"
+        (contents / "ansible/roles/r/tasks").mkdir(parents=True)
+        (contents / "ansible/roles.json").write_text('[{"name": "r", "type": "dir"}]')
+        (contents / "ansible/roles/r/tasks.json").write_text('[{"name": "main.yml", "type": "file"}]')
+        (contents / "ansible/roles/r/tasks/main.yml").write_text(SOURCE_TASKS)
+        return sandbox
+
+    def plan(self, sandbox: Sandbox, **changes: str) -> Result:
+        checked = sandbox.run(action_step("check"), check_env())
+        self.assertEqual(checked.code, 0, checked.log)
+        return sandbox.run(action_step("report"), report_env(**{"ROLES_DIR": self.ROLES, **changes}))
+
+    def changed_lines(self, result: Result) -> list[str]:
+        return [line for line in result.log.splitlines() if ": changed task" in line]
+
+    def test_a_host_that_would_change_names_each_changed_task_by_role_and_source_line(self) -> None:
+        stderr = "TASK [r : Same task] ****\nchanged: [localhost]\nTASK [r : Other task] ****\nok: [localhost]\n"
+        result = self.plan(self.sandbox(stderr))
+        self.assertEqual(result.code, 0, result.log)
+        self.assertEqual(
+            self.changed_lines(result),
+            [
+                "host 1: changed tasks: 1 task(s) with 1 changed result(s)",
+                "host 1: changed task: role=r; task=[Same task]; source=ansible/roles/r/tasks/main.yml:1; results=1",
+            ],
+        )
+
+    def test_the_clean_host_gets_no_such_line_and_the_source_is_asked_for_the_changed_host_only(self) -> None:
+        sandbox = self.sandbox("TASK [r : Same task] ****\nchanged: [localhost]\n")
+        result = self.plan(sandbox)
+        self.assertFalse([line for line in self.changed_lines(result) if line.startswith("host 2:")])
+        calls = (sandbox.stubs / "gh.log").read_text().splitlines()
+        self.assertEqual(len(calls), 3, calls)
+        self.assertTrue(all(f"ref={SHA}" in call for call in calls), calls)
+
+    def test_a_rendered_name_a_loop_item_and_a_diff_line_never_reach_the_log(self) -> None:
+        stderr = (
+            f"TASK [r : Write the config for deploy@host-one at {TEST_ADDRESS}] ****\n"
+            f"--- before: /etc/host-one.conf\n+++ after: /etc/host-one.conf\n+address = {TEST_ADDRESS}\n"
+            "changed: [localhost] => (item=host-one)\n"
+            f"changed: [localhost] => (item={TEST_ADDRESS})\n"
+            "TASK [r : Unknown task for host-one] ****\nchanged: [localhost]\n"
+        )
+        result = self.plan(self.sandbox(stderr))
+        lines = "\n".join(self.changed_lines(result))
+        self.assertIn("task=[Write the config for ...]; source=ansible/roles/r/tasks/main.yml:4; results=2", lines)
+        self.assertIn("unnamed task in role r; results=1", lines)
+        for secret in ("host-one", TEST_ADDRESS, "item=", "/etc/", "--- before"):
+            self.assertNotIn(secret, lines)
+
+    def test_an_output_that_cannot_be_read_as_tasks_prints_the_count_only(self) -> None:
+        result = self.plan(self.sandbox("changed: [localhost]\nchanged: [localhost]\nnot ansible output at all\n"))
+        self.assertEqual(self.changed_lines(result), ["host 1: changed tasks: not read (2 changed result(s) counted)"])
+
+    def test_a_source_that_cannot_be_read_prints_the_count_only(self) -> None:
+        sandbox = self.sandbox("TASK [r : Same task] ****\nchanged: [localhost]\n")
+        (sandbox.stubs / "gh.fail").write_text("")
+        result = self.plan(sandbox)
+        self.assertEqual(result.code, 0, result.log)
+        self.assertEqual(self.changed_lines(result), ["host 1: changed tasks: not read (1 changed result(s) counted)"])
+
+    def test_the_verdict_the_exit_the_outputs_and_the_summary_are_those_of_a_run_that_names_nothing(self) -> None:
+        stderr = "TASK [r : Same task] ****\nchanged: [localhost]\n"
+        for fail_on_changes in ("false", "true"):
+            with self.subTest(fail_on_changes=fail_on_changes):
+                named = self.plan(self.sandbox(stderr), FAIL_ON_CHANGES=fail_on_changes)
+                bare = self.plan(self.sandbox(stderr), FAIL_ON_CHANGES=fail_on_changes, ROLES_DIR="")
+                self.assertEqual(named.code, bare.code)
+                # The name of the failed-output artifact holds eight random bytes, so it is the one output that differs.
+                self.assertEqual({k: v for k, v in named.outputs.items() if k != "failed-output-name"}, {k: v for k, v in bare.outputs.items() if k != "failed-output-name"})
+                self.assertEqual(named.summary, bare.summary)
+                self.assertEqual(bare.code, 1 if fail_on_changes == "true" else 0, bare.log)
+                self.assertEqual(
+                    [line for line in named.log.splitlines() if ": changed task" not in line],
+                    bare.log.splitlines(),
+                )
+
+    def test_a_script_that_fails_changes_nothing_in_the_verdict(self) -> None:
+        stderr = "TASK [r : Same task] ****\nchanged: [localhost]\n"
+        failing = f'#!/usr/bin/env bash\ncase "$1" in *changed_tasks.py) echo boom >&2; exit 1;; esac\nexec "{sys.executable}" "$@"\n'
+        for fail_on_changes in ("false", "true"):
+            with self.subTest(fail_on_changes=fail_on_changes):
+                sandbox = self.sandbox(stderr)
+                sandbox.stub("python3", failing)
+                result = self.plan(sandbox, FAIL_ON_CHANGES=fail_on_changes)
+                self.assertEqual(result.code, 1 if fail_on_changes == "true" else 0, result.log)
+                self.assertEqual(self.changed_lines(result), [])
+                self.assertNotIn("boom", result.log)
+
+    def test_with_the_directory_empty_nothing_is_named_and_the_source_is_not_asked(self) -> None:
+        sandbox = self.sandbox("TASK [r : Same task] ****\nchanged: [localhost]\n")
+        result = self.plan(sandbox, ROLES_DIR="")
+        self.assertEqual(self.changed_lines(result), [])
+        self.assertFalse((sandbox.stubs / "gh.log").exists())
+
+    def test_a_host_whose_diff_is_withheld_is_not_named(self) -> None:
+        stderr = "TASK [r : Same task] ****\n--- before\n+api_token = 01234567" "89abcdef\nchanged: [localhost]\n"
+        sandbox = self.sandbox(stderr)
+        result = self.plan(sandbox)
+        self.assertIn("kind=withheld", result.log)
+        self.assertEqual(self.changed_lines(result), [])
+        self.assertFalse((sandbox.stubs / "gh.log").exists())
+
+    def test_a_host_that_failed_is_not_named_as_changed(self) -> None:
+        sandbox = Sandbox(self, CONTENTS_GH_STUB)
+        sandbox.host(HOST_ONE, 30, summary_line("failed", 30, "check", "@SHA@", 0, "playbook-failed"), "TASK [r : Same task] ****\nchanged: [localhost]\nfatal: [localhost]: FAILED!\n")
+        sandbox.host(HOST_TWO, 0, CLEAN)
+        result = self.plan(sandbox, SKIP_FAILED_HOSTS="true")
+        self.assertEqual(self.changed_lines(result), [])
 
 
 class SettledHostsTests(unittest.TestCase):
@@ -8262,6 +8408,26 @@ class RunWorkflowStepsTests(unittest.TestCase):
         self.assertEqual(planned[1][2], {"ANSIBLE_DIRECTORY": "ansible"})
         self.assertEqual(planned[2][2], {"ANSIBLE_DIRECTORY": "lint-fail"})
 
+    def test_the_github_token_expression_is_answered_with_a_fixed_stand_in_that_is_not_a_credential(self) -> None:
+        value = run_workflow_steps.substitute("${{ github.token }}", {})
+        self.assertEqual(value, run_workflow_steps.CONTEXT_STAND_INS["github.token"])
+        self.assertNotRegex(value, r"gh[pousr]_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{20,}")
+
+    def test_the_github_repository_expression_is_answered_with_the_example_repository(self) -> None:
+        self.assertEqual(run_workflow_steps.substitute("${{ github.repository }}", {}), "example-org/example-repo")
+
+    def test_every_other_expression_still_raises_including_a_near_miss_of_the_answered_ones(self) -> None:
+        for text in (
+            "${{ github.sha }}",
+            "${{ secrets.GH_TOKEN }}",
+            "${{ github.token2 }}",
+            "${{ github.tokens }}",
+            "${{ github.repository2 }}",
+            "${{ github.repositor }}",
+        ):
+            with self.subTest(expression=text), self.assertRaises(run_workflow_steps.UsageError):
+                run_workflow_steps.substitute(text, {})
+
 
 # ---------------------------------------------------------------------------
 # The push route: a host that never opens a connection is sent a git bundle of
@@ -8270,7 +8436,8 @@ class RunWorkflowStepsTests(unittest.TestCase):
 PUSH_PLAYBOOK = "ansible/playbooks/pushed.yml"
 PUSH_RE = (
     "^push-receiver verdict=([a-z-]+) exit=([0-9]+) reason=([a-z-]+) mode=(check|apply) "
-    "commit=([0-9a-f]{40}) playbook=[A-Za-z0-9_./-]+ changed=([0-9]+)( floor=[0-9a-f]{40})?$"
+    "commit=([0-9a-f]{40}) playbook=[A-Za-z0-9_./-]+ changed=([0-9]+)( floor=[0-9a-f]{40})?"
+    "( health=(green|red|known-red) count=([0-9]{1,6}))?$"
 )
 PLAYBOOK_RE = "^[A-Za-z0-9_][A-Za-z0-9_./-]*$"
 PUSH_STUB_DIR = REPO / ".github/fixtures/ansible-gated-apply/stub"
