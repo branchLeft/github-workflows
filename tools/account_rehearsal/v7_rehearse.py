@@ -39,7 +39,7 @@ RESULT = f"{COPY}/COPY-RESULT.txt"
 DELETE_CALL = "/usr/sbin/sysadminctl -deleteUser \"$(val OLD_USER)\" -adminUser \"$(val NEW_USER)\" -adminPassword -"
 SOCKET_PLANT = ('mkdir -p "$HOME/.docker" && (/usr/bin/nc -lU "$HOME/.docker/rehearsal.sock" >/dev/null 2>&1 &) && '
                 'sleep 2 && test -S "$HOME/.docker/rehearsal.sock" && echo socket-made')
-DL_CALL = '/usr/bin/sudo -u "$(val OLD_USER)" /usr/bin/find "/Users/$(val OLD_USER)" -flags +dataless -print 2>/dev/null'
+DL_CALL = r'/usr/bin/sudo -u "$(val OLD_USER)" /usr/bin/find "/Users/$(val OLD_USER)" \( "${FX[@]}" -false \) -prune -o -flags +dataless -print 2>/dev/null'
 
 REASONS = {
     "L1.1": "Proton Pass entry, in a browser",
@@ -55,8 +55,7 @@ REASONS = {
     "L3.5": "provider consoles, in a browser",
     "R1.1": "the agents' inventory on the Desk, read in a browser",
     "R1.2": "System Settings, Full Disk Access and App Management: not on a hosted runner",
-    "R2.2a": "the note on how apps are updated, read in a browser",
-    "R2.2b": "the login window, a real screen: not on a hosted runner",
+    "R2.2a": "the login window, a real screen: not on a hosted runner",
     "R2.4": "System Settings, Full Disk Access and App Management: not on a hosted runner",
     "L4.1": "the agent account's desktop: not on a hosted runner",
     "L4.2": "System Settings, Screen Recording: not on a hosted runner",
@@ -84,6 +83,7 @@ ln -s /etc/hosts "$HOME/link-outside" &&
 mkdir -p /private/tmp/rehearsal-remotes &&
 git init -q --bare /private/tmp/rehearsal-remotes/clean.git &&
 git init -q -b main "$HOME/branchLeft/clean" &&
+git init -q -b main "$HOME/branchLeft/empty" &&
 cd "$HOME/branchLeft/clean" &&
 git -c user.name=rehearsal -c user.email=rehearsal@example.invalid commit -q --allow-empty -m init &&
 git remote add origin /private/tmp/rehearsal-remotes/clean.git &&
@@ -100,6 +100,11 @@ PLANT_OUTSIDE = "echo outside > /Users/Shared/rehearsal-old-owned.txt && echo pl
 UNPUSHED = ('cd "$HOME/branchLeft" && git init -q -b main dirty && cd dirty && '
             'git -c user.name=rehearsal -c user.email=rehearsal@example.invalid commit -q '
             '--allow-empty -m "not pushed" && echo planted')
+
+# A commit that is on no branch and no remote: HEAD is detached, and the branch that made it is deleted.
+DETACHED = ('cd "$HOME/branchLeft" && git init -q -b main detached && cd detached && '
+            'git -c user.name=rehearsal -c user.email=rehearsal@example.invalid commit -q '
+            '--allow-empty -m "detached" && git checkout -q --detach && git branch -q -D main && echo planted')
 
 
 def last_line(out: str) -> str:
@@ -118,6 +123,14 @@ def write_root_file(m: Machine, label: str, path: str, text: str, mode: str = "6
     staging.write_text(text)
     m.sh(label, f"sudo /bin/mkdir -p /var/db/branchleft-cards && "
                 f"sudo /usr/bin/install -m {mode} -o root -g wheel {staging} {path}")
+
+
+def n3_cutover_line(m: Machine, stopped: int, boot_at: int) -> None:
+    """Write the cutover result with card N3's own line: its echo, then install as root, mode 644."""
+    m.sh("the cutover result, written with card N3's own line",
+         f'S={stopped} && B={boot_at} && T="$(/usr/bin/mktemp)" && '
+         f'echo "PASS cutover stopped=$S boot=$B probes=29" > "$T" && '
+         f'/usr/bin/sudo /usr/bin/install -o root -g wheel -m 644 "$T" {CUTOVER} && /bin/rm -f "$T"')
 
 
 def accounts_text(uid: str, agent: str = AGENT) -> str:
@@ -190,8 +203,7 @@ def setup(r: Runner) -> str:
     boot = boot_epoch(m)
     # The cutover ran at boot-7200 and the old account was stopped at boot-3600; the Mac has
     # restarted since (boot). The delete must pass on this later restart.
-    write_root_file(m, "the cutover result, as the cutover writes it", CUTOVER,
-                    f"PASS cutover stopped={boot - 3600} boot={boot - 7200} probes=29\n")
+    n3_cutover_line(m, boot - 3600, boot - 7200)
     lock(m)
     c.values.update({"BLANK": " ", "CONFIRM": OLD,
                      "WRONGNAME": "rehearsal-oldx", "DASHNAME": "-" + OLD,
@@ -237,9 +249,11 @@ def key_rows(r: Runner) -> None:
 def copy_rows(r: Runner) -> None:
     """Card R1: the copy, its guards, a full disk, and the second run."""
     m = r.machine
+    # Two repositories: one with a merged local branch, and an empty one (no commit yet). Both are clean,
+    # so the copy goes on; a count of 2 with none left means neither was read as a LOOK.
     r.block("R1.3", spec=Spec(checks=(rc0(), has(r"^DONE copy: \d+ names copied, names match"),
-                                      has("repositories checked")), timeout=3600.0),
-            label="R1.3 copy")
+                                      has("repositories checked: 2, none with work left")), timeout=3600.0),
+            label="R1.3 copy (an empty repository and a merged local branch are both clean)")
     _, listing = m.sh("names in the archive (names only, for the checks)",
                       f"tar -tf {COPY}/old-account.tar | sed 's:/$::'", user=ADMIN, check=False)
     listed = set(listing.splitlines())
@@ -261,6 +275,14 @@ def copy_rows(r: Runner) -> None:
     finally:
         m.sh("remove the unpushed repository", 'rm -rf "$HOME/branchLeft/dirty"', user=OLD,
              check=False)
+    # A detached commit that no branch or remote holds is work that was never pushed: the copy stops.
+    m.sh("make a detached commit that is not pushed, as the old account", DETACHED, user=OLD)
+    try:
+        r.block("R1.3", spec=refuse(r"LOOK \./branchLeft/detached unpushed\(1 commits\)"),
+                label="R1.3 a detached commit that is not pushed")
+        file_state(r, "R1.3.detached.result", "R1", RESULT, "absent", user=ADMIN)
+    finally:
+        m.sh("remove the detached repository", 'rm -rf "$HOME/branchLeft/detached"', user=OLD, check=False)
     # A file-size limit stands in for a full disk: the archive cannot be written in full.
     r.block("R1.3", spec=refuse("the copy did not finish", timeout=900.0),
             label="R1.3 full disk (file-size limit)",
@@ -336,11 +358,19 @@ def copy_faults(r: Runner) -> None:
                         f"PASS cutover stopped={boot - 3600} boot={boot - 7200} probes=29\n")
     # A file that is only in iCloud. The runner has no such file, so the one reading it makes is
     # stood in for (the old home's listing of files that are not on the disk).
-    stood = fault(text, DL_CALL, "/usr/bin/printf '%s\\n' \"/Users/$(val OLD_USER)/only-in-icloud.pages\"")
-    r.block("R1.3", spec=refuse("only in iCloud", timeout=600.0),
-            label="R1.3 a file only in iCloud (the reading stood in: the runner has none)", text=stood)
+    stood = fault(text, DL_CALL, "/usr/bin/printf '%s\\n' \"/Users/$(val OLD_USER)/Library/Mobile Documents/com~apple~Pages/Documents/only-in-icloud.pages\"")
+    r.block("R1.3", spec=Spec(checks=(stopped(), has("only in iCloud"), has(r"^1 Library/Mobile Documents$")),
+                              timeout=600.0),
+            label="R1.3 a file only in iCloud: its folder is listed (the reading stood in: the runner has none)",
+            text=stood)
     file_state(r, "R1.3.icloud.result", "R1", RESULT, "absent", user=ADMIN)
     intact(r, "R1.3.icloud")
+    # The way through: the owner names the folder, the block is given again with it in the exclude list,
+    # and the real iCloud check (no stand-in) passes, because the folder is pruned from it.
+    named = fault(text, "EXCL=(Library/Caches", 'EXCL=("Library/Mobile Documents" Library/Caches')
+    r.block("R1.3", spec=Spec(checks=(rc0(), has(r"^DONE copy: \d+ names copied, names match")), timeout=3600.0),
+            label="R1.3 the way through: the folder named in the exclude list, the copy is made without it",
+            text=named)
 
 
 def hand_rows(r: Runner) -> None:
@@ -458,6 +488,12 @@ def delete_rows(r: Runner) -> None:
                          ("typed only a space", "BLANK")):
         row(refuse("name you typed"), label=f"R2.2 {label}", typed=value)
         still_there(r, label)
+    # The first sudo question is refused (a password that is not accepted): the block stops there, and deletes nothing.
+    first = fault(stand_in_text(r.fixture.blocks["R2.2"].text, good), "/usr/bin/sudo -v ||", "/usr/bin/false ||")
+    r.block("R2.2", spec=refuse("administrator password was not accepted", typed="CONFIRM"),
+            label="R2.2 sudo refuses the password at its first question: STOP, nothing deleted (the refusal stood in)",
+            text=first)
+    still_there(r, "sudo-refused")
     boot = boot_epoch(m)
     cutover_cases = (
         ("cutover result is missing", None, "cutover result is missing"),
