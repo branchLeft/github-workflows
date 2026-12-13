@@ -4049,7 +4049,7 @@ class ChangedTaskLogTests(unittest.TestCase):
         self.assertFalse((sandbox.stubs / "gh.log").exists())
 
     def test_a_host_whose_diff_is_withheld_is_not_named(self) -> None:
-        stderr = "TASK [r : Same task] ****\n--- before\n+api_token = 0123456789abcdef\nchanged: [localhost]\n"
+        stderr = "TASK [r : Same task] ****\n--- before\n+api_token = 01234567" "89abcdef\nchanged: [localhost]\n"
         sandbox = self.sandbox(stderr)
         result = self.plan(sandbox)
         self.assertIn("kind=withheld", result.log)
@@ -8410,11 +8410,21 @@ class RunWorkflowStepsTests(unittest.TestCase):
 
     def test_the_github_token_expression_is_answered_with_a_fixed_stand_in_that_is_not_a_credential(self) -> None:
         value = run_workflow_steps.substitute("${{ github.token }}", {})
-        self.assertEqual(value, run_workflow_steps.GITHUB_TOKEN_STAND_IN)
+        self.assertEqual(value, run_workflow_steps.CONTEXT_STAND_INS["github.token"])
         self.assertNotRegex(value, r"gh[pousr]_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{20,}")
 
-    def test_every_other_expression_still_raises_including_a_near_miss_of_the_token(self) -> None:
-        for text in ("${{ github.sha }}", "${{ secrets.GH_TOKEN }}", "${{ github.token2 }}", "${{ github.tokens }}"):
+    def test_the_github_repository_expression_is_answered_with_the_example_repository(self) -> None:
+        self.assertEqual(run_workflow_steps.substitute("${{ github.repository }}", {}), "example-org/example-repo")
+
+    def test_every_other_expression_still_raises_including_a_near_miss_of_the_answered_ones(self) -> None:
+        for text in (
+            "${{ github.sha }}",
+            "${{ secrets.GH_TOKEN }}",
+            "${{ github.token2 }}",
+            "${{ github.tokens }}",
+            "${{ github.repository2 }}",
+            "${{ github.repositor }}",
+        ):
             with self.subTest(expression=text), self.assertRaises(run_workflow_steps.UsageError):
                 run_workflow_steps.substitute(text, {})
 

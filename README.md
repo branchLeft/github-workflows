@@ -1181,8 +1181,9 @@ README changes, so does this list.
 `tools/run_workflow_steps.py WORKFLOW JOB --input NAME=VALUE --step "Step name"`
 runs the named steps of one job exactly as their `run:` text is written, in order,
 under `bash -e`, in the job's default working directory. `--step-input STEP
-NAME=VALUE` replaces one input for one step. It understands only the expression
-`${{ inputs.NAME }}`. Any other expression, a step with `uses`, `if`, `shell` or a
+NAME=VALUE` replaces one input for one step. It understands the expression
+`${{ inputs.NAME }}`, and answers `github.token` and `github.repository` with fixed
+stand-ins. Any other expression, a step with `uses`, `if`, `shell` or a
 `working-directory` of its own, a missing step or input, or an expression in run
 text, stops it with exit status 99 before any step runs. Otherwise it stops at the
 first failing step and returns that step's status. A step's lines for `GITHUB_PATH`
