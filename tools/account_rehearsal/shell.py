@@ -6,6 +6,7 @@ import os
 import pty
 import re
 import select
+import subprocess
 import time
 from collections.abc import Sequence
 
@@ -223,6 +224,30 @@ class Terminal:
         except ChildProcessError:
             return False
         return done == 0
+
+    def kill_tree(self) -> list[int]:
+        """End this terminal and every process it started, sudo's children included; return their numbers.
+
+        A block that times out is interrupted once with Ctrl-C, which does not reach a program that
+        ignores it; its commands could then keep changing the machine while the next section runs.
+        """
+        table = subprocess.run(["/bin/ps", "-axo", "pid=,ppid="], capture_output=True, text=True,
+                               check=False).stdout
+        kids: dict[int, list[int]] = {}
+        for line in table.splitlines():
+            fields = line.split()
+            if len(fields) == 2 and fields[0].isdigit() and fields[1].isdigit():
+                kids.setdefault(int(fields[1]), []).append(int(fields[0]))
+        found = [self.pid]
+        todo = [self.pid]
+        while todo:
+            for child in kids.get(todo.pop(), []):
+                if child not in found:
+                    found.append(child)
+                    todo.append(child)
+        subprocess.run(["sudo", "-n", "/bin/kill", "-KILL", *map(str, found)], check=False,
+                       stdin=subprocess.DEVNULL, capture_output=True)
+        return found
 
     def close(self) -> None:
         try:

@@ -16,6 +16,7 @@ and is never counted as passed. Every STOP case must print its whole STOP senten
 
 from __future__ import annotations
 
+import difflib
 import hashlib
 import os
 import re
@@ -102,16 +103,20 @@ PLIST_PASS = Spec((rc0(), lacks(r"^STOP: ")), ("admin",), None, 180.0)
 # N1 step 5: the closing (admin) and the baseline (agent), and the cases of each.
 PROGRAM_APP = "/Applications/Rehearsal Case App.app"  # made up: a space in its name, mode 777, an access entry
 OWNED_APP = "/Applications/Rehearsal Owned.app"  # made up: owned by the agent account, so its owner can write
+# The one admin block also keeps the baseline and makes the folder; map-v7.json renames branchLeft to workspace.
+BASELINE_LINES = (has(r"^admin: 0  agent programs: 0$"), has(r"^end of list$"),
+                  has(r"^looking for folders that other accounts can change; about a minute$"),
+                  has(r"^walk: [0-9]+ seconds;"), has(r"^closing and checks: [0-9]+ seconds"),
+                  has(r"^baseline kept: [0-9]+ writable paths$"), has(r"^folder workspace ready$"),
+                  has(r"^seconds for the whole block: [0-9]+$"))
 CLOSED_OK = Spec((rc0(), has(r"^closed to other accounts: /Applications/"),
-                  has(r"^PASS: program folders closed to other accounts; the list is now empty$"), lacks(r"^STOP")),
-                 ("admin",))
+                  has(r"^PASS: program folders closed to other accounts; the list is now empty$"), lacks(r"^STOP"),
+                  *BASELINE_LINES), ("admin",), None, 600.0)
 NOTHING_TO_CLOSE = Spec((rc0(), has(r"^nothing to close: no program folder is writable"),
-                         has(r"^PASS: nothing to close; the list is empty$"), lacks(r"^STOP")), ("admin",))
-BASELINE_OK = Spec((rc0(), has(r"^admin: 0  agent programs: 0$"), has(r"^end of list$"),
-                    has(r"^baseline kept: [0-9]+ writable paths$"),
-                    # map-v7.json renames branchLeft to workspace in the rehearsed text
-                    has(r"^folder workspace ready$")),
-                   (), None, 600.0)
+                         has(r"^PASS: nothing to close; the list is empty$"), lacks(r"^STOP"),
+                         has(r"^looking for folders that other accounts can change; about a minute$"),
+                         has(r"^baseline kept: [0-9]+ writable paths$"), has(r"^folder workspace ready$")),
+                        ("admin",), None, 600.0)
 SETUP_APP = ("sudo /bin/sh -c 'A=\"/Applications/Rehearsal Case App.app\"; mkdir -p \"$A/Contents/MacOS\" && "
              "chmod 777 \"$A\" \"$A/Contents\" && chmod 755 \"$A/Contents/MacOS\" && "
              "echo one > \"$A/Contents/Info.plist\" && chmod 644 \"$A/Contents/Info.plist\" && "
@@ -245,7 +250,7 @@ def names_stops(runner: Runner, bid: str, label: str) -> None:
         r.block(bid, "admin", text=prepared(r, bid, {**names_for(r.ctx), **values}),
                 label=f"{label} (control: {case})", primary=False, spec=STOPS)
         r.side(f"{label} (control: {case}) nothing changed", bid.split(".")[0],
-               r.machine.fingerprint() == before, "the machine's fingerprint is as it was")
+               unchanged(r, before), "the machine's fingerprint is as it was")
 
 
 def names_file_control(r: Runner, bid: str) -> None:
@@ -256,7 +261,7 @@ def names_file_control(r: Runner, bid: str) -> None:
     r.block(bid, "admin", label=f"{bid} (control: the names file is not root:wheel 644)",
             primary=False, spec=stops)
     r.side(f"{bid} (control: names file) nothing changed", bid.split(".")[0],
-           r.machine.fingerprint() == before, "the machine's fingerprint is as it was")
+           unchanged(r, before), "the machine's fingerprint is as it was")
     r.machine.sh("the names file put back as the card keeps it", f"sudo chmod 644 {NAMES_FILE}")
 
 
@@ -287,7 +292,7 @@ def drop_folder_controls(r: Runner) -> None:
     r.block("N1.2", "admin", label="N1.2 (control: a key under a harmless name)", primary=False,
             spec=spec_stop)
     r.side("N1.2 (control: key under a harmless name) nothing copied", "N1",
-           r.machine.fingerprint() == before, "the machine's fingerprint is as it was")
+           unchanged(r, before), "the machine's fingerprint is as it was")
     r.machine.sh("the hidden key removed again (control tear-down)",
                  "sudo rm -f /Users/Shared/branchleft-handover/notes.txt")
     r.machine.sh("a memory note named as the starting set has it (control set-up)",
@@ -357,7 +362,7 @@ def key_controls(r: Runner) -> None:
         r.block("N1.2", "admin", label="N1.2 (control: the old account's key is a link to a root-only file)",
                 primary=False, spec=exact_stop(T_KEY_MISSING_N1))
         r.side("N1.2 (control: key is a link) nothing copied", "N1",
-               r.machine.fingerprint() == before, "the machine's fingerprint is as it was")
+               unchanged(r, before), "the machine's fingerprint is as it was")
         _, out = r.machine.sh("the agent's key after the link control: is there a copy",
                               f"sudo test -e {agent_key} && echo PRESENT || echo ABSENT", show=False)
         r.side("N1.2 (control: key is a link): no copy made", "N1", out.strip() == "ABSENT", out.strip())
@@ -459,7 +464,7 @@ def cron_back(r: Runner, label: str) -> None:
 def n32_stop(r: Runner, label: str, text: str, stop_text: str) -> None:
     before = r.machine.fingerprint()
     r.block("N3.2", "admin", label=label, primary=False, text=text, spec=exact_stop(stop_text))
-    r.side(f"{label}: nothing changed", "N3", r.machine.fingerprint() == before,
+    r.side(f"{label}: nothing changed", "N3", unchanged(r, before),
            "the machine's fingerprint is as it was")
 
 
@@ -505,7 +510,7 @@ def cutover_section(r: Runner) -> None:
     before = r.machine.fingerprint()
     r.block("N3.2", "admin", label="N3.2 (control: no keys in the agent account)", primary=False,
             text=n32_text(r), spec=exact_stop(T_KEYS_MISSING))
-    r.side("N3.2 (control: no keys) nothing changed", "N3", r.machine.fingerprint() == before,
+    r.side("N3.2 (control: no keys) nothing changed", "N3", unchanged(r, before),
            "the machine's fingerprint is as it was")
     copy_keys_back(r, "the agent account's keys copied back (stand-in for card N1 step 2, which the go-back took away)")
     names_file_control(r, "N3.2")
@@ -788,11 +793,13 @@ def program_folders(r: Runner) -> None:
     """N1 step 5 on the image as it is, a second run, and the cases: an owned folder, a made-up app."""
     agent = r.ctx.agent
     agent_home = home(agent)
+    # The access entries of the program folders GitHub's image opens, as the closing will meet them.
+    r.machine.sh("the ACLs of the program folders GitHub's image opens (ls -led, before the closing)",
+                 "ls -led /Applications/Xcode.app /Applications/Docker.app /Applications/Ollama.app "
+                 "/Applications/Xcode.app/Contents 2>&1; true", check=False)
     # The image as it is: its program folders are writable to the agent account, so the closing changes them.
     r.block("N1.5", "admin")
-    r.block("N1.5.2", "agent")
     r.block("N1.5", "admin", label="N1.5 (the second run changes nothing)", primary=False, spec=NOTHING_TO_CLOSE)
-    r.block("N1.5.2", "agent", label="N1.5.2 (the baseline after the second run)", primary=False, spec=BASELINE_OK)
     # Case: a folder the agent account owns stays writable whatever the mode, so the closing must stop.
     r.machine.sh("a folder the agent account owns (case set-up)",
                  f"sudo /bin/sh -c 'mkdir -p \"{OWNED_APP}\" && chmod 755 \"{OWNED_APP}\" && "
@@ -804,8 +811,6 @@ def program_folders(r: Runner) -> None:
                           f"sudo /bin/sh -c 'test -e \"{agent_home}/.branchleft-writable-baseline\" && echo PRESENT || echo ABSENT'",
                           show=False)
     r.side("N1.5 (owned folder): no baseline kept", "N1", out.strip() == "ABSENT", out.strip())
-    r.block("N1.5.2", "agent", label="N1.5.2 (the owned folder: the baseline stops too)", primary=False,
-            spec=Spec((stopped(), has(r"^STOP: program folders are still writable to this account")), ()))
     r.machine.sh("the owned folder removed (case tear-down)", f"sudo rm -rf \"{OWNED_APP}\"", check=False)
     # Case: a 777 app with a space in its name and an access entry is closed; its other modes do not change.
     r.machine.sh("an app with a space in its name, mode 777, and an access entry (case set-up)", SETUP_APP)
@@ -827,8 +832,9 @@ def program_folders(r: Runner) -> None:
            "same modes" if again == after else "modes changed by the second run")
     r.machine.sh("the made-up app removed (case tear-down)", f"sudo rm -rf \"{PROGRAM_APP}\"", check=False)
     # The baseline is needed by the proof: take it again on the image as it now is.
-    r.block("N1.5.2", "agent", label="N1.5.2 (the baseline taken again for the proof)", primary=False,
-            spec=BASELINE_OK)
+    # The baseline is needed by the proof: the closing writes it again, now that the made-up app is gone.
+    r.block("N1.5", "admin", label="N1.5 (the baseline taken again for the proof)", primary=False,
+            spec=NOTHING_TO_CLOSE)
 
 
 def run_section(runner: Runner, name: str) -> None:
@@ -884,7 +890,6 @@ def specs_v7(ctx: Ctx) -> dict[str, Spec]:
                       has(r"Chrome copy is as its maker signed it"), lacks(r"PRIVATE KEY")),
                      ("admin",)),
         "N1.5": CLOSED_OK,
-        "N1.5.2": BASELINE_OK,
         "N2.2": Spec((rc0(), has(r"Runner successfully added"), has(r"active \(running\)"),
                       has(r"PASS: runner added")), ("admin",), None, 900.0),
         "N3.2": Spec((rc0(), has(r"^old account is signed out$"),
@@ -926,13 +931,34 @@ ls -l "$HOME/.config/branchleft"
 """, user=self.ctx.present)
 
 
+def unchanged(r: Runner, before: str) -> bool:
+    """True when the machine's fingerprint is as it was; otherwise print each line that differs."""
+    after = r.machine.fingerprint()
+    if after == before:
+        return True
+    print("the machine's fingerprint changed; differing lines (before, then after):", flush=True)
+    for line in difflib.unified_diff(before.splitlines(), after.splitlines(), "before", "after", n=0, lineterm=""):
+        print(f"  {line}", flush=True)
+    return False
+
+
 class V7Runner(Runner):
     """The v6 Runner, with each block's names and maker identifiers filled for the stand-in's."""
 
     def block(self, bid: str, account: str | None = None, **kwargs):  # type: ignore[override]
         if "text" not in kwargs or kwargs["text"] is None:
             kwargs["text"] = swapped(self.fixture.blocks[bid].text, self.ctx)
-        return super().block(bid, account, **kwargs)
+        outcome = super().block(bid, account, **kwargs)
+        if outcome.timed_out:
+            # A block still running at its limit keeps changing the machine: end its processes and
+            # stop this section, so that no later section runs on a half-changed Mac.
+            ended: list[int] = []
+            for term in list(self.terminals.values()):
+                ended += term.kill_tree()
+            self.terminals.clear()
+            print(f"[{bid}] timed out: ended {len(ended)} process(es); the section stops here", flush=True)
+            raise SystemExit(f"timed out waiting for the next prompt in [{bid}]")
+        return outcome
 
 
 def rehearse_section_v7(fixture: Fixture, name: str) -> int:

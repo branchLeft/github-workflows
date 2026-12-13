@@ -493,10 +493,10 @@ ${=G} init -q --bare -b main remotes/workspace.git
             "find /Applications/Ollama.app /Applications/Xcode.app/Contents -maxdepth 3 "
             "-exec stat -f '%Su:%Sg %Sp %N' {} + 2>&1; "
             f"ls -lA /Users/{p} /Users/{a}/Documents 2>&1 | awk '{{print $1, $3, $4, $9}}'")
+        # The listing itself, not a digest: a changed state is then printed line by line.
         _, out = self.sh("the fingerprint of the state the guards must not change",
-                         f"sudo /bin/zsh -f -c {shlex.quote(script)} | shasum -a 256", check=False,
-                         show=False)
-        return out.split()[0] if out.split() else ""
+                         f"sudo /bin/zsh -f -c {shlex.quote(script)}", check=False, show=False)
+        return out
 
     def stop_background(self) -> None:
         for proc in self.background:

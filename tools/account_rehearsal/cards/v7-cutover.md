@@ -1,6 +1,6 @@
 # Account move, part 2: the cutover (cards N1, N2, N3)
 
-Three cards, one afternoon for N2 and N3, and N1 any day before. Hands-on time for the three: about 32 minutes (N1 about 15, N2 about 4 and a half, N3 about 12). Waiting for the Mac, a restart or a login is not counted. Each card's Desk title is "Account move, part 2: N of 3", followed by its name.
+Three cards, one afternoon for N2 and N3, and N1 any day before. Hands-on time for the three: about 31 minutes (N1 about 14, N2 about 4 and a half, N3 about 12). Waiting for the Mac, a restart or a login is not counted. Each card's Desk title is "Account move, part 2: N of 3", followed by its name.
 
 **Words used on every card.** The *old account* is the macOS account the agents have used until now (an administrator; the present account). The *new admin account* is the one you work from. The *agent account* is the standard account Claude runs in, and it also runs the test runner's virtual machine. The *virtual machine* is the closed-off Linux computer inside the Mac where our checks run. A *bundle* is one repository's history copied into one file. The *cron table* is the list of jobs that start by themselves at set times. A *sudo rule* says which account may run which program as administrator. The *start-up screen* is the screen where the Mac asks which account to log in to after a restart.
 
@@ -120,42 +120,52 @@ The agents do all of this. It is not on the owner's cards. Each item says what s
 4. [agent account] Click the person icon in the menu bar (or lock the screen and choose Switch User) and choose the agent account. Type its password, `macos / agent-account / login-password`, field `Password`. In the set-up screens choose "Set Up Later" for the Apple Account and decline Siri, Screen Time and analytics.
    Good: an empty desktop. If a set-up screen offers an Apple Account and you cannot choose "Set Up Later", STOP and reply on the Desk.
 
-5. [new admin account] Click the person icon in the menu bar (or lock the screen and choose Switch User), choose the new admin account and type its password, `macos / owner-admin-account / login-password`, field `Password`. Open Terminal and paste the first block. It closes the program folders to the other accounts. It changes only the folders the agent account can write to, under `/Applications`, `/Library`, `/opt`, `/usr/local` and `/private/etc`: it takes the write right away from the group and everyone else, and removes any access entry that gives write to everyone, staff or the agent account. It works one folder at a time, never a whole app's contents, and keeps a list of what it changed in `/var/db/branchleft-cards/closed-folders`. It can take several minutes.
+5. [new admin account] Click the person icon in the menu bar (or lock the screen and choose Switch User), choose the new admin account and type its password, `macos / owner-admin-account / login-password`, field `Password`. Open Terminal and paste the block. It first checks that the agent account is not an administrator and runs no program. Then it looks, once, for the program folders the agent account can change, under `/Applications`, `/Library`, `/opt`, `/usr/local` and `/private/etc`, and closes them to the other accounts: it takes the write right away from the group and everyone else, and removes any access entry that gives write to everyone, staff or the agent account. It changes nothing but those, one batch at a time. It keeps a list of what it changed in `/var/db/branchleft-cards/closed-folders`, and the baseline that the cutover checks against. On a normal Mac it takes a minute or two, and it prints the seconds it took.
    ```
    (
    need() { local v; for v in "$@"; do if [ -z "${(P)v}" ]; then echo "STOP: $v is empty. Nothing was run."; return 1; fi; done; }; short() { /usr/bin/id -un -- "$1" 2>/dev/null; }; norm() { local s; s="$(short "${(P)1}")"; if [ -n "$s" ]; then typeset -g "$1=$s"; fi; }; old_ok() { need OLD_USER OLD_UID || return 1; local o="$(short "$OLD_USER")" a="$(short "$AGENT_USER")" n="$(short "$NEW_USER")"; if [ -n "$o" ] && [ -z "${OLD_UID//[0-9]/}" ] && [ "$OLD_UID" -ge 500 ] && [ "$o" != "$(/usr/bin/id -un)" ] && [ "$o" != "$a" ] && [ "$o" != "$n" ] && [ "$(/usr/bin/id -u -- "$o")" = "$OLD_UID" ] && /usr/sbin/dseditgroup -o checkmember -m "$o" admin 2>/dev/null | /usr/bin/grep -q '^yes'; then return 0; fi; echo "STOP: $OLD_USER is not the present account (it is your own name, the agent account's or the new admin account's, a system account, not an administrator, unknown, or its number is not $OLD_UID). Nothing was run."; return 1; }; agent_ok() { need AGENT_USER || return 1; local a="$(short "$AGENT_USER")" o="$(short "$OLD_USER")" n="$(short "$NEW_USER")"; if [ -n "$a" ] && [ "$(/usr/bin/id -u -- "$a")" -ge 500 ] && [ "$a" != "$(/usr/bin/id -un)" ] && [ "$a" != "$o" ] && [ "$a" != "$n" ]; then return 0; fi; echo "STOP: $AGENT_USER is not the agent account (it is your own name, the present account's or the new admin account's, a system account, or unknown). Nothing was run."; return 1; }; read_names_file() { F=/var/db/branchleft-cards/accounts; [ -f "$F" ] && [ "$(/usr/bin/stat -f '%Su:%Sg %Lp' "$F")" = "root:wheel 644" ] || { echo "STOP: the names file is missing or is not root:wheel 644. Nothing was changed."; return 1; }; [ "$(/usr/bin/wc -l < "$F" | /usr/bin/tr -d ' ')" = 4 ] || { echo "STOP: the names file does not have four lines. Nothing was changed."; return 1; }; OLD_USER="$(/usr/bin/awk -F= '$1=="OLD_USER"{print $2}' "$F")"; OLD_UID="$(/usr/bin/awk -F= '$1=="OLD_UID"{print $2}' "$F")"; AGENT_USER="$(/usr/bin/awk -F= '$1=="AGENT_USER"{print $2}' "$F")"; NEW_USER="$(/usr/bin/awk -F= '$1=="NEW_USER"{print $2}' "$F")"; [ -n "$OLD_USER" ] && [ -n "$OLD_UID" ] && [ -n "$AGENT_USER" ] && [ -n "$NEW_USER" ] || { echo "STOP: the names file is missing a name. Nothing was changed."; return 1; }; export OLD_USER OLD_UID AGENT_USER NEW_USER; }; read_names_file && old_ok && agent_ok || exit 1
    cd /Users/Shared || exit 1
+   export LC_ALL=C
    [ "$(/usr/bin/id -un)" = "$NEW_USER" ] && /usr/bin/id -Gn | /usr/bin/tr ' ' '\n' | /usr/bin/grep -qx admin || { echo "STOP: this is not the new admin account. Nothing was changed."; exit 1; }
-   /usr/bin/sudo -v || exit 1
+   AU="$(/usr/bin/id -u -- "$AGENT_USER")"
+   A="$(/usr/bin/id -Gn -- "$AGENT_USER" | /usr/bin/tr ' ' '\n' | /usr/bin/grep -cx admin)"; B="$(/bin/ps -U "$AU" -o comm= | /usr/bin/grep -cvE '^/(System|usr/libexec|usr/sbin|usr/bin|sbin|bin)/')"; echo "admin: $A  agent programs: $B"
+   [ "$A" = 0 ] && [ "$B" = 0 ] || { echo "STOP: the agent account is an administrator or runs a program. Nothing was changed."; exit 1; }
+   /bin/ps -U "$AU" -o comm= | /usr/bin/grep -vE '^/(System|usr/libexec|usr/sbin|usr/bin|sbin|bin)/'
+   echo "end of list"
+   echo "looking for folders that other accounts can change; about a minute"
    BADW='^(/Applications/|/usr/local/(bin|sbin|lib|libexec)|/opt/homebrew|/Library/(LaunchDaemons|LaunchAgents|PrivilegedHelperTools|Application Support/ClaudeCode)|/private/etc)'
+   /usr/bin/sudo -v || exit 1
+   S0="$(/bin/date +%s)"
    AH="$(/usr/bin/dscl . -read "/Users/$AGENT_USER" NFSHomeDirectory | /usr/bin/awk '{print $2}')"
-   LIST="$(/usr/bin/mktemp)" && REC="$(/usr/bin/mktemp)" && RELIST="$(/usr/bin/mktemp)" && ERR="$(/usr/bin/mktemp)" || { echo "STOP: no temporary file could be made. Nothing was changed."; exit 1; }
    /usr/bin/sudo /bin/rm -f "$AH/.branchleft-writable-baseline"
-   /usr/bin/sudo -H -u "$AGENT_USER" /usr/bin/find /Applications /Library /opt /usr/local /private/etc -xdev ! -type l -exec /bin/sh -c 'for p; do test -w "$p" && echo "$p"; done' sh {} + 2>/dev/null | /usr/bin/grep -E "$BADW" | /usr/bin/sort > "$LIST"
+   T="$(/usr/bin/mktemp -d)" || { echo "STOP: no temporary folder could be made. Nothing was changed."; exit 1; }
+   FULL="$T/full"; LIST="$T/list"; ACLS="$T/acls"; REC="$T/record"; RELIST="$T/relist"; BASE="$T/baseline"; ERR="$T/err"
+   /usr/bin/printf "" > "$REC"
+   /usr/bin/sudo -H -u "$AGENT_USER" /usr/bin/find /Applications /Library /opt /usr/local /private/etc -xdev ! -type l -exec /bin/sh -c 'for p; do test -w "$p" && echo "$p"; done' sh {} + 2>/dev/null | /usr/bin/sort > "$FULL"
+   S1="$(/bin/date +%s)"
+   /usr/bin/grep -E "$BADW" "$FULL" > "$LIST"
    N0="$(/usr/bin/grep -c . "$LIST")"
-   echo "writable to the agent account before: $N0 paths"
+   echo "walk: $((S1 - S0)) seconds; $(/usr/bin/grep -c . "$FULL") writable paths; $N0 in the program folders"
+   /usr/bin/printf "" > "$RELIST"
    if [ "$N0" = 0 ]; then
    echo "nothing to close: no program folder is writable to the agent account"
-   echo "PASS: nothing to close; the list is empty"
    else
-   /usr/bin/tr '\n' '\0' < "$LIST" | /usr/bin/sudo /usr/bin/xargs -0 -n 200 /usr/bin/stat -f '%Sp %N' >> "$REC" 2>/dev/null
-   /usr/bin/tr '\n' '\0' < "$LIST" | /usr/bin/sudo /usr/bin/xargs -0 -n 200 /bin/chmod go-w 2>"$ERR"
-   for p in ${(f)"$(/bin/cat "$LIST")"}; do
-   for i in ${(f)"$(/bin/ls -lde -- "$p" | /usr/bin/awk -v a="$AGENT_USER" '/^ *[0-9]+: / { i = $1; sub(/:$/, "", i); w = $2; if ((w == "everyone" || w == "group:everyone" || w == "staff" || w == "group:staff" || w == a || w == "user:" a) && $3 == "allow" && $0 ~ /(add_file|add_subdirectory|write|append|delete_child)/) print i }' | /usr/bin/sort -rn)"}; do
-   if [ -n "$i" ]; then
-   /bin/ls -lde -- "$p" | /usr/bin/grep -E "^ *$i:" >> "$REC"
+   /usr/bin/tr '\n' '\0' < "$LIST" | /usr/bin/xargs -0 -n 2000 /usr/bin/stat -f '%Sp %N' >> "$REC" 2>/dev/null
+   /usr/bin/tr '\n' '\0' < "$LIST" | /usr/bin/sudo /usr/bin/xargs -0 -n 2000 /bin/chmod go-w 2>"$ERR"
+   /usr/bin/tr '\n' '\0' < "$LIST" | /usr/bin/xargs -0 -n 2000 /bin/ls -lde 2>/dev/null | /usr/bin/awk -v a="$AGENT_USER" 'function flush(   j) { for (j = m; j >= 1; j--) print ix[j] " " cur; m = 0 } /^[^ ]/ { flush(); cur = ""; if (match($0, /^[^ ]+ +[0-9]+ +[^ ]+ +[^ ]+ +[0-9]+ +[A-Za-z]+ +[0-9]+ +[0-9:]+ /)) cur = substr($0, RSTART + RLENGTH); next } /^ +[0-9]+: / && cur != "" { w = $2; if ((w == "everyone" || w == "group:everyone" || w == "staff" || w == "group:staff" || w == a || w == "user:" a) && $3 == "allow" && $0 ~ /(add_file|add_subdirectory|write|append|delete_child)/) { v = $1; sub(/:$/, "", v); ix[++m] = v } } END { flush() }' > "$ACLS"
+   for x in ${(f)"$(/bin/cat "$ACLS")"}; do
+   if [ -n "$x" ]; then
+   i="${x%% *}"; p="${x#* }"
+   echo "access entry $i removed: $p" >> "$REC"
    /usr/bin/sudo /bin/chmod -a# "$i" "$p" < /dev/null
    fi
    done
-   done
+   /usr/bin/tr '\n' '\0' < "$LIST" | /usr/bin/sudo -H -u "$AGENT_USER" /usr/bin/xargs -0 -n 2000 /bin/sh -c 'for p; do test -w "$p" && echo "$p"; done' sh > "$RELIST" 2>/dev/null
+   fi
+   S2="$(/bin/date +%s)"
    /usr/bin/sudo /usr/bin/install -o root -g wheel -m 644 "$REC" /var/db/branchleft-cards/closed-folders || { echo "STOP: the list of what was closed could not be kept. Reply on the Desk with this line."; exit 1; }
-   /usr/bin/sudo -H -u "$AGENT_USER" /usr/bin/find /Applications /Library /opt /usr/local /private/etc -xdev ! -type l -exec /bin/sh -c 'for p; do test -w "$p" && echo "$p"; done' sh {} + 2>/dev/null | /usr/bin/grep -E "$BADW" | /usr/bin/sort > "$RELIST"
    R="$(/usr/bin/grep -c . "$RELIST")"
-   if [ "$R" = 0 ]; then
-   /usr/bin/awk '{ k = $0; if (match($0, /^\/Applications\/[^\/]*\.app/)) k = substr($0, 1, RLENGTH); else sub(/\/[^\/]*$/, "", k); n[k]++ } END { for (x in n) print "closed to other accounts: " x " (" n[x] " items)" }' "$LIST" | /usr/bin/sort
-   echo "PASS: program folders closed to other accounts; the list is now empty"
-   /bin/rm -f "$LIST" "$REC" "$RELIST" "$ERR"
-   else
+   if [ "$R" != 0 ]; then
    REFUSED=0
    for p in ${(f)"$(/bin/cat "$RELIST")"}; do
    O="$(/usr/bin/stat -f %Su -- "$p")"
@@ -176,34 +186,27 @@ The agents do all of this. It is not on the owner's cards. Each item says what s
    fi
    done
    /usr/bin/head -2 "$ERR"
+   /bin/rm -rf "$T"
    echo "STOP: $R path(s) stay writable to the agent account. Nothing is switched and no baseline was kept. Reply on the Desk with the lines above."
    [ "$REFUSED" = 0 ] || echo "STOP: macOS refused the change to the folders listed above. In System Settings, Privacy & Security, App Management, allow Terminal, then paste this block again."
    exit 1
    fi
+   if [ "$N0" != 0 ]; then
+   /usr/bin/awk '{ k = $0; if (match($0, /^\/Applications\/[^\/]*\.app/)) k = substr($0, 1, RLENGTH); else sub(/\/[^\/]*$/, "", k); n[k]++ } END { for (x in n) print "closed to other accounts: " x " (" n[x] " items)" }' "$LIST" | /usr/bin/sort
+   echo "closing and checks: $((S2 - S1)) seconds for $N0 paths"
+   echo "PASS: program folders closed to other accounts; the list is now empty"
+   else
+   echo "PASS: nothing to close; the list is empty"
    fi
+   /usr/bin/comm -23 "$FULL" "$LIST" > "$BASE"
+   /usr/bin/sudo /usr/bin/install -o "$AGENT_USER" -m 600 "$BASE" "$AH/.branchleft-writable-baseline" || { echo "STOP: the baseline could not be kept. Reply on the Desk with this line."; exit 1; }
+   echo "baseline kept: $(/usr/bin/grep -c . "$BASE") writable paths"
+   /usr/bin/sudo -H -u "$AGENT_USER" /bin/mkdir -p "$AH/branchLeft" && echo "folder branchLeft ready"
+   echo "seconds for the whole block: $(( $(/bin/date +%s) - S0 ))"
+   /bin/rm -rf "$T"
    )
    ```
-   Good: one `closed to other accounts:` line for each app or folder, with its count of items, then `PASS: program folders closed to other accounts; the list is now empty`. A second run says `nothing to close` and changes nothing. Any `STOP:` line: nothing is switched and no baseline is kept; reply on the Desk with its lines.
-
-Then choose the agent account (type `macos / agent-account / login-password`, field `Password`), open its Terminal and paste the second block. It takes the baseline of writable folders, and keeps it only when no program folder is writable to this account.
-   ```
-   (
-   /usr/bin/id -un; A="$(/usr/bin/id -Gn | /usr/bin/tr ' ' '\n' | /usr/bin/grep -cx admin)"; B="$(/usr/bin/pgrep -u "$(/usr/bin/id -u)" -il 'claude|node|python|docker' | /usr/bin/wc -l | /usr/bin/tr -d ' ')"; echo "admin: $A  agent programs: $B"
-   [ "$A" = 0 ] && [ "$B" = 0 ] || { echo "STOP: this account is an administrator or runs an agent program. Do nothing else."; exit 1; }
-   /bin/ps -U "$(/usr/bin/id -u)" -o comm= | /usr/bin/grep -vE '^/(System|usr/libexec|usr/sbin|usr/bin|sbin|bin)/'
-   echo "end of list"
-   BADW='^(/Applications/|/usr/local/(bin|sbin|lib|libexec)|/opt/homebrew|/Library/(LaunchDaemons|LaunchAgents|PrivilegedHelperTools|Application Support/ClaudeCode)|/private/etc)'
-   /usr/bin/find /Applications /Library /opt /usr/local /private/etc -xdev ! -type l -exec /bin/sh -c 'for p; do test -w "$p" && echo "$p"; done' sh {} + 2>/dev/null | /usr/bin/sort > "$HOME/.branchleft-writable-baseline.new"
-   if /usr/bin/grep -qE "$BADW" "$HOME/.branchleft-writable-baseline.new"; then
-   /bin/rm -f "$HOME/.branchleft-writable-baseline.new" "$HOME/.branchleft-writable-baseline"
-   echo "STOP: program folders are still writable to this account. The first block of step 5 did not close them. No baseline was kept."
-   exit 1
-   fi
-   /bin/mv -f "$HOME/.branchleft-writable-baseline.new" "$HOME/.branchleft-writable-baseline" && echo "baseline kept: $(/usr/bin/grep -c . "$HOME/.branchleft-writable-baseline") writable paths"
-   /bin/mkdir -p "$HOME/branchLeft" && echo "folder branchLeft ready"
-   )
-   ```
-   Good: `end of list`, then `baseline kept: N writable paths` and `folder branchLeft ready`. A `STOP:` line here says a program folder is still writable: go back to the first block; nothing is switched.
+   Good: `admin: 0  agent programs: 0`, `end of list`, `looking for folders that other accounts can change; about a minute`, a `walk:` line, one `closed to other accounts:` line for each app or folder with its count of items, `PASS: program folders closed to other accounts; the list is now empty`, `baseline kept: N writable paths`, `folder branchLeft ready`, and the seconds. A second run says `nothing to close` and changes no permission. Any `STOP:` line: nothing is switched and no baseline is kept; reply on the Desk with its lines.
 
 6. [agent account] Open Docker from Applications and accept its terms. Wait up to three minutes. If Docker asks for an administrator, press Cancel and carry on: do not type the admin password here, and say on the Desk that Docker asked. Good: Docker's window says it is running. Not proven on a real Mac: whether Docker's first start asks for an administrator. Whatever it says, the cutover does not wait for Docker; if it has not started, say so on the Desk and carry on.
 
@@ -222,7 +225,7 @@ AH="$(/usr/bin/dscl . -read "/Users/$AGENT_USER" NFSHomeDirectory | /usr/bin/awk
 ```
 Good: `N1 go-back done: keys and copies removed`.
 
-**Minutes (hands-on):** step 1 one; step 2 two; step 3 two; step 4 two; step 5 three (two blocks, a switch of account each way; the closing can take several minutes, not counted); step 6 two; step 7 three. Total about fifteen.
+**Minutes (hands-on):** step 1 one; step 2 two; step 3 two; step 4 two; step 5 two (one block; the closing takes a minute or two on a normal Mac, not counted); step 6 two; step 7 three. Total about fourteen.
 
 ---
 
@@ -484,4 +487,4 @@ Not tested, and so claimed on no card: macOS 14.3.1, the owner's Mac's version (
 - The lock's login window, Lock Screen and LaunchAgent effects (N3 step 2): not on the test Mac; the lock's commands are rehearsed.
 - The writable check's proof (N3 step 4, part C): the test run stops at the restart check before it; the baseline it compares with (N1 step 5) is rehearsed.
 - The agent account's login and virtual machine (N3 step 5): a real login is not on the test Mac.
-- The App Management check (N1 step 5, first block): macOS's permission for Terminal to change another app is not on the test Mac. The test covers the access entries and a folder the agent account owns; a folder that macOS refuses to change is not tested.
+- The App Management check (N1 step 5): macOS's permission for Terminal to change another app is not on the test Mac. The test covers the access entries and a folder the agent account owns; a folder that macOS refuses to change is not tested.

@@ -62,31 +62,31 @@ jobs:
 
       - name: "N1: the keys and the copies"
         id: keys
-        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.names.outcome == 'success' }}
         timeout-minutes: 20
         run: python3 -B tools/account_rehearsal/v7_rehearse.py section "$FIXTURE" keys
 
       - name: "N1: the agent account's first checks"
         id: agent
-        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.keys.outcome == 'success' }}
         timeout-minutes: 20
         run: python3 -B tools/account_rehearsal/v7_rehearse.py section "$FIXTURE" agent
 
       - name: "N2: register the runner (stand-in virtual machine)"
         id: register
-        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.agent.outcome == 'success' }}
         timeout-minutes: 30
         run: python3 -B tools/account_rehearsal/v7_rehearse.py section "$FIXTURE" register
 
       - name: "N3: the cutover block, its controls and its go-back"
         id: cutover
-        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.register.outcome == 'success' }}
         timeout-minutes: 30
         run: python3 -B tools/account_rehearsal/v7_rehearse.py section "$FIXTURE" cutover
 
       - name: "N3: the proof block (step 4), its controls, its stand-in restart and its cases"
         id: proof
-        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.cutover.outcome == 'success' }}
         timeout-minutes: 150
         run: python3 -B tools/account_rehearsal/v7_rehearse.py section "$FIXTURE" proof
 
