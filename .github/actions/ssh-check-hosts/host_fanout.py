@@ -382,19 +382,29 @@ def waves_command(out_file: Path, environ: Mapping[str, str], out: TextIO) -> in
 
 
 def any_unhealthy(directory: Path) -> bool:
-    """Whether any host's job in the directory ended with the unhealthy status."""
+    """Whether any host's job in the directory ended with the unhealthy status, or left the mark of a reply that said red.
+
+    The mark is an empty `.fanout.red` file the apply job writes when a reply was well formed and said `health=red`,
+    whatever its exit status and verdict, so a reply the job refused still stops the waves after it.
+    """
+    if any(directory.glob("*.fanout.red")):
+        return True
     return any(read_text(path).strip() == str(UNHEALTHY_EXIT) for path in directory.glob("*.fanout.exit"))
 
 
 def unhealthy_command(directory: Path) -> int:
-    """Exit 0 when a host's job ended unhealthy, 1 when none did, a usage error when the directory is not one."""
+    """Say `unhealthy=yes` or `unhealthy=no` and exit 0; a usage error, and nothing said, when the directory is not one.
+
+    The caller acts on the words and on the exit status together: a crash of the script says neither word.
+    """
     if not directory.is_dir():
         print("::error::The directory of the host jobs does not exist.", file=sys.stderr)
         return USAGE_ERROR
-    return 0 if any_unhealthy(directory) else 1
+    print("unhealthy=yes" if any_unhealthy(directory) else "unhealthy=no")
+    return 0
 
 
-HELD_MESSAGE = "not started: a host of an earlier wave ended applied and unhealthy, so no later wave starts."
+HELD_MESSAGE = "not started: a host of an earlier wave answered health red, so no later wave starts."
 
 
 def hold_command(directory: Path, waves_file: Path, wave: int) -> int:

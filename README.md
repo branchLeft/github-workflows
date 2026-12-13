@@ -622,14 +622,19 @@ check, which calls it), and `ansible-gated-step.yml`.
 - Without the field, every verdict, exit status, output and summary is what it was.
 - `green` and `known-red` are applied. The step summary line then reads `Host N: applied (health green,
   count 0), then a second run that changed nothing.`
-- `red` is a new verdict, **applied and unhealthy**. It is read only after the verdict itself is one the
-  call accepts (a refusal or a failure is the failure it always was). The host's job ends with exit status
+- `red` is a new verdict, **applied and unhealthy**. When the verdict itself is one the call accepts, the
+  host's job ends with exit status
   12, a status no other failure of the step has, and the log says `Host N, apply: applied and unhealthy
   (health red, count K).` The host gets no second run, is never named in `applied_hosts` or
   `settled_hosts` (so its release is never tagged settled), and the step ends with status 12. Without
   `continue-past-failed-apply` the hosts after it are not asked; with it, the waves after the one it was in
   are not started (the hosts of a wave not started are reported as failed, "not started", and are never
   settled). A red on the second run is read the same way. Nothing else is done with it: no return, no page.
+- A well-formed reply that says `health=red` stops every later wave whatever its exit status and verdict,
+  also when the call refuses it (an exit 30 `failed` on the first ask, an exit 10 `applied` on the second
+  run). The run then keeps the status of that refusal, which is 1, the host is never named settled, and
+  the log says `A host answered health red, so no later wave was started`. A field that is not well
+  formed stops nothing: it is refused as a malformed reply.
 - Any other form is refused as a malformed reply is: an unknown word, a repeated field, a field without its
   count or with a count that is not 1 to 6 digits, text after it, or the field out of place. The log says
   `the host did not answer with one summary line`.
@@ -891,8 +896,10 @@ The receiver answers with one summary line on standard
 output, with the same fields as the pull trigger's line and the same exit statuses:
 
 ```text
-push-receiver verdict=V exit=N reason=R mode=M commit=SHA playbook=P changed=C
+push-receiver verdict=V exit=N reason=R mode=M commit=SHA playbook=P changed=C [floor=F] [health=H count=K]
 ```
+
+The two last fields are optional; see "The health field of a reply line".
 
 **How a pushed host is chosen and held to the plan.**
 
@@ -1065,7 +1072,8 @@ README changes, so does this list.
 - The remote command is the 40-digit commit id and nothing else; the mode is
   fixed by the key's forced command.
 - Standard output is one line: `pull-trigger verdict=V exit=N reason=R mode=M
-  commit=SHA playbook=P changed=C`. Standard error is the playbook's output,
+  commit=SHA playbook=P changed=C`, which may end with `health=H count=K` (see "The health field
+  of a reply line"). Standard error is the playbook's output,
   with `--diff` in check mode.
 - The exit status is 0 (unchanged), 10 (applied), 11 (check mode would change),
   20, 21, 30, 31 or 40 (refused, busy, failed, timed out, error). A second request

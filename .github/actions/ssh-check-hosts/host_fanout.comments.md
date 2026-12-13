@@ -82,13 +82,17 @@ never ok, so the table and `fanout.json` name it and the step is red.
 
 host_fanout.py unhealthy --dir DIR
 
-exits 0 when any host's job in DIR ended with that status, 1 when none did, and 2 when DIR is not a directory.
-The apply step runs it after each wave and stops at a 2.
+says `unhealthy=yes` when any host's job in DIR ended with that status, or left the empty `NNNNN.fanout.red`
+mark that the apply job makes for a well-formed reply that said red (whatever its exit status and verdict, also
+one the job then refused), and `unhealthy=no` otherwise; both with exit 0. When DIR is not a directory it says
+nothing and exits 2. The apply step runs it after each wave and takes only the two words as an answer: any other
+output, or any other exit status, a crash among them, ends the step, so a wave is never started on an answer
+that was not read.
 
 host_fanout.py hold --dir DIR --waves FILE --wave N
 
 writes, for each host the waves file puts in wave N, a log of one fixed error line (`not started: a host of an
-earlier wave ended applied and unhealthy, so no later wave starts.`) and the exit status 1, so a wave that was
+earlier wave answered health red, so no later wave starts.`) and the exit status 1, so a wave that was
 not started is reported failed with that reason and is never missing and never settled. It reads nothing of any
 host. The apply step runs it for each wave after the first one that held a red host, instead of starting the
 wave. A failure that is not red still never stops a later wave.

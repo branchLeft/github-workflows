@@ -34,6 +34,10 @@ APPLY_GREEN = APPLY("test_green_and_known_red_are_applied_and_the_summary_shows_
 APPLY_RED = APPLY("test_red_is_applied_and_unhealthy_with_its_own_exit_status_and_the_host_is_not_settled")
 WAVE_ONE = WAVES("test_red_in_wave_one_starts_neither_later_wave_and_the_same_wave_still_ends")
 WAVE_TWO = WAVES("test_red_in_wave_two_starts_no_third_wave")
+REFUSED_FIRST = WAVES("test_a_refused_first_ask_that_said_red_still_stops_every_later_wave")
+REFUSED_SECOND = WAVES("test_a_second_run_that_said_red_is_refused_with_exit_one_and_still_stops_every_later_wave")
+REFUSED_SECOND_WAVE = WAVES("test_a_second_run_that_said_red_in_the_second_wave_stops_the_third")
+NO_ANSWER = WAVES("test_a_result_check_that_does_not_answer_yes_or_no_ends_the_step_and_no_later_wave_is_asked")
 PUSH_RED = PUSH_APPLY("test_a_pushed_host_that_is_red_is_unhealthy_and_gets_no_second_run")
 STEP_RED = STEP_SEND("test_red_is_applied_and_unhealthy_with_its_own_exit_status_and_no_second_run")
 CHECK_REFUSED = CHECK("test_a_clean_or_changing_check_reply_that_carries_the_field_is_refused_in_a_plan_and_in_a_drift_check")
@@ -81,7 +85,7 @@ CASES: list[Case] = [
     # Red read as applied.
     Case(
         "read health: the apply job reads red as applied",
-        [Edit(GATED_APPLY, 'if [ "$f_health" = red ]; then', 'if [ "$f_health" = redd ]; then')],
+        [Edit(GATED_APPLY, 'if [ "$f_health" = red ]; then\n              unhealthy', 'if [ "$f_health" = redd ]; then\n              unhealthy')],
         [APPLY_RED, WAVE_ONE, PUSH_RED, APPLY("test_red_on_the_second_run_is_just_as_unhealthy")],
         TESTS,
     ),
@@ -139,14 +143,44 @@ CASES: list[Case] = [
     # The field ignored.
     Case(
         "read health: the apply job never halts on a red host, so the next wave starts",
-        [Edit(GATED_APPLY, "0) halted=true ;;", "0) ;;")],
+        [Edit(GATED_APPLY, "unhealthy=yes) halted=true ;;", "unhealthy=yes) ;;")],
         [WAVE_ONE, WAVE_TWO],
         TESTS,
     ),
     Case(
         "read health: the command that finds a red host never finds one",
         [Edit(FANOUT, "== str(UNHEALTHY_EXIT) for path", "== str(UNHEALTHY_EXIT + 1) for path")],
-        [FANOUT_TESTS("test_the_unhealthy_command_says_yes_only_when_a_host_ended_with_that_status"), WAVE_ONE, WAVE_TWO],
+        [FANOUT_TESTS("test_the_unhealthy_command_answers_yes_only_when_a_host_ended_with_that_status"), WAVE_ONE, WAVE_TWO],
+        TESTS,
+    ),
+    Case(
+        "read health: a reply that said red but is refused leaves no mark, so the next wave starts",
+        [Edit(GATED_APPLY, """              : > "$fanout/$(printf '%05d' "$num").fanout.red"\n""", "              :\n")],
+        [REFUSED_FIRST, REFUSED_SECOND, REFUSED_SECOND_WAVE],
+        TESTS,
+    ),
+    Case(
+        "read health: the command that finds a red host ignores the mark of a refused reply",
+        [Edit(FANOUT, 'if any(directory.glob("*.fanout.red")):', "if False:")],
+        [FANOUT_TESTS("test_the_unhealthy_command_answers_yes_for_a_refused_reply_that_said_red"), REFUSED_FIRST, REFUSED_SECOND],
+        TESTS,
+    ),
+    Case(
+        "read health: a hold that fails does not end the step, and the next wave starts",
+        [Edit(GATED_APPLY, '''|| fail "The hosts of wave $wave could not be held."\n                continue\n''', "|| true\n")],
+        [WAVES("test_a_hold_that_fails_ends_the_step_and_no_later_wave_is_asked")],
+        TESTS,
+    ),
+    Case(
+        "read health: a result check that answers neither word is taken as no",
+        [Edit(GATED_APPLY, '''*) fail "The results of the hosts of wave $wave could not be read." ;;''', "*) ;;")],
+        [NO_ANSWER],
+        TESTS,
+    ),
+    Case(
+        "read health: a result check that crashes is taken as no",
+        [Edit(GATED_APPLY, '''|| unhealthy_answer="unread"''', '''|| true''')],
+        [NO_ANSWER],
         TESTS,
     ),
     Case(

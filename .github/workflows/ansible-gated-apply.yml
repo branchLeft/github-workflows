@@ -1835,6 +1835,12 @@ jobs:
             if [ "$matched" != yes ]; then
               fail "Host $num, $label: the host did not answer with one summary line (exit $rc)."
             fi
+            # A well formed reply that said red stops every later wave, whatever its exit status and verdict,
+            # so the mark is made before the reply is judged. The reply may still be refused below, and then
+            # the run keeps the status of a refusal and the host is never named settled.
+            if [ "$f_health" = red ]; then
+              : > "$fanout/$(printf '%05d' "$num").fanout.red"
+            fi
             if [ "$f_commit" != "$SHA" ] || [ "$f_exit" != "$rc" ]; then
               fail "Host $num, $label: the summary line names another commit or exit status (exit $rc)."
             fi
@@ -1882,8 +1888,9 @@ jobs:
               fi
               fail "Host $num, $label: $why"
             fi
-            # The health field, when the host sent one, is read only after the verdict is one this call
-            # accepts. Green and known-red are applied. Red is applied and unhealthy: the host's job ends
+            # The health field, when the host sent one, is judged here once the verdict is one this call
+            # accepts (a red reply that is refused was already marked, above). Green and known-red are
+            # applied. Red is applied and unhealthy: the host's job ends
             # with the status of its own and the host is never named settled. Nothing the host wrote is
             # printed but the word and the number, and the pattern allows only those.
             if [ "$f_health" = red ]; then
@@ -1981,8 +1988,9 @@ jobs:
           done <<< "$HOSTS"
           # The waves: each wave is started at once and waited for to its end, whatever its hosts'
           # results, before the next begins. A host of wave 1 is no hop; wave 2 is the second hop;
-          # wave 3 is the first hop. A failure never stops the next wave, with one exception: a host that applied and answered
-          # health=red. The wave it is in ends as any wave does, and no later wave is started; the hosts
+          # wave 3 is the first hop. A failure never stops the next wave, with one exception: a host that answered
+          # health=red in a well formed reply, whatever its exit status and verdict. The wave it is in ends as
+          # any wave does, and no later wave is started; the hosts
           # of a wave that is not started get a failed result that says so, and are never named settled.
           halted=false
           if [ "$CONTINUE_PAST_FAILED_APPLY" = true ]; then
@@ -2006,11 +2014,12 @@ jobs:
               if [ "$in_wave" -gt 0 ]; then
                 echo "wave $wave has ended."
               fi
-              unhealthy_rc=0
-              python3 "$fanout_script" unhealthy --dir "$fanout" || unhealthy_rc=$?
-              case "$unhealthy_rc" in
-                0) halted=true ;;
-                1) ;;
+              # The command says unhealthy=yes or unhealthy=no and exits 0. Anything else, a crash among it,
+              # ends the step: a wave is never started on an answer that was not read.
+              unhealthy_answer=$(python3 "$fanout_script" unhealthy --dir "$fanout") || unhealthy_answer="unread"
+              case "$unhealthy_answer" in
+                unhealthy=yes) halted=true ;;
+                unhealthy=no) ;;
                 *) fail "The results of the hosts of wave $wave could not be read." ;;
               esac
             done
@@ -2071,6 +2080,10 @@ jobs:
               printf 'Failed: host(s) %s. Host(s) %s ended applied and unhealthy: no wave after the one they were in was started.\n' "$failed_hosts" "$unhealthy_hosts" >> "$GITHUB_STEP_SUMMARY"
               echo "::error::Host(s) $unhealthy_hosts ended applied and unhealthy, so the run is red and no later wave starts."
               exit 12
+            fi
+            if [ "$halted" = true ]; then
+              printf 'Failed: host(s) %s. A host answered health red: no wave after the one it was in was started.\n' "$failed_hosts" >> "$GITHUB_STEP_SUMMARY"
+              fail "A host answered health red, so no later wave was started, and $failed host(s) failed their apply (host(s) $failed_hosts); the run is red."
             fi
             printf 'Failed: host(s) %s. Each host after a failed one was still asked.\n' "$failed_hosts" >> "$GITHUB_STEP_SUMMARY"
             fail "$failed host(s) failed their apply: $failed_hosts. The other planned hosts were still applied; the run is red."

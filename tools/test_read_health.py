@@ -9,6 +9,7 @@ test here to go red (sabotage_proof/cases/read_health.py). Narrative: test_read_
 
 from __future__ import annotations
 
+import contextlib
 import importlib.util
 import io
 import json
@@ -278,15 +279,51 @@ class WaveHealthTests(unittest.TestCase):
 
     NAMES = {gated.HOP_HOSTS[0]: "charlie", gated.HOP_HOSTS[1]: "bravo", gated.HOP_HOSTS[2]: "alpha", gated.HOP_HOSTS[3]: "delta"}
 
-    def sandbox(self, red: tuple[str, ...] = (), failing: tuple[str, ...] = (), word: str = "red") -> gated.Sandbox:
+    def sandbox(
+        self,
+        red: tuple[str, ...] = (),
+        failing: tuple[str, ...] = (),
+        word: str = "red",
+        failing_field: str = "",
+        second_field: str = "",
+    ) -> gated.Sandbox:
+        """`failing` hosts fail their first ask; `failing_field` is the field such a reply carries. A host in `red` answers
+        its first ask applied with the word; a host in `second_field`'s place answers its second run with it."""
         sandbox = gated.Sandbox(self)
         for host, name in self.NAMES.items():
             if host in failing:
-                sandbox.host(host, 30, gated.with_playbook(gated.summary_line("failed", 30, "apply", "@SHA@", "-", "playbook-failed"), name))
+                failed = gated.summary_line("failed", 30, "apply", "@SHA@", "-", "playbook-failed").rstrip("\n") + failing_field + "\n"
+                sandbox.host(host, 30, gated.with_playbook(failed, name))
                 continue
             first = with_health(gated.APPLIED, word, "2") if host in red else with_health(gated.APPLIED, "green")
             sandbox.host(host, 10, gated.with_playbook(first, name), second=(0, gated.with_playbook(gated.UNCHANGED, name), ""))
         return sandbox
+
+    def second_run_red(self, host: str, field: str = " health=red count=2") -> gated.Sandbox:
+        """Every host settles but `host`, whose second run answers exit 10 applied, with the field."""
+        sandbox = gated.Sandbox(self)
+        for dest, name in self.NAMES.items():
+            first = with_health(gated.APPLIED, "green")
+            if dest == host:
+                second = (10, gated.with_playbook(gated.APPLIED.rstrip("\n") + field + "\n", name), "")
+            else:
+                second = (0, gated.with_playbook(gated.UNCHANGED, name), "")
+            sandbox.host(dest, 10, gated.with_playbook(first, name), second=second)
+        return sandbox
+
+    def wrapped(self, sandbox: gated.Sandbox, command: str, action: str) -> dict[str, str]:
+        """A workspace whose copy of the fan-out script runs `action` (Python lines) in place of `command` and is the real
+        script for every other command; every other file of the actions directory is the real file."""
+        real = gated.REPO / ".github" / "actions" / "ssh-check-hosts"
+        actions = sandbox.dir / "wrapped-workspace" / ".gw" / ".github" / "actions" / "ssh-check-hosts"
+        actions.mkdir(parents=True)
+        for item in real.iterdir():
+            if item.name != "host_fanout.py":
+                (actions / item.name).symlink_to(item)
+        body = "".join(f"    {line}\n" for line in action.splitlines())
+        source = f"import runpy\nimport sys\n\nif sys.argv[1:2] == [{command!r}]:\n{body}runpy.run_path({str(real / 'host_fanout.py')!r}, run_name=\"__main__\")\n"
+        (actions / "host_fanout.py").write_text(source)
+        return {"GITHUB_WORKSPACE": str(sandbox.dir / "wrapped-workspace")}
 
     def apply(self, sandbox: gated.Sandbox, **changes: str) -> Any:
         values = gated.hop_values(APPLY_NAMES="alpha bravo charlie delta", **changes)
@@ -346,6 +383,69 @@ class WaveHealthTests(unittest.TestCase):
         self.assertEqual(result.code, UNHEALTHY_EXIT, result.log)
         self.assertEqual([sandbox.calls(h) for h in gated.HOP_HOSTS], [0, 0, 1, 1])
         self.assertIn("Failed: host(s) 1, 2, 3, 4.", result.summary)
+
+    def test_a_refused_first_ask_that_said_red_still_stops_every_later_wave(self) -> None:
+        sandbox = self.sandbox(failing=(gated.HOP_HOSTS[2],), failing_field=" health=red count=2")
+        result = self.apply(sandbox)
+        self.assertEqual(result.code, 1, result.log)
+        self.assertEqual([sandbox.calls(h) for h in gated.HOP_HOSTS], [0, 0, 1, 2])
+        self.assertEqual(result.outputs["applied_hosts"], "delta")
+        self.assertEqual(result.log.count(" has ended."), 1)
+        self.assertIn("A host answered health red, so no later wave was started", result.log)
+        self.assertNotIn("other planned hosts were still applied", result.log)
+        for number in (1, 2):
+            self.assertIn("not started", gated.table_row(result.summary, number)[5])
+
+    def test_a_second_run_that_said_red_is_refused_with_exit_one_and_still_stops_every_later_wave(self) -> None:
+        sandbox = self.second_run_red(gated.HOP_HOSTS[2])
+        result = self.apply(sandbox)
+        self.assertEqual(result.code, 1, result.log)
+        self.assertEqual([sandbox.calls(h) for h in gated.HOP_HOSTS], [0, 0, 2, 2])
+        self.assertEqual(result.outputs["applied_hosts"], "delta")
+        self.assertNotIn("host-one", result.outputs["applied_hosts"])
+
+    def test_a_second_run_that_said_red_in_the_second_wave_stops_the_third(self) -> None:
+        sandbox = self.second_run_red(gated.HOP_HOSTS[1])
+        result = self.apply(sandbox)
+        self.assertEqual(result.code, 1, result.log)
+        self.assertEqual([sandbox.calls(h) for h in gated.HOP_HOSTS], [0, 2, 2, 2])
+        self.assertEqual(result.outputs["applied_hosts"], "alpha delta")
+
+    def test_a_field_that_is_not_well_formed_stops_nothing(self) -> None:
+        for field in (" health=reddish count=2", " health=red", " health=red count=x", " health=red count=2 extra"):
+            with self.subTest(field=field):
+                sandbox = self.sandbox(failing=(gated.HOP_HOSTS[2],), failing_field=field)
+                result = self.apply(sandbox)
+                self.assertEqual(result.code, 1, result.log)
+                self.assertEqual([sandbox.calls(h) for h in gated.HOP_HOSTS], [2, 2, 1, 2])
+                self.assertNotIn("no later wave was started", result.log)
+
+    def test_a_hold_that_fails_ends_the_step_and_no_later_wave_is_asked(self) -> None:
+        sandbox = self.sandbox(red=(gated.HOP_HOSTS[2],))
+        extra = self.wrapped(sandbox, "hold", "sys.exit(2)")
+        values = gated.hop_values(APPLY_NAMES="alpha bravo charlie delta")
+        result = sandbox.run(APPLY_STEP, apply_env(**values), extra)
+        self.assertEqual(result.code, 1, result.log)
+        self.assertIn("The hosts of wave 2 could not be held.", result.log)
+        self.assertEqual([sandbox.calls(h) for h in gated.HOP_HOSTS], [0, 0, 1, 2])
+
+    def test_a_result_check_that_does_not_answer_yes_or_no_ends_the_step_and_no_later_wave_is_asked(self) -> None:
+        crashes = {
+            "exit one with no word": "sys.exit(1)",
+            "exit zero with no word": "sys.exit(0)",
+            "exit two with no word": "sys.exit(2)",
+            "a word of its own": 'print("unhealthy=maybe")\nsys.exit(0)',
+            "no with a bad status": 'print("unhealthy=no")\nsys.exit(1)',
+        }
+        for name, action in crashes.items():
+            with self.subTest(case=name):
+                sandbox = self.sandbox()
+                extra = self.wrapped(sandbox, "unhealthy", action)
+                values = gated.hop_values(APPLY_NAMES="alpha bravo charlie delta")
+                result = sandbox.run(APPLY_STEP, apply_env(**values), extra)
+                self.assertEqual(result.code, 1, result.log)
+                self.assertIn("The results of the hosts of wave 1 could not be read.", result.log)
+                self.assertEqual([sandbox.calls(h) for h in gated.HOP_HOSTS], [0, 0, 2, 2])
 
 
 class PushApplyHealthTests(unittest.TestCase):
@@ -551,6 +651,13 @@ class FanoutHealthTests(unittest.TestCase):
         code: int = fanout.main(list(args))
         return code
 
+    def answer(self, *args: str) -> tuple[int, str]:
+        """The status and the standard output of a command."""
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            code = self.run_main(*args)
+        return code, out.getvalue()
+
     def test_an_unhealthy_exit_is_its_own_result_and_never_ok(self) -> None:
         self.host(1, 0)
         self.host(2, UNHEALTHY_EXIT, "::error::Host 2, apply: applied and unhealthy (health red, count 3).\n")
@@ -567,19 +674,26 @@ class FanoutHealthTests(unittest.TestCase):
         self.assertEqual(record["failed"], [1])
         self.assertEqual(record["hosts"][0]["status"], "unhealthy")  # type: ignore[index]
 
-    def test_the_unhealthy_command_says_yes_only_when_a_host_ended_with_that_status(self) -> None:
+    def test_the_unhealthy_command_answers_yes_only_when_a_host_ended_with_that_status(self) -> None:
         self.host(1, 0)
         self.host(2, 1)
         self.host(3, 124)
-        self.assertEqual(self.run_main("unhealthy", "--dir", str(self.dir)), 1)
+        self.assertEqual(self.answer("unhealthy", "--dir", str(self.dir)), (0, "unhealthy=no\n"))
         self.host(4, UNHEALTHY_EXIT)
-        self.assertEqual(self.run_main("unhealthy", "--dir", str(self.dir)), 0)
+        self.assertEqual(self.answer("unhealthy", "--dir", str(self.dir)), (0, "unhealthy=yes\n"))
 
-    def test_the_unhealthy_command_with_no_directory_or_no_result_says_no_and_refuses_a_missing_directory(self) -> None:
-        self.assertEqual(self.run_main("unhealthy", "--dir", str(self.dir)), 1)
+    def test_the_unhealthy_command_answers_yes_for_a_refused_reply_that_said_red(self) -> None:
+        self.host(1, 1)
+        (self.dir / "00001.fanout.red").write_text("")
+        self.assertEqual(self.answer("unhealthy", "--dir", str(self.dir)), (0, "unhealthy=yes\n"))
+
+    def test_the_unhealthy_command_with_no_result_says_no_in_words_a_crash_cannot_print(self) -> None:
+        self.assertEqual(self.answer("unhealthy", "--dir", str(self.dir)), (0, "unhealthy=no\n"))
+
+    def test_the_unhealthy_command_refuses_no_directory_and_a_missing_one_with_no_answer(self) -> None:
         with self.assertRaises(SystemExit):
             fanout.main(["unhealthy"])
-        self.assertEqual(self.run_main("unhealthy", "--dir", str(self.dir / "absent")), fanout.USAGE_ERROR)
+        self.assertEqual(self.answer("unhealthy", "--dir", str(self.dir / "absent")), (fanout.USAGE_ERROR, ""))
 
     def test_the_hold_command_writes_a_failed_result_for_each_host_of_the_wave_and_no_other(self) -> None:
         waves = self.dir / "waves.txt"
@@ -596,7 +710,7 @@ class FanoutHealthTests(unittest.TestCase):
         self.run_main("hold", "--dir", str(self.dir), "--waves", str(waves), "--wave", "2")
         results, _ = fanout.collect(self.dir, [1], serial=False)
         self.assertEqual(results[0].status, "failed")
-        self.assertTrue(results[0].detail.startswith("not started: a host of an earlier wave ended applied and unhealthy"), results[0].detail)
+        self.assertTrue(results[0].detail.startswith("not started: a host of an earlier wave answered health red"), results[0].detail)
 
     def test_the_hold_command_refuses_a_wave_that_is_not_one_to_three_and_an_unreadable_file(self) -> None:
         waves = self.dir / "waves.txt"
