@@ -124,13 +124,6 @@ def file_state(r: Runner, ident: str, card: str, path: str, want: str,
     r.side(ident, card, got == want, f"{path} is {got}; the card needs it {want}")
 
 
-def still_there(r: Runner, label: str) -> None:
-    _, out = r.machine.sh("is the old account still there", f"dscl . -read /Users/{OLD} "
-                          "UniqueID >/dev/null 2>&1 && echo there || echo gone", check=False)
-    r.side(f"R2.3.still-there.{label}", "R2", last_line(out) == "there",
-           "after a refusal the old account is still there: nothing was deleted")
-
-
 def lock(m: Machine) -> None:
     """The lock as the cutover makes it, in the proven order (probe results, macOS 15.8.3)."""
     m.sh("lock the old account: out of administration, no shell, no password sign-in, no cron table, no at tab",
@@ -294,15 +287,91 @@ def hand_rows(r: Runner) -> None:
             label="R2.1 second run")
 
 
+TOKEN_CALL = '/usr/sbin/sysadminctl -secureTokenStatus "$(val NEW_USER)" 2>&1'
+DISK_CALL = "/usr/bin/sudo /usr/bin/fdesetup list"
+OWNER_CALL = "/usr/sbin/diskutil apfs listUsers /"
+STAND_IN_CALLS = {"token": TOKEN_CALL, "disk": DISK_CALL, "owner": OWNER_CALL}
+GOOD_ANSWERS = {"token": "ENABLED", "disk": "LISTED", "owner": "Yes"}
+BAD_ANSWERS = {"token": "DISABLED", "disk": "NOT LISTED", "owner": "No"}
+REFUSALS = {"token": "does not hold the secure token", "disk": "not in the disk-unlock list",
+            "owner": "not a Volume Owner"}
+MARKER = f"/Users/{AGENT}/rehearsal-marker.txt"
+
+
+def stand_in_text(text: str, answers: dict) -> str:
+    """Answer only the readings named in answers; each stand-in replaces one read-only command with
+    what macOS prints for an account that has the thing (or, for a bad answer, one that does not)."""
+    for key, value in answers.items():
+        call = STAND_IN_CALLS[key]
+        if text.count(call) != 1:
+            raise SystemExit(f"the {key} reading is not where the stand-in expects it")
+        if key == "token":
+            out = f"/bin/echo 'Secure token is {value} for user {ADMIN}'"
+        elif key == "disk":
+            out = (f"/bin/echo '{ADMIN},00000000-0000-0000-0000-000000000000'" if value == "LISTED"
+                   else "/bin/echo ''")
+        else:
+            out = f"/usr/bin/printf '+-- %s\\n    Volume Owner: {value}\\n' \"$U\""
+        text = text.replace(call, out)
+    return text
+
+
+def block23(r: Runner, spec: Spec, label: str, answers: dict) -> None:
+    """The delete block as the card has it; only the readings in answers are stood in for."""
+    r.block("R2.3", spec=spec, label=label, text=stand_in_text(r.fixture.blocks["R2.3"].text, answers))
+
+
+def real_readings(m: Machine) -> dict:
+    """What this runner really answers for the three readings. Printed in the run, not stood in for."""
+    _, tok = m.sh("the token reading, as this runner prints it (not stood in)",
+                  f"/usr/sbin/sysadminctl -secureTokenStatus {ADMIN} 2>&1", check=False)
+    _, disk = m.sh("the disk-unlock list, as this runner prints it (not stood in)",
+                   "/usr/bin/sudo /usr/bin/fdesetup list 2>&1; true", check=False)
+    _, uid = m.sh("the new admin account's disk identifier", f"/usr/bin/dscl . -read /Users/{ADMIN} GeneratedUID | /usr/bin/awk '{{ print $2 }}'", check=False)
+    u = last_line(uid)
+    _, own = m.sh("the volume owner flag, read the way the block reads it (not stood in)",
+                  f"/usr/sbin/diskutil apfs listUsers / | /usr/bin/awk -v u='{u}' "
+                  "'index($0, u) { f = 1 } f && /Volume Owner/ { sub(/.*: */, \"\"); print; exit }'", check=False)
+    return {"token": " ".join(tok.split()), "disk": " ".join(disk.split()), "owner": last_line(own)}
+
+
+def still_there(r: Runner, label: str) -> None:
+    """After a refusal: the account record, its home and a file in the home are all still there."""
+    _, out = r.machine.sh("is the old account still there, with its home and a file in it",
+                          f"dscl . -read /Users/{OLD} UniqueID >/dev/null 2>&1 && echo record-there || echo record-gone; "
+                          f"test -e /Users/{OLD}/Documents/loose\\ note.txt && echo files-there || echo files-gone",
+                          check=False)
+    r.side(f"R2.3.still-there.{label}", "R2",
+           "record-there" in out and "files-there" in out,
+           "after a refusal the old account, its home and its files are still there")
+
+
 def delete_rows(r: Runner) -> None:
-    """Card R2 step 3: the guards of the delete, one at a time; then the delete itself."""
+    """Card R2 step 3: the guards of the delete, one at a time; then the delete itself for real."""
     m = r.machine
+    readings = real_readings(m)
+    r.record("R2.3.readings", "R2", "EVIDENCE", "-",
+             "the runner's own answers: token [" + readings["token"] + "]; disk-unlock list [" +
+             readings["disk"] + "]; volume owner [" + readings["owner"] + "]")
+    needed = []
+    if "ENABLED" not in readings["token"]:
+        needed.append("token")
+    if ADMIN not in readings["disk"]:
+        needed.append("disk")
+    if readings["owner"] != "Yes":
+        needed.append("owner")
+    good = {k: GOOD_ANSWERS[k] for k in needed}
+    r.ctx.values["NEEDED"] = ",".join(needed)
+
+    def row(spec, label, answers=None, typed="CONFIRM"):
+        block23(r, Spec(checks=spec.checks, typed=typed, timeout=spec.timeout), label, answers or good)
+
     for label, value in (("typed a wrong name", "WRONGNAME"),
                          ("typed a name with a dash first", "DASHNAME"),
                          ("typed a name with a space", "SPACENAME"),
                          ("typed a name with a new line in it", "NLNAME"),
                          ("typed only a space", "BLANK")):
-        block23(r, spec=refuse("name you typed", typed=value), label=f"R2.3 {label}")
+        row(refuse("name you typed"), label=f"R2.3 {label}", typed=value)
         still_there(r, label)
     boot = boot_epoch(m)
     cutover_cases = (
@@ -318,7 +387,7 @@ def delete_rows(r: Runner) -> None:
                 m.sh("make the cutover result missing", f"sudo /bin/rm -f {CUTOVER}")
             else:
                 write_root_file(m, f"cutover result: {label}", CUTOVER, text + "\n")
-            block23(r, spec=refuse(pattern, typed="CONFIRM"), label=f"R2.3 {label}")
+            row(refuse(pattern), label=f"R2.3 {label}")
             still_there(r, label)
         finally:
             boot_now = boot_epoch(m)
@@ -336,122 +405,94 @@ def delete_rows(r: Runner) -> None:
     ):
         try:
             m.sh(f"make the copy result stand-in: {label}", script, user=ADMIN)
-            block23(r, spec=refuse(pattern, typed="CONFIRM"), label=f"R2.3 {label}")
+            row(refuse(pattern), label=f"R2.3 {label}")
             still_there(r, label)
         finally:
-            m.sh("put the good copy result back", f"cp -f {backup} {RESULT}", user=ADMIN,
-                 check=False)
+            m.sh("put the good copy result back", f"cp -f {backup} {RESULT}", user=ADMIN, check=False)
     # A program the old account runs from its own home is not a system helper: the delete stops.
     start = ('mkdir -p "$HOME/rehearsal-bin" && cp /bin/sleep "$HOME/rehearsal-bin/rehearsal-runner" && '
              '("$HOME/rehearsal-bin/rehearsal-runner" 900 >/dev/null 2>&1 &) && echo started')
     m.sh("start a program from the old home, as the old account", start, user=OLD)
     try:
-        block23(r, spec=refuse("still running something", typed="CONFIRM"),
-                label="R2.3 the old account runs a program")
+        row(refuse("still running something"), label="R2.3 the old account runs a program")
         still_there(r, "running")
     finally:
         m.sh("stop that program", f"sudo /usr/bin/pkill -U {r.ctx.values['OLD_UID']} "
              "-f rehearsal-runner; true", check=False)
-    # Not locked, or still an administrator: these checks come after the disk-unlock check in the
-    # block, which stops on this runner before they are reached (see the good delete row).
-    for label in ("R2.3 not locked", "R2.3 old account is an administrator"):
-        r.record(label, "R2", "NOT REHEARSABLE", "-",
-                 "the block stops at the disk-unlock check on this runner before this check is reached")
+    # Not locked, or still an administrator: the delete stops.
+    m.sh("unlock the old account, for one row", f"sudo /usr/bin/dscl . -change /Users/{OLD} "
+         "UserShell /usr/bin/false /bin/zsh")
+    try:
+        row(refuse("is not locked"), label="R2.3 not locked")
+        still_there(r, "unlocked")
+    finally:
+        m.sh("lock the old account again", f"sudo /usr/bin/dscl . -change /Users/{OLD} "
+             "UserShell /bin/zsh /usr/bin/false", check=False)
+    m.sh("make the old account an administrator, for one row",
+         f"sudo /usr/sbin/dseditgroup -o edit -a {OLD} -t user admin")
+    try:
+        row(refuse("is not locked"), label="R2.3 old account is an administrator")
+        still_there(r, "administrator")
+    finally:
+        m.sh("take the old account out of administration again",
+             f"sudo /usr/sbin/dseditgroup -o edit -d {OLD} -t user admin", check=False)
     # A cron table put back, and an at job: both are STOP lines that name them.
     m.sh("put a cron table back for the old account, as an administrator would",
          f"echo '* * * * * /usr/bin/true' > /private/tmp/rehearsal-cron.txt && "
          f"sudo /usr/bin/crontab -u {OLD} /private/tmp/rehearsal-cron.txt")
     try:
-        block23(r, spec=refuse("has a cron table", typed="CONFIRM"),
-                label="R2.3 the old account has a cron table")
+        row(refuse("has a cron table"), label="R2.3 the old account has a cron table")
         still_there(r, "cron")
     finally:
         m.sh("clear the cron table again", f"sudo /usr/bin/crontab -u {OLD} -r", check=False)
     m.sh("make an at job, as an administrator", "echo true | sudo /usr/bin/at now + 1 hour")
     try:
-        block23(r, spec=refuse("has an at job or an at tab", typed="CONFIRM"),
-                label="R2.3 the old account has an at job")
+        row(refuse("has an at job or an at tab"), label="R2.3 the old account has an at job")
         still_there(r, "at")
     finally:
         m.sh("remove the at jobs", "for j in $(sudo /usr/bin/atq | /usr/bin/awk '{print $1}'); "
              "do sudo /usr/bin/atrm \"$j\"; done; sudo /bin/rm -f /var/at/tabs/" + OLD, check=False)
-    # The token reading, as this runner prints it: evidence, not stood in.
-    _, real = m.sh("the token reading, as this runner prints it (not stood in)",
-                   f"/usr/sbin/sysadminctl -secureTokenStatus {ADMIN} 2>&1", check=False)
-    r.record("R2.3.token-reading", "R2", "EVIDENCE", "-",
-             "the runner's own reading: " + " ".join(real.split()))
-    # The token reading says DISABLED: STOP, and nothing is deleted.
-    block23(r, refuse("does not hold the secure token", typed="CONFIRM"),
-            label="R2.3 token reading says DISABLED: STOP, nothing deleted", status="DISABLED")
-    still_there(r, "disabled")
-    # The good case, run for real on a later restart: the cutover recorded an earlier start-up, the
-    # Mac has started since the old account was stopped. Only the token reading is stood in for.
+    # Each reading that the runner cannot answer is stood in for, and each gets its bad answer.
+    for key in needed:
+        bad = dict(good)
+        bad[key] = BAD_ANSWERS[key]
+        row(refuse(REFUSALS[key]), label=f"R2.3 {key} reading gives the bad answer: STOP, nothing deleted",
+            answers=bad)
+        still_there(r, f"bad {key}")
+    # The good case, on a later restart: the cutover recorded an earlier start-up, and the Mac has
+    # started since the old account was stopped.
     now = boot_epoch(m)
     write_root_file(m, "cutover result: the Mac restarted after the stop", CUTOVER,
                     f"PASS cutover stopped={now - 3600} boot={now - 7200} probes=29\n")
-    block23(r, Spec(checks=(rc0(), has(r"^DONE delete: the old account is gone$")),
-                    typed="CONFIRM", timeout=900.0),
-            label="R2.3 delete, run for real (token reading stood in)")
-    if r.rows[-1].verdict == "PASS":
-        r.ctx.values["DELETED"] = "yes"
+    m.sh("a marker in the agent account's home, to check it is untouched",
+         f"echo keep > {MARKER}", check=False)
+    row(Spec(checks=(rc0(), has(r"^DONE delete: the old account is gone$")), timeout=900.0),
+        label="R2.3 delete, run for real (" + (", ".join(needed) or "no reading stood in") + " stood in)")
+    if r.rows[-1].verdict != "PASS":
+        r.ctx.values["DELETED"] = "no"
+        r.record("R2.3.after", "R2", "NOT REHEARSABLE", "-",
+                 "the delete did not run to its end; the record and home checks after it are not made")
+        return
+    r.ctx.values["DELETED"] = "yes"
     _, gone = m.sh("is the old account gone",
                    f"dscl . -read /Users/{OLD} UniqueID >/dev/null 2>&1 && echo record-there || echo record-gone; "
                    f"test -e /Users/{OLD} && echo home-there || echo home-gone", check=False)
-    if r.ctx.values.get("DELETED") == "yes":
-        r.side("R2.3.gone", "R2", "record-gone" in gone and "home-gone" in gone,
-               "the old account record and its home are gone")
-    else:
-        r.record("R2.3.gone", "R2", "NOT REHEARSABLE", "-", "the delete did not run, so the account is still there")
+    r.side("R2.3.gone", "R2", "record-gone" in gone and "home-gone" in gone,
+           "after the delete the old account record and its home are gone")
+    _, others = m.sh("are the other accounts and their homes untouched",
+                     f"dscl . -read /Users/{AGENT} UniqueID >/dev/null 2>&1 && echo agent-record || echo agent-gone; "
+                     f"test -e /Users/{AGENT}/rehearsal-marker.txt && echo agent-marker || echo agent-marker-gone; "
+                     f"dscl . -read /Users/{ADMIN} UniqueID >/dev/null 2>&1 && echo admin-record || echo admin-gone; "
+                     f"test -d /Users/{ADMIN} && echo admin-home || echo admin-home-gone", check=False)
+    r.side("R2.3.others", "R2", "agent-record agent-marker admin-record admin-home" == " ".join(others.split()),
+           "the agent and new admin accounts and their homes are untouched")
+    _, copied = m.sh("is the kept copy whole",
+                     f"tar -tf {COPY}/old-account.tar | wc -l; sed -n 's/^archive entries: //p' {RESULT}", user=ADMIN, check=False)
+    lines = copied.split()
+    r.side("R2.3.copy-whole", "R2", len(lines) >= 2 and lines[0] == lines[1],
+           "the kept copy's archive still has the entries its copy result recorded")
     # Run again once the account is gone: the name check passes, and the lock check stops it.
-    if r.ctx.values.get("DELETED") == "yes":
-        block23(r, refuse("is not locked", typed="CONFIRM"), label="R2.3 second run (account gone)")
-    else:
-        r.record("R2.3 second run (account gone)", "R2", "NOT REHEARSABLE", "-",
-                 "needs the delete to have run; the delete stops at the disk-unlock check on this runner")
-    delete_tools(r)
-
-
-GONE_A = "rehearsal-gone-a"
-GONE_B = "rehearsal-gone-b"
-TOKEN_CALL = '/usr/sbin/sysadminctl -secureTokenStatus "$(val NEW_USER)" 2>&1'
-
-
-def block23(r: Runner, spec: Spec, label: str, status: str = "ENABLED") -> None:
-    """The delete block as the card has it, with one stand-in: the line macOS prints for the token
-    reading (ENABLED for an account that has a token, DISABLED for one that has none)."""
-    text = r.fixture.blocks["R2.3"].text
-    if text.count(TOKEN_CALL) != 1:
-        raise SystemExit("the token reading is not where the stand-in expects it")
-    text = text.replace(TOKEN_CALL, f"/bin/echo 'Secure token is {status} for user {ADMIN}'")
-    r.block("R2.3", spec=spec, label=label, text=text)
-
-
-def delete_tools(r: Runner) -> None:
-    """Evidence, on the runner only: which deletion commands work here. Each is tried for real on a
-    throwaway account with a file in its home. None of these is the card block."""
-    m = r.machine
-    for name in (GONE_A, GONE_B):
-        m.add_account(name, f"Rehearsal {name}", "agent", admin=False)
-        m.sh(f"a file in the home of {name}", 'mkdir -p "$HOME/Documents" && echo note > "$HOME/Documents/note.txt"',
-             user=name)
-    _, out_a = m.sh("sysadminctl -deleteUser run as root, with no admin account and no token (evidence)",
-                    f"sudo /usr/sbin/sysadminctl -deleteUser {GONE_A} 2>&1", check=False)
-    _, state_a = m.sh("is the throwaway account gone after sysadminctl",
-                      f"dscl . -read /Users/{GONE_A} UniqueID >/dev/null 2>&1 && echo record-there || echo record-gone; "
-                      f"test -e /Users/{GONE_A} && echo home-there || echo home-gone", check=False)
-    r.record("tools.sysadminctl-root", "R2", "EVIDENCE", "-",
-             f"exit output: {' | '.join(out_a.split()[-12:])}; then {' '.join(state_a.split())}")
-    _, out_b = m.sh("dscl . -delete, then the home removed separately (evidence)",
-                    f"sudo /usr/bin/dscl . -delete /Users/{GONE_B} 2>&1; sudo /bin/rm -rf /Users/{GONE_B} 2>&1",
-                    check=False)
-    _, state_b = m.sh("is the throwaway account gone after dscl",
-                      f"dscl . -read /Users/{GONE_B} UniqueID >/dev/null 2>&1 && echo record-there || echo record-gone; "
-                      f"test -e /Users/{GONE_B} && echo home-there || echo home-gone", check=False)
-    r.record("tools.dscl-then-rm", "R2", "EVIDENCE", "-",
-             f"exit output: {' | '.join(out_b.split()[-12:])}; then {' '.join(state_b.split())}")
-    for name in (GONE_A, GONE_B):
-        m.sh(f"remove the throwaway account {name} if it is still there",
-             f"sudo /usr/bin/dscl . -delete /Users/{name} 2>/dev/null; sudo /bin/rm -rf /Users/{name}", check=False)
+    row(refuse("is not locked"), label="R2.3 second run (account gone)")
 
 
 def clean_rows(r: Runner) -> None:
