@@ -352,24 +352,11 @@ def delete_rows(r: Runner) -> None:
     finally:
         m.sh("stop that program", f"sudo /usr/bin/pkill -U {r.ctx.values['OLD_UID']} "
              "-f rehearsal-runner; true", check=False)
-    # Not locked, or still an administrator: the delete stops.
-    m.sh("unlock the old account, for one row", f"sudo /usr/bin/dscl . -change /Users/{OLD} "
-         "UserShell /usr/bin/false /bin/zsh")
-    try:
-        block23(r, spec=refuse("is not locked", typed="CONFIRM"), label="R2.3 not locked")
-        still_there(r, "unlocked")
-    finally:
-        m.sh("lock the old account again", f"sudo /usr/bin/dscl . -change /Users/{OLD} "
-             "UserShell /bin/zsh /usr/bin/false", check=False)
-    m.sh("make the old account an administrator, for one row",
-         f"sudo /usr/sbin/dseditgroup -o edit -a {OLD} -t user admin")
-    try:
-        block23(r, spec=refuse("is not locked", typed="CONFIRM"),
-                label="R2.3 old account is an administrator")
-        still_there(r, "administrator")
-    finally:
-        m.sh("take the old account out of administration again",
-             f"sudo /usr/sbin/dseditgroup -o edit -d {OLD} -t user admin", check=False)
+    # Not locked, or still an administrator: these checks come after the disk-unlock check in the
+    # block, which stops on this runner before they are reached (see the good delete row).
+    for label in ("R2.3 not locked", "R2.3 old account is an administrator"):
+        r.record(label, "R2", "NOT REHEARSABLE", "-",
+                 "the block stops at the disk-unlock check on this runner before this check is reached")
     # A cron table put back, and an at job: both are STOP lines that name them.
     m.sh("put a cron table back for the old account, as an administrator would",
          f"echo '* * * * * /usr/bin/true' > /private/tmp/rehearsal-cron.txt && "
@@ -410,10 +397,17 @@ def delete_rows(r: Runner) -> None:
     _, gone = m.sh("is the old account gone",
                    f"dscl . -read /Users/{OLD} UniqueID >/dev/null 2>&1 && echo record-there || echo record-gone; "
                    f"test -e /Users/{OLD} && echo home-there || echo home-gone", check=False)
-    r.side("R2.3.gone", "R2", "record-gone" in gone and "home-gone" in gone,
-           "the old account record and its home are gone")
+    if r.ctx.values.get("DELETED") == "yes":
+        r.side("R2.3.gone", "R2", "record-gone" in gone and "home-gone" in gone,
+               "the old account record and its home are gone")
+    else:
+        r.record("R2.3.gone", "R2", "NOT REHEARSABLE", "-", "the delete did not run, so the account is still there")
     # Run again once the account is gone: the name check passes, and the lock check stops it.
-    block23(r, refuse("is not locked", typed="CONFIRM"), label="R2.3 second run (account gone)")
+    if r.ctx.values.get("DELETED") == "yes":
+        block23(r, refuse("is not locked", typed="CONFIRM"), label="R2.3 second run (account gone)")
+    else:
+        r.record("R2.3 second run (account gone)", "R2", "NOT REHEARSABLE", "-",
+                 "needs the delete to have run; the delete stops at the disk-unlock check on this runner")
     delete_tools(r)
 
 
@@ -437,7 +431,7 @@ def delete_tools(r: Runner) -> None:
     throwaway account with a file in its home. None of these is the card block."""
     m = r.machine
     for name in (GONE_A, GONE_B):
-        m.add_account(name, "Rehearsal Gone", "agent", admin=False)
+        m.add_account(name, f"Rehearsal {name}", "agent", admin=False)
         m.sh(f"a file in the home of {name}", 'mkdir -p "$HOME/Documents" && echo note > "$HOME/Documents/note.txt"',
              user=name)
     _, out_a = m.sh("sysadminctl -deleteUser run as root, with no admin account and no token (evidence)",
