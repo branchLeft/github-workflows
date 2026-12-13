@@ -99,6 +99,24 @@ T_PLIST = ("STOP: Docker is installed, but its helper file still names the old a
 PLIST_PATH = "/Library/LaunchDaemons/com.docker.socket.plist"  # the card's path, as the block names it
 PLIST_STAND = "/private/tmp/rehearsal-plist/com.docker.socket.plist"  # a made-up file for the rehearsal
 PLIST_PASS = Spec((rc0(), lacks(r"^STOP: ")), ("admin",), None, 180.0)
+# N1 step 5: the closing (admin) and the baseline (agent), and the cases of each.
+PROGRAM_APP = "/Applications/Rehearsal Case App.app"  # made up: a space in its name, mode 777, an access entry
+OWNED_APP = "/Applications/Rehearsal Owned.app"  # made up: owned by the agent account, so its owner can write
+CLOSED_OK = Spec((rc0(), has(r"^closed to other accounts: /Applications/"),
+                  has(r"^PASS: program folders closed to other accounts; the list is now empty$"), lacks(r"^STOP")),
+                 ("admin",))
+NOTHING_TO_CLOSE = Spec((rc0(), has(r"^nothing to close: no program folder is writable"),
+                         has(r"^PASS: nothing to close; the list is empty$"), lacks(r"^STOP")), ("admin",))
+BASELINE_OK = Spec((rc0(), has(r"^admin: 0  agent programs: 0$"), has(r"^end of list$"),
+                    has(r"^baseline kept: [0-9]+ writable paths$"),
+                    # map-v7.json renames branchLeft to workspace in the rehearsed text
+                    has(r"^folder workspace ready$")),
+                   (), None, 600.0)
+SETUP_APP = ("sudo /bin/sh -c 'A=\"/Applications/Rehearsal Case App.app\"; mkdir -p \"$A/Contents/MacOS\" && "
+             "chmod 777 \"$A\" \"$A/Contents\" && chmod 755 \"$A/Contents/MacOS\" && "
+             "echo one > \"$A/Contents/Info.plist\" && chmod 644 \"$A/Contents/Info.plist\" && "
+             "chmod +a \"everyone allow write\" \"$A/Contents/Info.plist\" && "
+             "echo two > \"$A/Contents/MacOS/tool\" && chmod 755 \"$A/Contents/MacOS/tool\"'")
 
 SYSADMIN_STANDIN = """#!/bin/sh
 # Rehearsal stand-in for the Secure Token reading, which the runner cannot give.
@@ -733,21 +751,84 @@ def proof_section(r: Runner) -> None:
                                     "chmod 777 /Library/rehearsal-case-writable'"),
                lambda: r.machine.sh("the new writable folder removed (case tear-down)",
                                     "sudo rm -rf /Library/rehearsal-case-writable", check=False))
-    proof_case(r, "a writable path under a program folder, also in the baseline", exact_stop(T_PROGRAM_FOLDER),
-               lambda: r.machine.sh("a writable folder under /Applications, listed in the baseline (case set-up)",
-                                    f"sudo sh -c 'mkdir -p /Applications/rehearsal-case-in-baseline && "
-                                    f"chmod 777 /Applications/rehearsal-case-in-baseline && "
-                                    f"cp -p {agent_home}/.branchleft-writable-baseline /private/tmp/rehearsal-baseline-keep && "
-                                    f"echo /Applications/rehearsal-case-in-baseline >> {agent_home}/.branchleft-writable-baseline'"),
-               lambda: r.machine.sh("the baseline and the folder put back (case tear-down)",
-                                    f"sudo sh -c 'cp /private/tmp/rehearsal-baseline-keep {agent_home}/.branchleft-writable-baseline && "
-                                    f"rm -rf /Applications/rehearsal-case-in-baseline /private/tmp/rehearsal-baseline-keep'",
-                                    check=False))
+    # Made after the baseline, so the block's own program-folder check must stop it (not the new-path check).
+    proof_case(r, "a writable path under a program folder, made after the baseline", exact_stop(T_PROGRAM_FOLDER),
+               lambda: r.machine.sh("a writable folder under /Applications, made after the baseline (case set-up)",
+                                    "sudo sh -c 'mkdir -p /Applications/rehearsal-case-after-baseline && "
+                                    "chmod 777 /Applications/rehearsal-case-after-baseline'"),
+               lambda: r.machine.sh("the folder removed (case tear-down)",
+                                    "sudo rm -rf /Applications/rehearsal-case-after-baseline", check=False))
     proof_case(r, "one probe says REACHED", exact_stop(T_PROBES),
                lambda: r.machine.sh("Applications writable by others (case set-up)", "sudo chmod o+w /Applications"),
                lambda: r.machine.sh("Applications not writable by others again (case tear-down)",
                                     "sudo chmod o-w /Applications", check=False))
     proof_run(r, "N3.4 (after the cases: the state is as it was)", False, stop, boot)
+
+
+def snapshot(r: Runner, label: str) -> tuple[dict[str, str], list[str]]:
+    """The octal mode of each item of the made-up app, and the access entries of its Info.plist."""
+    script = (f"find '{PROGRAM_APP}' -exec /usr/bin/stat -f '%Lp %N' {{}} + ; "
+              f"/bin/ls -lde '{PROGRAM_APP}/Contents/Info.plist'")
+    _, out = r.machine.sh(label, script, show=False)
+    modes = {m.group(2): m.group(1) for m in re.finditer(r"^(\d{3,4}) (.+)$", out, re.MULTILINE)}
+    return modes, re.findall(r"^ +\d+: .*$", out, re.MULTILINE)
+
+
+def closed_as_expected(before: dict[str, str], after: dict[str, str]) -> str | None:
+    """Only the group and other write bits went, and nothing else changed its mode."""
+    if set(before) != set(after):
+        return "the items changed: " + ", ".join(sorted(set(before) ^ set(after)))
+    for path, mode in before.items():
+        if after[path] != "%o" % (int(mode, 8) & ~0o022):
+            return f"{path}: mode {mode} became {after[path]}"
+    return None
+
+
+def program_folders(r: Runner) -> None:
+    """N1 step 5 on the image as it is, a second run, and the cases: an owned folder, a made-up app."""
+    agent = r.ctx.agent
+    agent_home = home(agent)
+    # The image as it is: its program folders are writable to the agent account, so the closing changes them.
+    r.block("N1.5", "admin")
+    r.block("N1.5.2", "agent")
+    r.block("N1.5", "admin", label="N1.5 (the second run changes nothing)", primary=False, spec=NOTHING_TO_CLOSE)
+    r.block("N1.5.2", "agent", label="N1.5.2 (the baseline after the second run)", primary=False, spec=BASELINE_OK)
+    # Case: a folder the agent account owns stays writable whatever the mode, so the closing must stop.
+    r.machine.sh("a folder the agent account owns (case set-up)",
+                 f"sudo /bin/sh -c 'mkdir -p \"{OWNED_APP}\" && chmod 755 \"{OWNED_APP}\" && "
+                 f"chown {agent} \"{OWNED_APP}\"'")
+    r.block("N1.5", "admin", label="N1.5 (a folder the agent account owns: it stops)", primary=False,
+            spec=Spec((stopped(), has(r"^still writable, owned by the agent account: /Applications/Rehearsal Owned\.app$"),
+                       has(r"^STOP: 1 path\(s\) stay writable")), ("admin",)))
+    _, out = r.machine.sh("the baseline after the owned folder's stop (case)",
+                          f"sudo /bin/sh -c 'test -e \"{agent_home}/.branchleft-writable-baseline\" && echo PRESENT || echo ABSENT'",
+                          show=False)
+    r.side("N1.5 (owned folder): no baseline kept", "N1", out.strip() == "ABSENT", out.strip())
+    r.block("N1.5.2", "agent", label="N1.5.2 (the owned folder: the baseline stops too)", primary=False,
+            spec=Spec((stopped(), has(r"^STOP: program folders are still writable to this account")), ()))
+    r.machine.sh("the owned folder removed (case tear-down)", f"sudo rm -rf \"{OWNED_APP}\"", check=False)
+    # Case: a 777 app with a space in its name and an access entry is closed; its other modes do not change.
+    r.machine.sh("an app with a space in its name, mode 777, and an access entry (case set-up)", SETUP_APP)
+    before, _ = snapshot(r, "the made-up app's modes before the closing (case)")
+    r.block("N1.5", "admin", label="N1.5 (an app with a space in its name, mode 777, an access entry)", primary=False,
+            spec=Spec((rc0(), has(r"^closed to other accounts: /Applications/Rehearsal Case App\.app \(3 items\)$"),
+                       has(r"^PASS: program folders closed to other accounts; the list is now empty$"),
+                       lacks(r"^STOP")), ("admin",)))
+    after, acl = snapshot(r, "the made-up app's modes after the closing (case)")
+    problem = closed_as_expected(before, after)
+    r.side("N1.5 (made-up app): only the write bits of other accounts went", "N1", problem is None,
+           problem or f"{len(before)} items")
+    no_entry = not any("allow" in line and "write" in line for line in acl)
+    r.side("N1.5 (made-up app): the access entry is gone", "N1", no_entry, " ".join(acl) or "none")
+    r.block("N1.5", "admin", label="N1.5 (the second run changes nothing, made-up app)", primary=False,
+            spec=NOTHING_TO_CLOSE)
+    again, _ = snapshot(r, "the made-up app's modes after the second run (case)")
+    r.side("N1.5 (made-up app): the second run changes no mode", "N1", again == after,
+           "same modes" if again == after else "modes changed by the second run")
+    r.machine.sh("the made-up app removed (case tear-down)", f"sudo rm -rf \"{PROGRAM_APP}\"", check=False)
+    # The baseline is needed by the proof: take it again on the image as it now is.
+    r.block("N1.5.2", "agent", label="N1.5.2 (the baseline taken again for the proof)", primary=False,
+            spec=BASELINE_OK)
 
 
 def run_section(runner: Runner, name: str) -> None:
@@ -773,7 +854,7 @@ def run_section(runner: Runner, name: str) -> None:
         plist_controls(r)
         not_rehearsable(r, "N1.3")
     elif name == "agent":
-        r.block("N1.5", "agent")
+        program_folders(r)
     elif name == "register":
         r.block("N2.2", "admin", typed="EMPTY", label="N2.2 (control: no code)",
                 primary=False, spec=STOPS)
@@ -802,11 +883,8 @@ def specs_v7(ctx: Ctx) -> dict[str, Spec]:
                       has(r"Claude copy is as its maker signed it"),
                       has(r"Chrome copy is as its maker signed it"), lacks(r"PRIVATE KEY")),
                      ("admin",)),
-        "N1.5": Spec((rc0(), has(r"^admin: 0  agent programs: 0$"), has(r"^end of list$"),
-                      has(r"^baseline kept: [0-9]+ writable paths$"),
-                      # map-v7.json renames branchLeft to workspace in the rehearsed text
-                      has(r"^folder workspace ready$")),
-                     (), None, 600.0),
+        "N1.5": CLOSED_OK,
+        "N1.5.2": BASELINE_OK,
         "N2.2": Spec((rc0(), has(r"Runner successfully added"), has(r"active \(running\)"),
                       has(r"PASS: runner added")), ("admin",), None, 900.0),
         "N3.2": Spec((rc0(), has(r"^old account is signed out$"),

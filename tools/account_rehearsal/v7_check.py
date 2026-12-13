@@ -34,7 +34,7 @@ CARD_WORDS = {"Claude", "Chrome", "C", "usage", "limactl"}
 # The shell's own words, the card's helper functions and the words a block uses as plain text.
 SHELL_WORDS = {
     "read", "echo", "printf", "export", "unset", "true", "false", "exit", "cd", "norm", "need",
-    "short", "old_ok", "agent_ok", "old_ok_stopped", "if", "then", "else", "fi", "for", "do", "done",
+    "short", "old_ok", "agent_ok", "old_ok_stopped", "if", "then", "else", "elif", "fi", "for", "do", "done",
     "case", "esac", "while", "return", "local", "typeset", "print", "eval", "test", "[", "{", "}",
     "(", ")", "C", "sh", "zsh", "set", "sudo", "shift", "sleep", "stat", "dscl", "id", "awk", "grep",
     "sed", "tr", "wc", "cat", "ls", "ps", "mkdir", "install", "cp", "rm", "mktemp", "tail", "head",
@@ -153,9 +153,25 @@ def subshell_problems(fixture: Fixture) -> list[str]:
     return out
 
 
+BADW_TEXT = re.compile(r"'(\^\(/Applications/[^']*)'")
+
+
+def badw_problems(fixture: Fixture) -> list[str]:
+    """The program-folder pattern is one definition: N1 step 5 (both blocks) and N3 step 4 use the same text."""
+    found: list[tuple[str, str]] = []
+    for block in fixture.blocks.values():
+        found += [(block.id, m) for m in BADW_TEXT.findall(block.text)]
+    if len({text for _, text in found}) > 1:
+        return [f"[{bid}] the program-folder pattern differs from the others: {text[:60]!r}" for bid, text in found]
+    if len(found) != 3:
+        return [f"the program-folder pattern is in {len(found)} blocks, expected 3 (N1 step 5 twice, N3 step 4)"]
+    return []
+
+
 def main(argv: list[str]) -> int:
     fixture = load_fixture(Path(argv[1]))
     problems: list[str] = []
+    problems += badw_problems(fixture)
     for block in fixture.blocks.values():
         problems += guard_problems(block)
     problems += syntax_problems(fixture)

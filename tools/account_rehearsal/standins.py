@@ -245,8 +245,10 @@ ls -la "$HOME" "$HOME/Library/Keychains"
 
     def standin_binaries(self) -> None:
         self.sh("services named as on the owner's Mac (copies of nc)",
-                f"sudo mkdir -p {STANDIN_BIN} && sudo cp /usr/bin/nc {STANDIN_BIN}/redis-server && "
-                f"sudo cp /usr/bin/nc {STANDIN_BIN}/ollama && sudo chmod 755 {STANDIN_BIN} "
+                # Copied only when missing: a copy over a binary a listener is running from makes the
+                # next start of that binary die at once, with no message (the 5432 failure of 13 Dec).
+                f"sudo mkdir -p {STANDIN_BIN} && {{ [ -x {STANDIN_BIN}/redis-server ] || sudo cp /usr/bin/nc {STANDIN_BIN}/redis-server; }} && "
+                f"{{ [ -x {STANDIN_BIN}/ollama ] || sudo cp /usr/bin/nc {STANDIN_BIN}/ollama; }} && sudo chmod 755 {STANDIN_BIN} "
                 f"{STANDIN_BIN}/redis-server {STANDIN_BIN}/ollama && {STANDIN_BIN}/ollama -h 2>&1 "
                 "| head -2")
 
@@ -410,8 +412,8 @@ for app in Slack Zoom; do
   echo $app | sudo tee /Applications/$app.app/Contents/MacOS/$app >/dev/null
   sudo chown -R -h {p}:staff /Applications/$app.app
 done
-sudo chmod -R go-w /Applications/Xcode.app /Applications/Xcode_*.app
-sudo chmod o-w /Applications/Ollama.app/Contents/MacOS/ollama
+sudo chmod -R g+w /Applications/Xcode.app
+sudo chmod o+w /Applications/Ollama.app/Contents/MacOS/ollama
 sudo mkdir -p /Library/Frameworks/Rehearsal.framework/Versions/A
 echo framework | sudo tee /Library/Frameworks/Rehearsal.framework/Versions/A/Rehearsal >/dev/null
 sudo ln -s A /Library/Frameworks/Rehearsal.framework/Versions/Current
