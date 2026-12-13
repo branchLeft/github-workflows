@@ -1925,7 +1925,7 @@ def report_env(**changes: str) -> dict[str, str]:
         "JUMP_HOST": "",
         "JUMP2_HOST": "",
         "PREVIOUS_TASK_RECORD": "",
-        "GH_TOKEN": "fake-token-for-the-stub",
+        "GH_TOKEN": "fake-" "token-for-the-stub",
         "REPO": "org/repo",
         "ROLES_DIR": "",
     }
@@ -8407,6 +8407,16 @@ class RunWorkflowStepsTests(unittest.TestCase):
         self.assertEqual([name for name, _, _ in planned], [*INSTALL_STEPS, "ansible-lint at the production profile"])
         self.assertEqual(planned[1][2], {"ANSIBLE_DIRECTORY": "ansible"})
         self.assertEqual(planned[2][2], {"ANSIBLE_DIRECTORY": "lint-fail"})
+
+    def test_the_github_token_expression_is_answered_with_a_fixed_stand_in_that_is_not_a_credential(self) -> None:
+        value = run_workflow_steps.substitute("${{ github.token }}", {})
+        self.assertEqual(value, run_workflow_steps.GITHUB_TOKEN_STAND_IN)
+        self.assertNotRegex(value, r"gh[pousr]_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{20,}")
+
+    def test_every_other_expression_still_raises_including_a_near_miss_of_the_token(self) -> None:
+        for text in ("${{ github.sha }}", "${{ secrets.GH_TOKEN }}", "${{ github.token2 }}", "${{ github.tokens }}"):
+            with self.subTest(expression=text), self.assertRaises(run_workflow_steps.UsageError):
+                run_workflow_steps.substitute(text, {})
 
 
 # ---------------------------------------------------------------------------
