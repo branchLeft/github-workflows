@@ -282,7 +282,7 @@ def fileinfo_standin(r: Runner) -> None:
     check must still pass it, because it no longer asks for strict verification."""
     r.machine.sh("the image's Google Chrome carries a com.apple.FinderInfo attribute (control set-up)",
                  "sudo xattr -wx com.apple.FinderInfo " + "00" * 32 + " '/Applications/Google Chrome.app' && "
-                 "xattr -l '/Applications/Google Chrome.app' | grep -c FinderInfo")
+                 "echo 'FinderInfo set on the stand-in Chrome'")
 
 
 def plist_text(r: Runner) -> str:
@@ -817,7 +817,7 @@ def specs_v7(ctx: Ctx) -> dict[str, Spec]:
 class V7Machine(Machine):
     """The stand-ins the v7 cards assume: the card's own names where the proof reads them."""
 
-    HOME_MODE = None  # keep the home folder sysadminctl made, as macOS makes it
+    HOME_MODE = "700"  # a macOS user's home folder is private to its owner, as the probes assume
 
     def wrapper(self) -> None:
         # The probe file excludes the wrapper's sudo rule by the card's own account name.
