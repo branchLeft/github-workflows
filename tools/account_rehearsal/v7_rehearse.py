@@ -419,6 +419,11 @@ def clean_rows(r: Runner) -> None:
     """Card R2 step 4: the temporary folders, the saved number, the old sudo rule file."""
     m = r.machine
     uid = r.ctx.values["OLD_UID"]
+    # The clean-up runs only after the delete, and the delete cannot run here. The stand-in
+    # removes the old record and its home the way the delete does, so that the clean-up
+    # guards can be tested; the delete block itself is not rehearsed on this runner.
+    m.sh("stand-in for the delete: remove the old record and home, so the clean-up can run",
+         f"sudo /usr/bin/dscl . -delete /Users/{OLD} && sudo /bin/rm -rf /Users/{OLD}", check=False)
     m.sh("a folder the old account left, which other accounts can write into",
          f"sudo /bin/mkdir -p /private/var/folders/zz/rehearsal-open && "
          f"sudo /usr/sbin/chown {uid} /private/var/folders/zz/rehearsal-open && "
