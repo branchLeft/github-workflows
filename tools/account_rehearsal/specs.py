@@ -188,6 +188,8 @@ def make_specs(c: Ctx) -> dict[str, Spec]:
     def token(user: str, state: str, full: str) -> Check:
         return has(rf"Secure token is {state} for user .*{re.escape(full)}")
 
+    for card in (7, 8, 9, 12, 13, 14, 15, 16, 17, 18):
+        add(f"{card}.0", rc0(), empty(), answers=("admin",))
     add("1.6", rc0(), empty(), typed="NEW_USER")
     add("1.7", rc0(), nlines(7), call(own_name_and_number),
         alt(has(r"^UniqueID: 502$"), shifted(502),

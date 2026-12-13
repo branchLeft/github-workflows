@@ -23,10 +23,12 @@ from pathlib import Path
 import guards
 from model import Block, Fixture, Outcome, load_fixture
 from shell import Terminal
-from specs import (Check, Ctx, Spec, call, empty, exact, has, lacks, make_specs,
+from specs import (Check, Ctx, Spec, call, empty, exact, has, lacks, make_specs, nlines,
                    nonzero_total, rc0, stopped, total_of)
 from standins import COMMIT, WORK_PATH, Machine, home, make_password
 from vmstandin import STANDIN_VM
+
+STEP0_CARDS = ('7', '8', '9', '12', '13', '14', '15', '16', '17', '18')
 
 NOT_REHEARSABLE = {
     "1.1": "Proton Pass entry in a browser", "1.2": "Proton Pass web page in a browser",
@@ -161,6 +163,11 @@ class Runner:
     def block(self, bid: str, account: str | None = None, *, typed: str | None = None,
               key: str | None = None, label: str | None = None, primary: bool = True,
               text: str | None = None, spec: Spec | None = None) -> Outcome:
+        card_of = bid.split(".", maxsplit=1)[0]
+        done = self.__dict__.setdefault("step0_done", set())
+        if primary and card_of in STEP0_CARDS and not bid.endswith(".0") and card_of not in done:
+            done.add(card_of)
+            self.block(f"{card_of}.0", "admin")
         block = self.fixture.blocks[bid]
         which = self.account_of(block, account)
         use = spec or self.specs[key or bid]
@@ -867,6 +874,11 @@ def sweep_controls(r: Runner, bid: str, small: str, label: str, gone_ok: Spec, t
             label=f"{label} (control: a file removed while it ran is allowed and said)")
 
 
+def settle(r: Runner) -> None:
+    """Step 0 again, directly before step 17 (the password is then settled for the block)."""
+    r.block("17.0", primary=False, label="17.0 (directly before step 17)")
+
+
 def timed(r: Runner, ident: str, fn: Callable[[], object]) -> float:
     start = time.monotonic()
     fn()
@@ -1388,15 +1400,24 @@ def removal(r: Runner) -> None:
     seconds_final = timed(r, "17.14", lambda: r.block("17.14"))
     r.side("17.t1", "17", True, f"TIMING on the runner: step 14's whole-disk search took "
            f"{seconds_final:.0f} s", note=True)
+    # sudo remembers a password for a few minutes on the owner's Mac; the rehearsal turns that on for step 17
+    m.install_sudoers("zz-rehearsal-admin", ["Defaults timestamp_timeout=5", "%admin ALL = (ALL) ALL",
+                                              "runner ALL = (ALL) NOPASSWD: ALL"])
+    r.block("17.17", text=sudo_k(r.fixture.blocks["17.17"].text), primary=False,
+            label="17.17 (control: the password is not settled, so nothing is asked and nothing is deleted)",
+            spec=Spec((stopped(), has(r"^STOP: the administrator password is not settled"),
+                       lacks(r"account deleted")), ()))
     # the confirmation: a wrong name, then the right one
     r.block("17.15", typed="not-the-name", primary=False, label="17.15 (control: a wrong name)")
     r.block("17.16", primary=False, label="17.16 (control: a wrong name)",
             spec=Spec((exact(r"^names differ$"),), ()))
+    settle(r)
     r.block("17.17", primary=False, label="17.17 (control: a wrong name deletes nothing)",
             spec=Spec((stopped(),), ("admin",)))
     r.block("17.15")
     r.block("17.16")
     # H2, red: right name, but no secure token and no disk-unlock entry: nothing deleted
+    settle(r)
     r.block("17.17", primary=False, label="17.17 (control: the new admin account has no secure "
             "token and no disk-unlock entry, so nothing is deleted)",
             spec=Spec((stopped(), has(r"missing the secure token or the disk-unlock entry")),
@@ -1421,6 +1442,7 @@ def removal(r: Runner) -> None:
     if granted:
         r.block("17.3", label="17.3 (the new admin account now holds a secure token)",
                 primary=False, spec=Spec((exact(r"^1$", r"^1$", r"^1$"),), ("admin",)))
+        settle(r)
         r.block("17.17", spec=Spec((rc0(), has(r"^account deleted$")), ("admin", "admin"), None,
                                    300.0))
         r.side("17.x3", "17", True, "the new admin account held a secure token and a disk-unlock "
@@ -1430,6 +1452,7 @@ def removal(r: Runner) -> None:
                          "true", text, count=1)
         swapped = re.sub(r'\[ "\$\(/usr/bin/sudo /usr/bin/fdesetup list.*?= 1 \]', "true",
                          swapped, count=1)
+        settle(r)
         r.block("17.17", text=swapped, spec=Spec((rc0(), has(r"^account deleted$")),
                                                  ("admin", "admin"), None, 300.0),
                 label="17.17 (the two token tests replaced by true: this machine's token could "
@@ -1441,6 +1464,8 @@ def removal(r: Runner) -> None:
                              "command itself works with `-adminUser` and a typed password. "
                              + r.rows[-1].detail)
     r.gone("17.x4", "17", c.present, "card 17: deletes the present account and its home")
+    m.install_sudoers("zz-rehearsal-admin", ["Defaults timestamp_timeout=0", "%admin ALL = (ALL) ALL",
+                                              "runner ALL = (ALL) NOPASSWD: ALL"])
     r.block("17.18")
     r.not_rehearsable("17.19")
     r.end_terminal("admin")
