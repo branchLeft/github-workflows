@@ -351,8 +351,12 @@ def probe4() -> None:
     lines = sorted(set(writable.splitlines()))
     (WORK / "p4-writable.txt").write_text("\n".join(lines) + "\n")
     result(p, "test_w_writable_as_agent", "INFO", f"rc={rc} count={len(lines)}")
-    for line in lines[:400]:
-        say(f"P4-WRITABLE {line}")
+    groups: dict[str, int] = {}
+    for line in lines:
+        key = "/".join(line.split("/")[:4])  # four levels: enough to tell a stock folder from a runner one
+        groups[key] = groups.get(key, 0) + 1
+    for key, count in sorted(groups.items(), key=lambda item: -item[1])[:150]:
+        say(f"P4-GROUP {count:6d} {key}")
     rc, perm = as_user(agent, ["/usr/bin/find", *ROOTS, "-xdev", "-perm", "-002", "!", "-type", "l"], timeout=900)
     result(p, "world_writable_by_perm", "INFO", f"rc={rc} count={len(perm.splitlines())}")
     result(p, "unproven", "INFO",
