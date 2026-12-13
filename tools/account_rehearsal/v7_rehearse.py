@@ -339,7 +339,7 @@ def still_there(r: Runner, label: str) -> None:
     """After a refusal: the account record, its home and a file in the home are all still there."""
     _, out = r.machine.sh("is the old account still there, with its home and a file in it",
                           f"dscl . -read /Users/{OLD} UniqueID >/dev/null 2>&1 && echo record-there || echo record-gone; "
-                          f"test -e /Users/{OLD}/Documents/loose\\ note.txt && echo files-there || echo files-gone",
+                          f"sudo /bin/test -e /Users/{OLD}/Documents/loose\\ note.txt && echo files-there || echo files-gone",
                           check=False)
     r.side(f"R2.3.still-there.{label}", "R2",
            "record-there" in out and "files-there" in out,
@@ -465,7 +465,7 @@ def delete_rows(r: Runner) -> None:
     write_root_file(m, "cutover result: the Mac restarted after the stop", CUTOVER,
                     f"PASS cutover stopped={now - 3600} boot={now - 7200} probes=29\n")
     m.sh("a marker in the agent account's home, to check it is untouched",
-         f"echo keep > {MARKER}", check=False)
+         f"sudo /bin/sh -c 'echo keep > {MARKER}'")
     row(Spec(checks=(rc0(), has(r"^DONE delete: the old account is gone$")), timeout=900.0),
         label="R2.3 delete, run for real (" + (", ".join(needed) or "no reading stood in") + " stood in)")
     if r.rows[-1].verdict != "PASS":
@@ -481,7 +481,7 @@ def delete_rows(r: Runner) -> None:
            "after the delete the old account record and its home are gone")
     _, others = m.sh("are the other accounts and their homes untouched",
                      f"dscl . -read /Users/{AGENT} UniqueID >/dev/null 2>&1 && echo agent-record || echo agent-gone; "
-                     f"test -e /Users/{AGENT}/rehearsal-marker.txt && echo agent-marker || echo agent-marker-gone; "
+                     f"sudo /bin/test -e /Users/{AGENT}/rehearsal-marker.txt && echo agent-marker || echo agent-marker-gone; "
                      f"dscl . -read /Users/{ADMIN} UniqueID >/dev/null 2>&1 && echo admin-record || echo admin-gone; "
                      f"test -d /Users/{ADMIN} && echo admin-home || echo admin-home-gone", check=False)
     r.side("R2.3.others", "R2", "agent-record agent-marker admin-record admin-home" == " ".join(others.split()),
@@ -492,7 +492,7 @@ def delete_rows(r: Runner) -> None:
     r.side("R2.3.copy-whole", "R2", len(lines) >= 2 and lines[0] == lines[1],
            "the kept copy's archive still has the entries its copy result recorded")
     # Run again once the account is gone: the name check passes, and the lock check stops it.
-    row(refuse("is not locked"), label="R2.3 second run (account gone)")
+    row(refuse("does not match the accounts file"), label="R2.3 second run (account gone: the names check stops it)")
 
 
 def clean_rows(r: Runner) -> None:
