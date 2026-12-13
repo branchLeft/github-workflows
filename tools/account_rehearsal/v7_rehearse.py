@@ -218,6 +218,9 @@ def run_section(runner: Runner, name: str) -> None:
         r.block("N2.2", "admin", typed="RUNNER_TOKEN")
         not_rehearsable(r, "N2.1")
         not_rehearsable(r, "N2.3")
+        # The card's N1 go-back only works while the old account is still an administrator, so it
+        # runs here, before the cutover, as the card allows; after the cutover it would refuse.
+        r.block("N1.gb", "admin")
     elif name == "cutover":
         # The one block of N3 step 2, run after its controls. Nothing may change in a control.
         names_file_control(r, "N3.2")
@@ -233,7 +236,6 @@ def run_section(runner: Runner, name: str) -> None:
                 primary=False, spec=Spec((stopped(), has(r"^STOP: the Mac has not restarted")), ()))
         not_rehearsable(r, "N3.5")
     elif name == "gobacks":
-        r.block("N1.gb", "admin")
         r.block("N2.gb", "admin")
     else:
         raise SystemExit(f"no section {name}")
@@ -250,7 +252,7 @@ def specs_v7(ctx: Ctx) -> dict[str, Spec]:
                       has(r"Chrome copy is as its maker signed it"), lacks(r"PRIVATE KEY")),
                      ("admin",)),
         "N1.6": Spec((rc0(), has(r"^admin: 0  agent programs: 0$"), has(r"^end of list$"),
-                      has(r"baseline kept: [0-9]+ writable paths")), ()),
+                      has(r"baseline kept: [0-9]+ writable paths")), (), None, 600.0),
         "N1.7": Spec((rc0(), has(r"both apps are as their makers signed them")), ()),
         "N2.2": Spec((rc0(), has(r"Runner successfully added"), has(r"active \(running\)"),
                       has(r"PASS: runner added")), ("admin",), None, 900.0),

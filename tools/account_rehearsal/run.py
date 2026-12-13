@@ -1715,7 +1715,7 @@ def summary(rows: list[Row], fixture: Fixture) -> int:
             counts.setdefault(row.card, {}).setdefault(row.verdict, 0)
             counts[row.card][row.verdict] += 1
     lines += ["", "| card | " + " | ".join(STATUS_ORDER) + " |", "|---|---|---|---|---|"]
-    for card in sorted(counts, key=lambda c: (int(c.rstrip('a')), c)):
+    for card in sorted(counts, key=lambda c: (int(re.match(r"\d+", c).group()), c)):
         lines.append(f"| {card} | " + " | ".join(str(counts[card].get(s, 0))
                                                    for s in STATUS_ORDER) + " |")
     text = "\n".join(lines)
