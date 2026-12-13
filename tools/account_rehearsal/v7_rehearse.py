@@ -342,6 +342,20 @@ def proof_section(r: Runner) -> None:
     install_probes(r, "the probe file: the card's own content, root, read-only")
     lima_config(r, "mounts: []\\n", "the VM's configuration: no folder mounts (a stand-in for limactl's file)")
     clt_python(r)
+    # N1 step 6's go-back (the register section) removed the agent account's App keys before the
+    # cutover, as the card's go-back does; they are copied back from the present account's copies.
+    agent_home, present_home_dir = home(agent), home(old)
+    r.machine.sh("the agent account's App keys copied back from the present account's copies (a stand-in "
+                 "for card N1 step 3, which the go-back before the cutover undid)",
+                 f"sudo /bin/sh -c 'install -d -o {agent} -g staff -m 700 {agent_home}/.config "
+                 f"{agent_home}/.config/branchleft && for n in branchleft-agent.pem "
+                 f"branchleft-reviewer.pem; do install -o {agent} -g staff -m 600 "
+                 f"{present_home_dir}/.config/branchleft/$n {agent_home}/.config/branchleft/$n; done'"
+                 f" && sudo ls -l {agent_home}/.config/branchleft")
+    # A real Mac always has system listeners; this keeps the card's listener list non-empty on the runner.
+    r.machine.standin_binaries()
+    r.machine.listen(agent, "redis-server", 7002)
+    time.sleep(2)
 
     proof_run(r, "N3.4 (the proof, first run)", True, stop, boot)
     proof_run(r, "N3.4 (the proof, second run)", False, stop, boot)

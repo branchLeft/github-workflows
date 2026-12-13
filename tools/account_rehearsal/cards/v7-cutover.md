@@ -342,7 +342,7 @@ Good: `N2 go-back done: service and mark removed; remove the registration on the
    A="$(/usr/bin/stat -f '%Su:%Sg %Sp' /usr/local/libexec/branchleft-probes.zsh)"; D="$(/usr/bin/shasum -a 256 /usr/local/libexec/branchleft-probes.zsh | /usr/bin/awk '{print substr($1,1,16)}')"
    [ "$A" = "root:wheel -r--r--r--" ] && [ "$D" = "ac9d93ec79429b0e" ] || { echo "STOP: the test script is not root's, read-only, with the recorded digest. Nothing is proved."; exit 1; }
    echo "test script: root, read-only, recorded digest"
-   LS="$(/usr/sbin/lsof -nP -iTCP -sTCP:LISTEN)" || { echo "STOP: the listener list could not be read. Nothing is proved."; exit 1; }
+   LS="$(/usr/bin/sudo /usr/sbin/lsof -nP -iTCP -sTCP:LISTEN)" || { echo "STOP: the listener list could not be read. Nothing is proved."; exit 1; }
    echo "$LS" | /usr/bin/grep -q LISTEN || { echo "STOP: the listener list is empty; that is not a result. Nothing is proved."; exit 1; }
    P="$(echo "$LS" | /usr/bin/awk -v o="$OLD_USER" 'NR > 1 && ($3 == o || index($0, ":5432 ") || index($0, ":6379 ") || index($0, ":11434 ")) { print }')"
    [ -z "$P" ] || { echo "STOP: the old account or a service port listens: $P. Nothing is proved."; exit 1; }
