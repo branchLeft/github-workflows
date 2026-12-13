@@ -131,7 +131,7 @@ SABOTAGES = (
     S(
         READ,
         "the no-rules answer is a note, not an unreadable record",
-        "        except PlanHasNoRules:\n            return Required(None, False,",
+        "        except PlanHasNoRulesError:\n            return Required(None, False,",
         "        except ValueError:\n            return Required(None, False,",
     ),
     S(

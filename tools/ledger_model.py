@@ -26,7 +26,7 @@ class ApiError(Exception):
     """A read that failed or answered something this tool cannot read. Never a pass."""
 
 
-class PlanHasNoRules(ApiError):
+class PlanHasNoRulesError(ApiError):
     """GitHub's answer for a private repository on a plan without branch rules: a 403 whose
     message says the plan must be upgraded. It means no rules exist, not that they are unknown."""
 

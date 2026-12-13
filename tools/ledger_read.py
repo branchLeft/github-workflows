@@ -18,7 +18,7 @@ from ledger_model import (
     Config,
     Entry,
     Fetched,
-    PlanHasNoRules,
+    PlanHasNoRulesError,
     PullData,
     RateLimitError,
     Required,
@@ -162,7 +162,7 @@ class Reader:
         judged instead, and the report says so."""
         try:
             return read_required(self._pages(f, tail))
-        except PlanHasNoRules:
+        except PlanHasNoRulesError:
             return Required(None, False, "GitHub enforces no merge rules here: the plan has none")
 
     # -- the activity feed and the commit list ------------------------------------------

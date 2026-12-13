@@ -37,7 +37,7 @@ from ledger_model import (
     ConfigError,
     Exc,
     Kind,
-    PlanHasNoRules,
+    PlanHasNoRulesError,
     RateLimitError,
     RepoReport,
     maybe,
@@ -739,7 +739,7 @@ class NoRulesOnThePlan(unittest.TestCase):
         return world
 
     def test_the_exact_answer_is_a_note_and_not_an_exception(self) -> None:
-        world = self.world(PlanHasNoRules(f"GET rules answered HTTP 403: {NO_RULES_PLAN}"))
+        world = self.world(PlanHasNoRulesError(f"GET rules answered HTTP 403: {NO_RULES_PLAN}"))
         world.add_merged_pull(1, "a" * 40, "b" * 40)
         report = world.audit()
         self.assertEqual(report.exceptions, [])
@@ -748,7 +748,7 @@ class NoRulesOnThePlan(unittest.TestCase):
         )
 
     def test_an_unapproved_merge_in_such_a_repository_is_still_reported(self) -> None:
-        world = self.world(PlanHasNoRules(f"GET rules answered HTTP 403: {NO_RULES_PLAN}"))
+        world = self.world(PlanHasNoRulesError(f"GET rules answered HTTP 403: {NO_RULES_PLAN}"))
         world.add_merged_pull(4, "a" * 40, "b" * 40, reviews=[])
         self.assertEqual(kinds(world.audit()), [Kind.UNAPPROVED])
 
@@ -2022,7 +2022,7 @@ class HttpClient(unittest.TestCase):
 
     def test_the_plans_no_rules_403_is_its_own_error_and_is_not_retried(self) -> None:
         self.serve("/rules", 403, json.dumps({"message": NO_RULES_PLAN}))
-        with self.assertRaises(PlanHasNoRules):
+        with self.assertRaises(PlanHasNoRulesError):
             self.api.get("/rules")
         self.assertEqual(self.sleeps, [])
 
@@ -2030,7 +2030,7 @@ class HttpClient(unittest.TestCase):
         self.serve("/other", 403, json.dumps({"message": "Resource not accessible by integration"}))
         with self.assertRaises(ApiError) as caught:
             self.api.get("/other")
-        self.assertNotIsInstance(caught.exception, PlanHasNoRules)
+        self.assertNotIsInstance(caught.exception, PlanHasNoRulesError)
 
     def test_a_server_error_is_retried_then_an_error(self) -> None:
         self.serve("/flaky", 502, "{}")

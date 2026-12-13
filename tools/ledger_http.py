@@ -14,7 +14,7 @@ from collections.abc import Callable
 from email.message import Message
 from typing import Protocol
 
-from ledger_model import PlanHasNoRules, RateLimitError, maybe, unreadable
+from ledger_model import PlanHasNoRulesError, RateLimitError, maybe, unreadable
 
 API = "https://api.github.com"
 LINK_NEXT_RE = re.compile(r'<([^>]+)>\s*;\s*rel="next"')
@@ -123,7 +123,8 @@ class HttpApi:
                     self._sleep(backoff_seconds(error.headers))
                     continue
                 if error.code == 403 and _is_no_rules_plan(body):
-                    raise PlanHasNoRules(f"{label} answered HTTP 403: {NO_RULES_PLAN}")
+                    msg = f"{label} answered HTTP 403: {NO_RULES_PLAN}"
+                    raise PlanHasNoRulesError(msg)
                 retry, failure = error.code >= 500, f"{label} answered HTTP {error.code}"
             except ValueError:
                 retry, failure = False, f"{label} answered something that is not JSON"
