@@ -148,9 +148,23 @@ CASES: list[Case] = [
         TESTS,
     ),
     Case(
-        "read health: the command that finds a red host never finds one",
+        "read health: the command that finds a red host breaks only the exit-status half of its check",
         [Edit(FANOUT, "== str(UNHEALTHY_EXIT) for path", "== str(UNHEALTHY_EXIT + 1) for path")],
-        [FANOUT_TESTS("test_the_unhealthy_command_answers_yes_only_when_a_host_ended_with_that_status"), WAVE_ONE, WAVE_TWO],
+        [FANOUT_TESTS("test_the_unhealthy_command_answers_yes_only_when_a_host_ended_with_that_status")],
+        TESTS,
+    ),
+    Case(
+        "read health: the command that finds a red host never finds one, by either half of its check",
+        [
+            Edit(FANOUT, "== str(UNHEALTHY_EXIT) for path", "== str(UNHEALTHY_EXIT + 1) for path"),
+            Edit(FANOUT, 'if any(directory.glob("*.fanout.red")):', "if False:"),
+        ],
+        [
+            WAVE_ONE,
+            WAVE_TWO,
+            FANOUT_TESTS("test_the_unhealthy_command_answers_yes_only_when_a_host_ended_with_that_status"),
+            FANOUT_TESTS("test_the_unhealthy_command_answers_yes_for_a_refused_reply_that_said_red"),
+        ],
         TESTS,
     ),
     Case(
