@@ -50,6 +50,9 @@ def home(name: str) -> str:
 class Machine:
     """Runs setup commands as the runner or as a stand-in account, and logs each one."""
 
+    # The mode the home folder is set to after sysadminctl makes it; None keeps what sysadminctl made.
+    HOME_MODE: str | None = "755"
+
     def __init__(self, ctx: Ctx) -> None:
         self.ctx = ctx
         self.background: list[subprocess.Popen[bytes]] = []
@@ -101,8 +104,9 @@ class Machine:
         print("::endgroup::", flush=True)
         if outcome.rc != 0:
             raise SystemExit(f"could not make stand-in account {name}")
-        self.sh(f"{name} home as macOS 14 makes it: 755 with the default deny-delete ACL",
-                f"sudo /bin/chmod 755 {home(name)}; "
+        chmod = f"sudo /bin/chmod {self.HOME_MODE} {home(name)}; " if self.HOME_MODE else ""
+        self.sh(f"{name} home folder with the default deny-delete ACL",
+                chmod +
                 f"ls -lde {home(name)} | grep -q 'everyone' || "
                 f"sudo /bin/chmod +a 'group:everyone deny delete' {home(name)}; "
                 f"ls -lde {home(name)}")

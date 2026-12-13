@@ -43,7 +43,7 @@ jobs:
           shasum -a 256 tools/account_rehearsal/cards/v7-cutover.md
           python3 -B tools/account_rehearsal/extract_blocks.py \
             tools/account_rehearsal/cards/v7-cutover.md \
-            tools/account_rehearsal/map.json - "$RUNNER_TEMP/v7-cards.json"
+            tools/account_rehearsal/map-v7.json - "$RUNNER_TEMP/v7-cards.json"
           echo "FIXTURE=$RUNNER_TEMP/v7-cards.json" >> "$GITHUB_ENV"
 
       - name: Static checks (guards, zsh syntax, wording, programs) and the selftest
@@ -84,10 +84,10 @@ jobs:
         timeout-minutes: 30
         run: python3 -B tools/account_rehearsal/v7_rehearse.py section "$FIXTURE" cutover
 
-      - name: "N3: the proofs (not yet rehearsable) and the result refusing without them"
+      - name: "N3: the proof block (step 4), its controls, its stand-in restart and its cases"
         id: proof
         if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
-        timeout-minutes: 20
+        timeout-minutes: 150
         run: python3 -B tools/account_rehearsal/v7_rehearse.py section "$FIXTURE" proof
 
       - name: "The go-backs of N1 and N2"

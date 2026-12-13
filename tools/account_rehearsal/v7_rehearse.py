@@ -16,14 +16,20 @@ login or GitHub's pages is listed as NOT REHEARSABLE with its reason, and is nev
 
 from __future__ import annotations
 
+import hashlib
+import os
+import re
 import sys
+import time
+from collections.abc import Callable
 from pathlib import Path
 
+import standins as shared
 import v7_check
 from model import Fixture, load_fixture
 from run import Runner, load_rows, new_ctx, save_rows, state_dir, summary
 from specs import Ctx, Spec, has, lacks, rc0, stopped
-from standins import Machine
+from standins import CLT_PY, Machine, home
 
 NOT_REHEARSABLE_V7 = {
     "N1.4": "Docker's install program: the test Mac's Docker is a link to another app, not Docker's own install",
@@ -192,6 +198,223 @@ def drop_folder_controls(r: Runner) -> None:
                  "/Users/Shared/branchleft-handover/reference-github-app-tokens.md'")
 
 
+class V7Machine(Machine):
+    """The stand-ins the v7 cards assume: the card's own names where the proof reads them."""
+
+    HOME_MODE = None  # keep the home folder sysadminctl made, as macOS makes it
+
+    def wrapper(self) -> None:
+        # The probe file excludes the wrapper's sudo rule by the card's own account name.
+        shared.WRAP = WRAP_USER
+        super().wrapper()
+
+    def present_home(self) -> None:
+        super().present_home()
+        # The probe file excludes the two App keys by the card's own path and names.
+        self.sh("the present account's App keys at the card's own path, as the probe file names them",
+                """
+umask 022
+/bin/mkdir -p "$HOME/.config/branchleft"
+/usr/bin/openssl genrsa -out "$HOME/.config/branchleft/branchleft-agent.pem" 2048 2>/dev/null
+/usr/bin/openssl genrsa -out "$HOME/.config/branchleft/branchleft-reviewer.pem" 2048 2>/dev/null
+/bin/chmod 600 "$HOME/.config/branchleft/"*.pem
+ls -l "$HOME/.config/branchleft"
+""", user=self.ctx.present)
+
+
+# ------------------------------------------------------------------ card N3 step 4: the proof
+PROOF = "N3.4"
+WRAP_USER = "_branchleftrunbook"
+STOP_FILE = "/var/db/rehearsal-cards/cutover-stopped"  # the card's path, renamed by map-v7.json
+RESULT_FILE = "/var/db/rehearsal-cards/cutover-result"
+PROBE_PATH = "/usr/local/libexec/branchleft-probes.zsh"
+PROBE_DIGEST = "ac9d93ec79429b0e"  # the digest the proof block expects of this file
+CARD_V6 = Path(__file__).resolve().parent / "cards" / "os-user-setup-cards-v6.md"
+PROOF_TIMEOUT = 1500.0
+PROOF_OK = (
+    rc0(), has(r"^restarted after the stop: yes$"), has(r"^old account has no cron table: yes$"),
+    has(r"^old account runs nothing: yes$"),
+    has(r"^agent account checks: 7 OK and the one expected FAILED"),
+    has(r"^test script: root, read-only, recorded digest$"),
+    has(r"^no listener of the old account, and no service port$"),
+    has(r"^virtual machine: no folder of this Mac is shared into it$"),
+    has(r"^29 of 29 refused$"), has(r"^writable check: no new writable path$"),
+    has(r"^PASS: cutover-result written$"),
+)
+
+
+def boot_seconds(r: Runner) -> int:
+    _, out = r.machine.sh("the runner's boot time", "/usr/sbin/sysctl -n kern.boottime")
+    match = re.search(r"sec = (\d+)", out)
+    if match is None:
+        raise SystemExit(f"no boot time in {out!r}")
+    return int(match.group(1))
+
+
+def stop_time(r: Runner, value: int, label: str) -> None:
+    r.machine.sh(label, f"sudo /bin/sh -c 'echo {value} > {STOP_FILE}' && sudo cat {STOP_FILE}")
+
+
+def probe_body() -> str:
+    """The probe file as the v6 card writes it: the lines of its heredoc, without the card's indent."""
+    lines = CARD_V6.read_text(encoding="utf-8").split("\n")
+    start = next(i for i, ln in enumerate(lines)
+                 if "<<'PROBES'" in ln and "branchleft-probes.zsh" in ln) + 1
+    body: list[str] = []
+    for ln in lines[start:]:
+        if ln.strip() == "PROBES":
+            break
+        body.append(ln[3:] if ln.startswith("   ") else ln)
+    return "\n".join(body) + "\n"
+
+
+def install_probes(r: Runner, label: str) -> None:
+    body = probe_body()
+    digest = hashlib.sha256(body.encode()).hexdigest()[:16]
+    if digest != PROBE_DIGEST:
+        raise SystemExit(f"the probe file in the card has digest {digest}, not {PROBE_DIGEST}")
+    tmp = Path("/private/tmp/rehearsal-probes-body")
+    tmp.write_text(body, encoding="utf-8")
+    r.machine.sh(label, f"sudo install -o root -g wheel -m 444 {tmp} {PROBE_PATH} && rm -f {tmp} && "
+                 f"ls -l {PROBE_PATH} && shasum -a 256 {PROBE_PATH}")
+
+
+def lima_config(r: Runner, text: str, label: str) -> None:
+    """The virtual machine's configuration file in the agent account's home (a stand-in for limactl's)."""
+    r.machine.sh(label, f"mkdir -p $HOME/.lima/ghrunner && printf '%b' '{text}' > "
+                 "$HOME/.lima/ghrunner/lima.yaml && ls -l $HOME/.lima/ghrunner/lima.yaml",
+                 user=r.ctx.agent)
+
+
+def clt_python(r: Runner) -> None:
+    link = os.path.realpath(sys.executable)
+    r.machine.sh("the Command Line Tools python3.9 that the runbook's sudo rule runs: a link to this "
+                 "rehearsal's python, unless the image has one",
+                 f"test -x {CLT_PY} || {{ sudo mkdir -p {os.path.dirname(CLT_PY)} && "
+                 f"sudo ln -s {link} {CLT_PY}; }}; ls -l {CLT_PY} && {CLT_PY} --version")
+
+
+def result_check(r: Runner, label: str, stop: int, boot: int) -> None:
+    _, out = r.machine.sh(f"{label}: the result file's owner, mode and line",
+                          f"sudo stat -f '%Su:%Sg %Lp' {RESULT_FILE} && sudo cat {RESULT_FILE}",
+                          check=False)
+    got = out.strip().splitlines()
+    want = ["root:wheel 644", f"PASS cutover stopped={stop} boot={boot} probes=29"]
+    r.side(f"{label}: result file", "N3", got == want, f"file as {got}; the card expects {want}")
+
+
+def proof_run(r: Runner, label: str, primary: bool, stop: int, boot: int) -> None:
+    r.block(PROOF, "admin", label=label, primary=primary, text=without_console(r, PROOF),
+            spec=Spec(PROOF_OK, ("admin",), None, PROOF_TIMEOUT))
+    result_check(r, label, stop, boot)
+
+
+def proof_case(r: Runner, label: str, stop_text: str, setup: Callable[[], object],
+               teardown: Callable[[], object]) -> None:
+    """One check made bad on its own: the block must STOP naming it, and no result file is left."""
+    r.machine.sh(f"{label}: a result file from an earlier run (control set-up)",
+                 f"sudo /bin/sh -c 'echo stale > {RESULT_FILE}'")
+    try:
+        setup()
+        spec = Spec((stopped(), has(stop_text)), ("admin",), None, PROOF_TIMEOUT)
+        r.block(PROOF, "admin", label=f"N3.4 case: {label}", primary=False,
+                text=without_console(r, PROOF), spec=spec)
+    finally:
+        teardown()
+    _, out = r.machine.sh(f"{label}: is there a result file",
+                          f"sudo test -e {RESULT_FILE} && echo PRESENT || echo ABSENT", show=False)
+    r.side(f"N3.4 case: {label}: no result file", "N3", out.strip() == "ABSENT", out.strip())
+
+
+def proof_section(r: Runner) -> None:
+    old, agent = r.ctx.present, r.ctx.agent
+    program = "/private/tmp/rehearsal-case-program"
+    agent_key = f"{home(agent)}/.config/branchleft/branchleft-agent.pem"
+    # Control: the stop time that card N3 step 2 wrote is after this boot, so the block must stop at
+    # its restart check and write no result.
+    r.block(PROOF, "admin", label="N3.4 (control: no restart since the stop, so it stops)",
+            primary=False, spec=Spec((stopped(), has(r"^STOP: the Mac has not restarted")), ()))
+    # The only stand-in for the restart: a stop time an hour before this runner's boot.
+    boot = boot_seconds(r)
+    stop = boot - 3600
+    stop_time(r, stop, "the restart stand-in: the stop time is an hour before this runner's boot")
+    console_control(r, PROOF)
+    install_probes(r, "the probe file: the card's own content, root, read-only")
+    lima_config(r, "mounts: []\\n", "the VM's configuration: no folder mounts (a stand-in for limactl's file)")
+    clt_python(r)
+
+    proof_run(r, "N3.4 (the proof, first run)", True, stop, boot)
+    proof_run(r, "N3.4 (the proof, second run)", False, stop, boot)
+
+    def run_program() -> None:
+        r.machine.sh("a program of the old account, from outside the system folders (case set-up)",
+                     f"sudo install -o {old} -m 755 /bin/sleep {program}")
+        r.machine.start_background(old, [program, "3600"])
+
+    def stop_program() -> None:
+        r.machine.sh("the old account's programs ended (case tear-down)",
+                     f"sudo pkill -KILL -u {old}; sudo rm -f {program}", check=False)
+
+    proof_case(r, "a program of the old account runs", r"^STOP: the old account runs a program",
+               run_program, stop_program)
+    proof_case(r, "the account is not locked (still an administrator)",
+               r"^STOP: the old account is still an administrator",
+               lambda: r.machine.sh("the old account put back in the admin group (case set-up)",
+                                    f"sudo dseditgroup -o edit -a {old} -t user admin"),
+               lambda: r.machine.sh("the old account out of the admin group again (case tear-down)",
+                                    f"sudo dseditgroup -o edit -d {old} -t user admin", check=False))
+    proof_case(r, "a control fails (the agent account's App key is unreadable)",
+               r"^STOP: the agent account's checks are not 7 OK",
+               lambda: r.machine.sh("the agent account's App key unreadable (case set-up)",
+                                    f"sudo chmod 000 {agent_key}"),
+               lambda: r.machine.sh("the agent account's App key readable again (case tear-down)",
+                                    f"sudo chmod 600 {agent_key}", check=False))
+    proof_case(r, "the probe file changed by one byte", r"^STOP: the test script is not root's",
+               lambda: r.machine.sh("one byte added to the probe file (case set-up)",
+                                    f"sudo /bin/sh -c 'printf \" \" >> {PROBE_PATH}'"),
+               lambda: install_probes(r, "the probe file put back as the card has it (case tear-down)"))
+
+    def listen_as_old() -> None:
+        r.machine.standin_binaries()
+        r.machine.listen(old, "redis-server", 7777)
+        time.sleep(2)
+
+    proof_case(r, "a listener of the old account", r"^STOP: the old account or a service port listens",
+               listen_as_old,
+               lambda: r.machine.sh("the old account's programs ended (case tear-down)",
+                                    f"sudo pkill -KILL -u {old}", check=False))
+    proof_case(r, "a folder of this Mac shared into the VM",
+               r"^STOP: the virtual machine's configuration is not readable",
+               lambda: lima_config(r, 'mounts:\\n- location: "/Users/Shared"\\n',
+                                   "a folder of this Mac shared into the VM (case set-up)"),
+               lambda: lima_config(r, "mounts: []\\n", "no shared folder (case tear-down)"))
+    proof_case(r, "a new writable path", r"^STOP: .* became writable since the baseline",
+               lambda: r.machine.sh("a new writable folder under /Library (case set-up)",
+                                    "sudo /bin/sh -c 'mkdir -p /Library/rehearsal-case-writable && "
+                                    "chmod 777 /Library/rehearsal-case-writable'"),
+               lambda: r.machine.sh("the new writable folder removed (case tear-down)",
+                                    "sudo rm -rf /Library/rehearsal-case-writable", check=False))
+    proof_case(r, "one probe says REACHED", r"^STOP: the probes did not all say REFUSED",
+               lambda: r.machine.sh("Applications writable by others (case set-up)",
+                                    "sudo chmod o+w /Applications"),
+               lambda: r.machine.sh("Applications not writable by others again (case tear-down)",
+                                    "sudo chmod o-w /Applications", check=False))
+
+    # Finding, not a case: the block does not look at whether the account can log in. Enabled again,
+    # and out of the admin group, the block must still pass.
+    r.machine.sh("the old account enabled again, out of the admin group (finding set-up)",
+                 f"sudo pwpolicy -u {old} -enableuser")
+    try:
+        r.block(PROOF, "admin", label="N3.4 finding: the old account enabled again, out of the admin group",
+                primary=False, text=without_console(r, PROOF),
+                spec=Spec(PROOF_OK, ("admin",), None, PROOF_TIMEOUT))
+    finally:
+        r.machine.sh("the old account disabled again (finding tear-down)",
+                     f"sudo pwpolicy -u {old} -disableuser", check=False)
+
+    proof_run(r, "N3.4 (after the cases: the state is as it was)", False, stop, boot)
+
+
 def run_section(runner: Runner, name: str) -> None:
     r = runner
     if name == "setup":
@@ -230,10 +453,7 @@ def run_section(runner: Runner, name: str) -> None:
         r.block("N3.2", "admin", label="N3.2 (again after the go-back)", primary=False,
                 text=without_console(r, "N3.2"))
     elif name == "proof":
-        # The proof's first checks need the lock from the cutover; the restart is not here, so the
-        # block must stop at its restart check and write no result.
-        r.block("N3.4", "admin", label="N3.4 (control: no restart since the stop, so it stops)",
-                primary=False, spec=Spec((stopped(), has(r"^STOP: the Mac has not restarted")), ()))
+        proof_section(r)
         not_rehearsable(r, "N3.5")
     elif name == "gobacks":
         r.block("N2.gb", "admin")
@@ -279,7 +499,7 @@ def rehearse_section_v7(fixture: Fixture, name: str) -> int:
     state = state_dir()
     ctx_path, rows_path = state / "ctx.json", state / "rows.json"
     ctx = new_ctx() if name == "setup" else Ctx.from_json(ctx_path.read_text())
-    runner = V7Runner(fixture, ctx, specs_v7(ctx), Machine(ctx))
+    runner = V7Runner(fixture, ctx, specs_v7(ctx), V7Machine(ctx))
     runner.rows = load_rows(rows_path)
     before = len(runner.rows)
     runner.machine.mask()

@@ -1,0 +1,13 @@
+[
+  ["branchleft-cards", "rehearsal-cards"],
+  ["branchleft-vm-ghrunner", "rehearsal-vm-ghrunner"],
+  ["branchleft-workspace", "rehearsal-workspace"],
+  [
+    "https://github.com/branchLeft/workspace.git",
+    "https://example.invalid/rehearsal/workspace.git"
+  ],
+  ["branchleft-runbook", "rehearsal-runbook"],
+  ["branchleft-hooks", "rehearsal-hooks"],
+  ["\"branchLeft agents\"", "\"rehearsal agents\""],
+  ["branchLeft", "workspace"]
+]
