@@ -24,7 +24,7 @@ from pathlib import Path
 
 import v7_check
 from model import load_fixture
-from run import Runner, new_ctx, summary, try_secure_token
+from run import Runner, new_ctx, try_secure_token
 from specs import Ctx, Spec, has, rc0, stopped
 from standins import Machine, home
 
@@ -138,9 +138,11 @@ def setup(r: Runner) -> str:
     m.add_account(ADMIN, "Rehearsal Admin", "admin", admin=True)
     m.add_account(AGENT, "Rehearsal Agent", "agent", admin=False)
     token = try_secure_token(r)
-    r.side("setup.token", "R2", token, "the new admin account holds a secure token on this runner"
-           if token else "this runner gave no secure token: the good delete is not rehearsed")
+    c.values["TOKEN"] = "yes" if token else "no"
     uid = last_line(m.sh("old account number", f"id -u {OLD}")[1])
+    # The delete writes this number at its step; the clean-up reads it. The delete cannot run
+    # here without a token, so the rehearsal writes it the way the delete does.
+    write_root_file(m, "the saved number, as the delete writes it", NUMBER, f"{uid}\n")
     m.sh("plant the old home, as the old account: odd names, repositories, a link out, "
          "excluded items", PLANT_OLD, user=OLD)
     m.sh("plant a file the old account owns outside its home, as the old account",
@@ -342,6 +344,16 @@ def delete_rows(r: Runner) -> None:
     finally:
         m.sh("take the old account out of administration again",
              f"sudo /usr/sbin/dseditgroup -o edit -d {OLD} -t user admin", check=False)
+    # The delete needs a secure token on the new admin account. Without one on this runner, the
+    # block must stop on that guard, and the good delete is recorded as not rehearsable.
+    if r.ctx.values.get("TOKEN") != "yes":
+        r.block("R2.3", spec=refuse("does not hold the secure token", typed="CONFIRM"),
+                label="R2.3 no secure token on the new admin account")
+        still_there(r, "no token")
+        r.record("R2.3.good-delete", "R2", "NOT REHEARSABLE", "-",
+                 "this runner gives no secure token to the new admin account, so the delete "
+                 "cannot pass here; its guards are rehearsed above")
+        return
     # The good case, on a later restart: the cutover recorded an earlier start-up, the Mac has
     # started since the old account was stopped, and the delete passes.
     now = boot_epoch(m)
@@ -355,7 +367,8 @@ def delete_rows(r: Runner) -> None:
                    f"test -e /Users/{OLD} && echo home-there || echo home-gone", check=False)
     r.side("R2.3.gone", "R2", "record-gone" in gone and "home-gone" in gone,
            "the old account record and its home are gone")
-    r.block("R2.3", spec=refuse("does not match", typed="CONFIRM"), label="R2.3 second run")
+    # Run again once the account is gone: the name check passes, and the lock check stops it.
+    r.block("R2.3", spec=refuse("is not locked", typed="CONFIRM"), label="R2.3 second run (account gone)")
 
 
 def clean_rows(r: Runner) -> None:
@@ -397,6 +410,17 @@ def coverage(fixture) -> list[str]:
             if f"{s.card}.{s.step}" not in with_block and f"{s.card}.{s.step}" not in REASONS]
 
 
+def print_table(rows) -> list[str]:
+    """One line per row. Card names are words (L1, R2), so run.summary (numbers only) is not used."""
+    print("| row | card | account | verdict | detail |")
+    print("|---|---|---|---|---|")
+    for row in rows:
+        print(f"| {row.ident} | {row.card} | {row.account} | {row.verdict} | {row.detail} |")
+    failed = [row.ident for row in rows if row.verdict == "FAIL"]
+    print(f"failed rows: {len(failed)} {failed}")
+    return failed
+
+
 def rehearse(fixture_path: Path) -> int:
     fixture = load_fixture(fixture_path)
     problems = v7_check.check(fixture_path) + coverage(fixture)
@@ -421,9 +445,7 @@ def rehearse(fixture_path: Path) -> int:
     finally:
         for which in list(runner.terminals):
             runner.end_terminal(which)
-    summary(runner.rows, fixture)
-    failed = [row.ident for row in runner.rows if row.verdict == "FAIL"]
-    print(f"failed rows: {failed}")
+    failed = print_table(runner.rows)
     return 1 if failed else 0
 
 
