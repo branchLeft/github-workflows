@@ -806,7 +806,7 @@ def program_folders(r: Runner) -> None:
                  f"chown {agent} \"{OWNED_APP}\"'")
     r.block("N1.5", "admin", label="N1.5 (a folder the agent account owns: it stops)", primary=False,
             spec=Spec((stopped(), has(r"^still writable, owned by the agent account: /Applications/Rehearsal Owned\.app$"),
-                       has(r"^STOP: 1 path\(s\) stay writable")), ("admin",)))
+                       has(r"^STOP: 1 path\(s\) stay writable")), ("admin",), None, 600.0))
     _, out = r.machine.sh("the baseline after the owned folder's stop (case)",
                           f"sudo /bin/sh -c 'test -e \"{agent_home}/.branchleft-writable-baseline\" && echo PRESENT || echo ABSENT'",
                           show=False)
@@ -818,7 +818,7 @@ def program_folders(r: Runner) -> None:
     r.block("N1.5", "admin", label="N1.5 (an app with a space in its name, mode 777, an access entry)", primary=False,
             spec=Spec((rc0(), has(r"^closed to other accounts: /Applications/Rehearsal Case App\.app \(3 items\)$"),
                        has(r"^PASS: program folders closed to other accounts; the list is now empty$"),
-                       lacks(r"^STOP")), ("admin",)))
+                       lacks(r"^STOP")), ("admin",), None, 600.0))
     after, acl = snapshot(r, "the made-up app's modes after the closing (case)")
     problem = closed_as_expected(before, after)
     r.side("N1.5 (made-up app): only the write bits of other accounts went", "N1", problem is None,
