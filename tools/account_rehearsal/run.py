@@ -1011,6 +1011,8 @@ def hand_over(r: Runner) -> None:
             spec=Spec((rc0(), has(r"^find errors: 1 expected .*, 0 other$"), call(nonzero_total)),
                       ("admin",), None, big))
     ends_with_window(r)
+    m.sh("end any whole-disk search a test above left behind",
+         "sudo pkill -f 'find /System/Volumes/Data -xde[v]' || true", check=False)
     m.sh("take the immutable flag off (what step 1's permissions do on the owner's Mac)",
          "sudo chflags nouchg /Applications/Ollama.app/Contents/MacOS/ollama")
     r.block("14.6")
@@ -1072,6 +1074,17 @@ def hand_over(r: Runner) -> None:
             label="14.7 (control, small tree: an item anyone can write is found)", primary=False,
             spec=Spec((call(nonzero_total),), ("admin",), None, big))
     m.sh("take the permission off again", "sudo chmod o-w /Users/Shared/loose-file.txt")
+    m.sh("make the same file writable by group staff (the agent account is in it)",
+         "sudo chgrp staff /Users/Shared/loose-file.txt && sudo chmod g+w /Users/Shared/loose-file.txt")
+    r.block("14.7", text=small_root(r.fixture.blocks["14.7"].text),
+            label="14.7 (control, small tree: an item the agent account's group can write is found)",
+            primary=False, spec=Spec((call(nonzero_total),), ("admin",), None, big))
+    m.sh("make the same file writable by group admin only (the agent account is not in it)",
+         "sudo chgrp admin /Users/Shared/loose-file.txt")
+    r.block("14.7", text=small_root(r.fixture.blocks["14.7"].text),
+            label="14.7 (control, small tree: an item only the admin group can write is not counted)",
+            primary=False, spec=Spec((rc0(), has(FIND_ERRORS), has(r"^\s*0 TOTAL$")), ("admin",), None, big))
+    m.sh("take the group permission off again", "sudo chmod g-w /Users/Shared/loose-file.txt")
     # what it cost, for the notes
     r.side("14.t1", "14", True,
            f"TIMING on the runner: the data volume holds {entries.strip()} entries; one whole-disk "
@@ -1403,10 +1416,6 @@ def removal(r: Runner) -> None:
     # sudo remembers a password for a few minutes on the owner's Mac; the rehearsal turns that on for step 17
     m.install_sudoers("zz-rehearsal-admin", ["Defaults timestamp_timeout=5", "%admin ALL = (ALL) ALL",
                                               "runner ALL = (ALL) NOPASSWD: ALL"])
-    r.block("17.17", text=sudo_k(r.fixture.blocks["17.17"].text), primary=False,
-            label="17.17 (control: the password is not settled, so nothing is asked and nothing is deleted)",
-            spec=Spec((stopped(), has(r"^STOP: the administrator password is not settled"),
-                       lacks(r"account deleted")), ()))
     # the confirmation: a wrong name, then the right one
     r.block("17.15", typed="not-the-name", primary=False, label="17.15 (control: a wrong name)")
     r.block("17.16", primary=False, label="17.16 (control: a wrong name)",
@@ -1416,6 +1425,10 @@ def removal(r: Runner) -> None:
             spec=Spec((stopped(),), ("admin",)))
     r.block("17.15")
     r.block("17.16")
+    r.block("17.17", text=sudo_k(r.fixture.blocks["17.17"].text), primary=False,
+            label="17.17 (control: the password is not settled, so nothing is asked and nothing is deleted)",
+            spec=Spec((stopped(), has(r"^STOP: the administrator password is not settled"),
+                       lacks(r"account deleted")), ()))
     # H2, red: right name, but no secure token and no disk-unlock entry: nothing deleted
     settle(r)
     r.block("17.17", primary=False, label="17.17 (control: the new admin account has no secure "
