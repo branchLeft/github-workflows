@@ -64,6 +64,8 @@ Each exception is one record: repository, kind, commit sha, pull request number 
 
 The required checks are read from `GET /repos/{o}/{r}/rules/branches/{default}`: the union of the contexts of every `required_status_checks` rule that applies to the branch. The route is "the checks the branch's rules require were green", so only those are judged. A check that is not required (an advisory lint, a job still running when an owner merged, a matrix job cancelled before it expanded) is not an exception.
 
+A private repository on a GitHub plan without branch rules answers the rules read with HTTP 403 and GitHub's message that the plan must be upgraded. That exact answer (status 403 and that message) means the repository has no rules: the report notes `GitHub enforces no merge rules here: the plan has none`, and every check run at the merged head is judged, as in the fallback below. Every other rule still runs there. Any other 403 is `unreadable`.
+
 If no list can be read, every check is judged and the report says so (a note under the summary table, and `notes` in the JSON): when the rules endpoint answers an error the repository also gets an `unreadable` record; when the branch has no `required_status_checks` rule there is only the note. In that fallback a run cancelled before its matrix expanded (its name still holds the unexpanded template) is ignored, and a check unfinished at the merge is red only if it had not ended `success` by the time of reading.
 
 The reviewer bot is identified by login, numeric user id and type `Bot` together. A user account with the bot's login cannot exist, and a bot with the right login but another id is not the reviewer.

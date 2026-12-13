@@ -28,6 +28,7 @@ MODULES = (
 TESTS = "test_ledger.py"
 TIMEOUT_SECONDS = 300
 RULES, READ, CLI = "ledger_rules.py", "ledger_read.py", "ledger.py"
+HTTP = "ledger_http.py"
 HTTP, CHECKS = "ledger_http.py", "ledger_checks.py"
 
 
@@ -108,6 +109,18 @@ SABOTAGES = (
         "the run listing reaches back the lookback before the window",
         "timedelta(hours=self._cfg.run_lookback_hours)",
         "timedelta(hours=0)",
+    ),
+    S(
+        HTTP,
+        "a 403 is the no-rules answer only with GitHub's exact message",
+        "if error.code == 403 and _is_no_rules_plan(body):",
+        "if False:",
+    ),
+    S(
+        READ,
+        "the no-rules answer is a note, not an unreadable record",
+        "        except PlanHasNoRules:\n            return Required(None, False,",
+        "        except ValueError:\n            return Required(None, False,",
     ),
     S(
         READ,

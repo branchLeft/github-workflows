@@ -37,6 +37,7 @@ from ledger_model import (
     ConfigError,
     Exc,
     Kind,
+    PlanHasNoRules,
     RateLimitError,
     RepoReport,
     maybe,
@@ -722,6 +723,41 @@ class UnapprovedMerge(unittest.TestCase):
         self.assertEqual((found.pr, found.who, found.sha), (4, "agent-app[bot]", "b" * 40))
         self.assertEqual(found.url, f"https://github.com/{REPO}/pull/4")
         self.assertEqual(found.when, MERGED_AT)
+
+
+NO_RULES_PLAN = "Upgrade to GitHub Pro or make this repository public to enable this feature."
+
+
+class NoRulesOnThePlan(unittest.TestCase):
+    """A private repository on the free plan answers 403 for its branch rules. That exact answer
+    means the repository has no rules, and every other rule still runs. Any other 403 is
+    unreadable."""
+
+    def world(self, error: ApiError) -> World:
+        world = World()
+        world.api.answers[f"/repos/{REPO}/rules/branches/main"] = error
+        return world
+
+    def test_the_exact_answer_is_a_note_and_not_an_exception(self) -> None:
+        world = self.world(PlanHasNoRules(f"GET rules answered HTTP 403: {NO_RULES_PLAN}"))
+        world.add_merged_pull(1, "a" * 40, "b" * 40)
+        report = world.audit()
+        self.assertEqual(report.exceptions, [])
+        self.assertTrue(
+            any("GitHub enforces no merge rules here: the plan has none" in n for n in report.notes)
+        )
+
+    def test_an_unapproved_merge_in_such_a_repository_is_still_reported(self) -> None:
+        world = self.world(PlanHasNoRules(f"GET rules answered HTTP 403: {NO_RULES_PLAN}"))
+        world.add_merged_pull(4, "a" * 40, "b" * 40, reviews=[])
+        self.assertEqual(kinds(world.audit()), [Kind.UNAPPROVED])
+
+    def test_another_403_is_unreadable_and_not_a_note(self) -> None:
+        world = self.world(ApiError("GET rules answered HTTP 403"))
+        world.add_merged_pull(1, "a" * 40, "b" * 40)
+        report = world.audit()
+        self.assertEqual(kinds(report), [Kind.UNREADABLE])
+        self.assertFalse(any("no merge rules" in n for n in report.notes))
 
 
 class UnexpectedMerger(unittest.TestCase):
@@ -1941,6 +1977,18 @@ class HttpClient(unittest.TestCase):
                 self.api.get(path)
         self.assertEqual(self.sleeps, [])
         self.assertEqual(len(_Handler.log), 2)
+
+    def test_the_plans_no_rules_403_is_its_own_error_and_is_not_retried(self) -> None:
+        self.serve("/rules", 403, json.dumps({"message": NO_RULES_PLAN}))
+        with self.assertRaises(PlanHasNoRules):
+            self.api.get("/rules")
+        self.assertEqual(self.sleeps, [])
+
+    def test_a_403_with_another_message_is_an_ordinary_error(self) -> None:
+        self.serve("/other", 403, json.dumps({"message": "Resource not accessible by integration"}))
+        with self.assertRaises(ApiError) as caught:
+            self.api.get("/other")
+        self.assertNotIsInstance(caught.exception, PlanHasNoRules)
 
     def test_a_server_error_is_retried_then_an_error(self) -> None:
         self.serve("/flaky", 502, "{}")

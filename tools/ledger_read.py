@@ -18,6 +18,7 @@ from ledger_model import (
     Config,
     Entry,
     Fetched,
+    PlanHasNoRules,
     PullData,
     RateLimitError,
     Required,
@@ -142,9 +143,7 @@ class Reader:
             return
         f.branch = branch
         tail = f"/rules/branches/{quote(branch, safe='')}?per_page=100"
-        rules = self._try(
-            f, f"the required checks of {branch}", lambda: read_required(self._pages(f, tail))
-        )
+        rules = self._try(f, f"the required checks of {branch}", partial(self._rules, f, tail))
         f.required = rules or Required(None, False, "the required checks could not be read")
         self._feed(f)
         self._commits(f)
@@ -157,6 +156,14 @@ class Reader:
             f.deployments += len(runs)
             for run in runs:
                 self._run(f, workflow, run)
+
+    def _rules(self, f: Fetched, tail: str) -> Required:
+        """The required checks. A plan with no branch rules has none to name: every check is
+        judged instead, and the report says so."""
+        try:
+            return read_required(self._pages(f, tail))
+        except PlanHasNoRules:
+            return Required(None, False, "GitHub enforces no merge rules here: the plan has none")
 
     # -- the activity feed and the commit list ------------------------------------------
 
