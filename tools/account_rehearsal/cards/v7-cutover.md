@@ -111,6 +111,7 @@ The agents do all of this. It is not on the owner's cards. Each item says what s
    [ -x /Applications/Docker.app/Contents/MacOS/install ] || { echo "STOP: Docker's own install program is not in Docker.app. Nothing was installed."; exit 1; }
    /usr/bin/sudo -v || exit 1
    /usr/bin/sudo /bin/sh -c '/usr/bin/codesign --verify --deep -R="anchor apple generic and certificate leaf[subject.OU] = \"9BNSXJN65R\"" /Applications/Docker.app && exec /Applications/Docker.app/Contents/MacOS/install --accept-license --user="$1"' sh "$AGENT_USER" || { echo "STOP: Docker is not as its maker signed it, or its install program failed. Reply on the Desk with its last line."; exit 1; }
+   /usr/bin/grep -qw -- "$AGENT_USER" /Library/LaunchDaemons/com.docker.socket.plist && ! /usr/bin/grep -qw -- "$OLD_USER" /Library/LaunchDaemons/com.docker.socket.plist || { echo "STOP: Docker is installed, but its helper file still names the old account, or does not name the agent account. Reply on the Desk with this line; the removal stops on it."; exit 1; }
    echo "PASS: Docker installed for the agent account"
    )
    ```

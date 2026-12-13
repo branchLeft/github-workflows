@@ -19,6 +19,7 @@ from __future__ import annotations
 import hashlib
 import os
 import re
+import shlex
 import sys
 import time
 from collections.abc import Callable
@@ -93,6 +94,11 @@ T_RULE_NOT_MOVED = ("STOP: the sudo rule was not moved and the old rule is in pl
                     "reply on the Desk.")
 T_KEY_MISSING_N1 = "STOP: a key is missing or is not a plain file. Nothing was copied."
 T_KEY_COPY = "STOP: a key could not be copied. Nothing else was copied."
+T_PLIST = ("STOP: Docker is installed, but its helper file still names the old account, or does not name the "
+           "agent account. Reply on the Desk with this line; the removal stops on it.")
+PLIST_PATH = "/Library/LaunchDaemons/com.docker.socket.plist"  # the card's path, as the block names it
+PLIST_STAND = "/private/tmp/rehearsal-plist/com.docker.socket.plist"  # a made-up file for the rehearsal
+PLIST_PASS = Spec((rc0(), lacks(r"^STOP: ")), ("admin",), None, 180.0)
 
 SYSADMIN_STANDIN = """#!/bin/sh
 # Rehearsal stand-in for the Secure Token reading, which the runner cannot give.
@@ -277,6 +283,40 @@ def fileinfo_standin(r: Runner) -> None:
     r.machine.sh("the image's Google Chrome carries a com.apple.FinderInfo attribute (control set-up)",
                  "sudo xattr -wx com.apple.FinderInfo " + "00" * 32 + " '/Applications/Google Chrome.app' && "
                  "xattr -l '/Applications/Google Chrome.app' | grep -c FinderInfo")
+
+
+def plist_text(r: Runner) -> str:
+    """The Docker block's names line and its helper-file line, by themselves, with the made-up file's path."""
+    lines = r.fixture.blocks["N1.3"].text.split("\n")
+    pre = next(ln for ln in lines if "read_names_file() {" in ln)
+    check = next(ln for ln in lines if PLIST_PATH in ln).replace(PLIST_PATH, PLIST_STAND)
+    return "(\n" + pre + "\n" + check + "\n)\n"
+
+
+def plist_controls(r: Runner) -> None:
+    """Card N1 step 3's helper-file line, rehearsed by itself on four made-up files: both names, only the old
+    account's name, only the agent's name, and no file. Only the agent's name passes; the others stop."""
+    text = plist_text(r)
+    cases = [
+        ("both names", [r.ctx.present, r.ctx.agent], exact_stop(T_PLIST)),
+        ("only the old account's name", [r.ctx.present], exact_stop(T_PLIST)),
+        ("only the agent account's name", [r.ctx.agent], PLIST_PASS),
+        ("no helper file", None, exact_stop(T_PLIST)),
+    ]
+    for name, names, spec in cases:
+        if names is None:
+            r.machine.sh("the made-up helper file: none (control set-up)", f"sudo rm -rf {shlex.quote(os.path.dirname(PLIST_STAND))}")
+        else:
+            body = "".join(f"<string>{n}</string>\n" for n in names)
+            r.machine.sh(f"the made-up helper file: {name} (control set-up)",
+                         f"sudo mkdir -p {os.path.dirname(PLIST_STAND)} && "
+                         f"sudo /bin/sh -c 'printf \"%s\" \"$1\" > {PLIST_STAND}' sh {shlex.quote(body)}")
+        try:
+            r.block("N1.3", "admin", label=f"N1.3 (the helper file line: {name})", primary=False,
+                    text=text, spec=spec)
+        finally:
+            r.machine.sh("the made-up helper file removed (control tear-down)",
+                         f"sudo rm -rf {os.path.dirname(PLIST_STAND)}", check=False)
 
 
 def key_controls(r: Runner) -> None:
@@ -720,6 +760,7 @@ def run_section(runner: Runner, name: str) -> None:
         r.block("N1.2", "admin", label="N1.2 (an app with a Finder information attribute)")
         key_controls(r)
         r.block("N1.2", "admin", label="N1.2 (the second run)", primary=False)
+        plist_controls(r)
         not_rehearsable(r, "N1.3")
     elif name == "agent":
         r.block("N1.5", "agent")
