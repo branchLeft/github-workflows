@@ -1,0 +1,114 @@
+name: DO NOT MERGE macOS account move v7 cutover rehearsal
+
+# Throwaway rehearsal of the cutover cards (N1, N2, N3) of the account move, version 7, on a
+# one-use GitHub-hosted macOS VM. It runs only the blocks of tools/account_rehearsal/cards/
+# v7-cutover.md, extracted by tools/account_rehearsal/extract_blocks.py, against stand-in accounts
+# and files, and fails if a block does not print what its card's "Good" text says. It does not
+# start the version 6 rehearsal, runs only for the pull request from its own branch, reads no
+# secret, and uses only invented account names and random throwaway passwords made at run time.
+# The pull request that carries it is never merged and is closed when the rehearsal is done.
+
+on:
+  pull_request:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  rehearse:
+    if: ${{ github.head_ref == 'agent/4874-v7-cutover' }}
+    # The owner's Mac is macOS 14.3.1. The hosted macos-14 image is not available to this
+    # organisation, so this is the next major, the oldest on offer.
+    runs-on: macos-15
+    timeout-minutes: 240
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: The runner (facts only)
+        run: |
+          sw_vers
+          uname -m
+          python3 --version
+          python3 -c 'import sys; assert sys.version_info >= (3, 12), sys.version'
+
+      - name: Cut the command blocks out of the committed v7 card file
+        run: |
+          shasum -a 256 tools/account_rehearsal/cards/v7-cutover.md
+          python3 -B tools/account_rehearsal/extract_blocks.py \
+            tools/account_rehearsal/cards/v7-cutover.md \
+            tools/account_rehearsal/map.json - "$RUNNER_TEMP/v7-cards.json"
+          echo "FIXTURE=$RUNNER_TEMP/v7-cards.json" >> "$GITHUB_ENV"
+
+      - name: Static checks (guards, zsh syntax, wording, programs) and the selftest
+        run: python3 -B tools/account_rehearsal/v7_check.py "$FIXTURE"
+
+      - name: "Stand-ins: accounts, apps, drop folder, processes"
+        id: setup
+        timeout-minutes: 40
+        run: python3 -B tools/account_rehearsal/v7_rehearse.py section "$FIXTURE" setup
+
+      - name: "N1: names, the keys and the drop folder, the agent account's first checks"
+        id: names
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        timeout-minutes: 30
+        run: python3 -B tools/account_rehearsal/v7_rehearse.py section "$FIXTURE" names
+
+      - name: "N1: the keys and the copies"
+        id: keys
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        timeout-minutes: 20
+        run: python3 -B tools/account_rehearsal/v7_rehearse.py section "$FIXTURE" keys
+
+      - name: "N1: the agent account's first checks"
+        id: agent
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        timeout-minutes: 20
+        run: python3 -B tools/account_rehearsal/v7_rehearse.py section "$FIXTURE" agent
+
+      - name: "N2: register the runner (stand-in virtual machine)"
+        id: register
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        timeout-minutes: 30
+        run: python3 -B tools/account_rehearsal/v7_rehearse.py section "$FIXTURE" register
+
+      - name: "N3: the checks that change nothing"
+        id: checks
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        timeout-minutes: 20
+        run: python3 -B tools/account_rehearsal/v7_rehearse.py section "$FIXTURE" checks
+
+      - name: "N3: the wrapper's rule moves, and goes back"
+        id: moves
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        timeout-minutes: 20
+        run: python3 -B tools/account_rehearsal/v7_rehearse.py section "$FIXTURE" moves
+
+      - name: "N3: stop the old account's programs"
+        id: stop
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        timeout-minutes: 20
+        run: python3 -B tools/account_rehearsal/v7_rehearse.py section "$FIXTURE" stop
+
+      - name: "N3: the proofs (not yet rehearsable) and the result refusing without them"
+        id: proof
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        timeout-minutes: 20
+        run: python3 -B tools/account_rehearsal/v7_rehearse.py section "$FIXTURE" proof
+
+      - name: "The go-backs of N1 and N2"
+        id: gobacks
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        timeout-minutes: 15
+        run: python3 -B tools/account_rehearsal/v7_rehearse.py section "$FIXTURE" gobacks
+
+      - name: "Result of every card step"
+        if: ${{ !cancelled() }}
+        timeout-minutes: 5
+        run: python3 -B tools/account_rehearsal/v7_rehearse.py summary "$FIXTURE"

@@ -17,7 +17,7 @@ import sys
 from dataclasses import dataclass, field
 from pathlib import Path
 
-CARD_RX = re.compile(r"^## Card (\d+a?):")
+CARD_RX = re.compile(r"^## Card (N?\d+a?):")
 STEP_RX = re.compile(r"^(\d+)\. (.*)$")
 FENCE_RX = re.compile(r"^(\s*)```")
 TAG_RX = re.compile(r"^\[([^\]]+)\]")

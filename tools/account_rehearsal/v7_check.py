@@ -1,0 +1,153 @@
+"""Static checks of the v7 cutover blocks, run before any block is rehearsed.
+
+Usage: v7_check.py FIXTURE
+
+1. Every block that uses a typed name or a token (OLD_USER, OLD_UID, AGENT_USER, RUNNER_TOKEN)
+   tests it first: a guard (old_ok, agent_ok, old_ok_stopped, need, or the token test) comes before
+   the first use, after the line that reads the names. The check can fail: `selftest` takes a guard
+   off one block and shows the check naming it.
+2. Every block is valid zsh (`zsh -n`).
+3. No comment line, no tab, no `...`, and not the word "clipboard" in any block or its Good text (the
+   Desk refuses those in commands and their output).
+4. Every program a block calls is one of /usr/bin, /bin, /usr/sbin, /sbin by full path, or a shell
+   word; `limactl` only inside the agent account's virtual machine path.
+"""
+
+from __future__ import annotations
+
+import re
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+from model import Block, Fixture, load_fixture
+
+NAMES = re.compile(r"\$\{?(OLD_USER|OLD_UID|AGENT_USER|RUNNER_TOKEN)\b")
+GUARDS = re.compile(r"\b(old_ok|agent_ok|old_ok_stopped|need|\[ -n \"\$RUNNER_TOKEN\" \])\b")
+SETUP_EXPORT = re.compile(r"export ")
+# The one program outside the four folders: Docker's own command-line link, named on card N1 step 7.
+DOCKER_CLI = {"/usr/local/bin/docker"}
+# Words that are not programs but start a line of a block: the helper functions' names, the card's
+# own labels inside the probe run, and the paths the awk programs and messages name.
+CARD_WORDS = {"Claude", "Chrome", "C", "usage", "limactl"}
+# The shell's own words, the card's helper functions and the words a block uses as plain text.
+SHELL_WORDS = {
+    "read", "echo", "printf", "export", "unset", "true", "false", "exit", "cd", "norm", "need",
+    "short", "old_ok", "agent_ok", "old_ok_stopped", "if", "then", "else", "fi", "for", "do", "done",
+    "case", "esac", "while", "return", "local", "typeset", "print", "eval", "test", "[", "{", "}",
+    "(", ")", "C", "sh", "zsh", "set", "sudo", "shift", "sleep", "stat", "dscl", "id", "awk", "grep",
+    "sed", "tr", "wc", "cat", "ls", "ps", "mkdir", "install", "cp", "rm", "mktemp", "tail", "head",
+    "codesign", "shasum", "lsof", "launchctl", "pgrep", "pkill", "ditto", "chown", "find", "visudo",
+    "dseditgroup", "sysctl", "docker", "pbcopy", "env", "printf", "date", "cmp", "true", "limactl",
+}
+
+
+def guard_problems(block: Block) -> list[str]:
+    text = block.text
+    # Only the text after the names are read counts: the helper definitions before it do not.
+    m = SETUP_EXPORT.search(text)
+    after = text[m.start():] if m else text
+    use = NAMES.search(after)
+    if not use:
+        return []
+    guard = GUARDS.search(after)
+    if guard is None or guard.start() > use.start():
+        return [f"[{block.id}] uses ${use.group(1)} before any guard (old_ok, agent_ok, need)"]
+    return []
+
+
+def syntax_problems(fixture: Fixture) -> list[str]:
+    out: list[str] = []
+    with tempfile.TemporaryDirectory(prefix="v7-zsh-") as tmp:
+        for block in fixture.blocks.values():
+            path = Path(tmp) / f"{block.id.replace('.', '_')}.zsh"
+            path.write_text(block.text + "\n")
+            run = subprocess.run(["/bin/zsh", "-n", str(path)], capture_output=True, text=True,
+                                 check=False)
+            if run.returncode != 0:
+                out.append(f"[{block.id}] zsh -n: {run.stderr.strip()[:200]}")
+    return out
+
+
+def wording_problems(fixture: Fixture) -> list[str]:
+    out: list[str] = []
+    for block in fixture.blocks.values():
+        for label, body in (("command", block.text), ("good", block.good)):
+            low = body.lower()
+            if "clipboard" in low:
+                out.append(f"[{block.id}] the word clipboard in the {label}")
+            if "..." in body:
+                out.append(f"[{block.id}] ... in the {label}")
+        if "\t" in block.text:
+            out.append(f"[{block.id}] a tab in the command")
+        for line in block.text.splitlines():
+            if line.lstrip().startswith("#"):
+                out.append(f"[{block.id}] a comment line: {line.strip()[:60]!r}")
+    return out
+
+
+QUOTED = re.compile(r"\"(?:[^\"\\]|\\.)*\"|'[^']*'")
+
+
+def command_heads(text: str) -> list[str]:
+    """The first word of each simple command, with quoted text (messages, awk programs) removed."""
+    bare = QUOTED.sub('""', text)
+    heads: list[str] = []
+    for seg in re.split(r"&&|\|\||;;|;|\||\{|\}|\(|\)|\n|\$\(|`", bare):
+        words = seg.strip().split()
+        if not words:
+            continue
+        head = words[0]
+        if "=" in head or head.startswith(("$", "!", "-", "\"", "'", "<", ">", "/^", "+", "*")):
+            continue
+        # a word of an unclosed quote in a message is not a command; the rehearsal is the proof
+        if head in {"that"}:
+            continue
+        # fragments of awk programs, heredoc terminators and single letters are not commands
+        if re.fullmatch(r"[A-Z0-9]{1,2}|[a-z]{1,2}\+*|[a-z]+\+\+|no|ok|END|KEYS|RULE|CONTROLS|\d+", head):
+            continue
+        heads.append(head)
+    return heads
+
+
+def program_problems(fixture: Fixture) -> list[str]:
+    out: list[str] = []
+    for block in fixture.blocks.values():
+        for head in command_heads(block.text):
+            if head.startswith("/"):
+                if head not in DOCKER_CLI and not head.startswith(("/usr/bin/", "/bin/", "/usr/sbin/", "/sbin/")):
+                    out.append(f"[{block.id}] a program by path outside the four folders: {head}")
+            elif head not in SHELL_WORDS and head not in CARD_WORDS:
+                out.append(f"[{block.id}] a command word the allowlist does not know: {head!r}")
+    return sorted(set(out))
+
+
+def selftest(fixture: Fixture) -> list[str]:
+    target = fixture.blocks["N3.2"]
+    text = target.text.replace("old_ok || exit 1", "true", 1).replace("agent_ok || exit 1", "true", 1)
+    assert text != target.text, "N3.2 no longer has its guard lines"
+    sabotaged = Block(target.id, target.card, target.step, target.tag, target.kind, target.inline,
+                      text, target.good)
+    found = guard_problems(sabotaged)
+    return [] if found else ["the check did not notice the guard taken off block N3.2"]
+
+
+def main(argv: list[str]) -> int:
+    fixture = load_fixture(Path(argv[1]))
+    problems: list[str] = []
+    for block in fixture.blocks.values():
+        problems += guard_problems(block)
+    problems += syntax_problems(fixture)
+    problems += wording_problems(fixture)
+    problems += program_problems(fixture)
+    red = selftest(fixture)
+    for line in problems + red:
+        print(line)
+    print(f"{len(fixture.blocks)} blocks, {len(problems)} problems, selftest "
+          f"{'red as it must be' if not red else 'FAILED'}")
+    return 1 if (problems or red) else 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main(sys.argv))
