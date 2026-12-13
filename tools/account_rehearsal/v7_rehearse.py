@@ -131,6 +131,34 @@ def still_there(r: Runner, label: str) -> None:
            "after a refusal the old account is still there: nothing was deleted")
 
 
+def lock(m: Machine) -> None:
+    """The lock as the cutover makes it, in the proven order (probe results, macOS 15.8.3)."""
+    m.sh("lock the old account: out of administration, no shell, no password sign-in, no cron table, no at tab",
+         f"sudo /usr/sbin/dseditgroup -o edit -d {OLD} -t user admin && "
+         f"sudo /usr/bin/dscl . -create /Users/{OLD} UserShell /usr/bin/false && "
+         f"sudo /usr/bin/pwpolicy -u {OLD} -disableuser && "
+         f"{{ sudo /usr/bin/crontab -u {OLD} -r 2>/dev/null || true; }} && "
+         f"sudo /bin/rm -f /var/at/tabs/{OLD}")
+
+
+def lock_cases(r: Runner) -> None:
+    """The lock refuses password sign-in; the way back (three commands) undoes it, tested as a case."""
+    m = r.machine
+    _, out = m.sh("is the old account disabled for password sign-in",
+                  f"pwpolicy -u {OLD} -getpolicy 2>&1", check=False)
+    r.side("lock.disabled", "R2", "disabled" in out, "the lock: password sign-in is refused")
+    m.sh("the way back: a shell, enabled, administrator again",
+         f"sudo /usr/bin/dscl . -create /Users/{OLD} UserShell /bin/zsh && "
+         f"sudo /usr/bin/pwpolicy -u {OLD} -enableuser && "
+         f"sudo /usr/sbin/dseditgroup -o edit -a {OLD} -t user admin")
+    _, back = m.sh("after the way back", f"pwpolicy -u {OLD} -getpolicy 2>&1; "
+                   f"id -Gn {OLD}; dscl . -read /Users/{OLD} UserShell", check=False)
+    r.side("way-back.enabled", "R2", "disabled" not in back, "the way back: password sign-in works again")
+    r.side("way-back.admin", "R2", "admin" in back, "the way back: the account is an administrator again")
+    r.side("way-back.shell", "R2", "/bin/zsh" in back, "the way back: the account has a shell again")
+    lock(m)
+
+
 def setup(r: Runner) -> str:
     """Make the stand-in accounts, the homes and the root-owned files. Returns the old number."""
     c, m = r.ctx, r.machine
@@ -153,9 +181,7 @@ def setup(r: Runner) -> str:
     # restarted since (boot). The delete must pass on this later restart.
     write_root_file(m, "the cutover result, as the cutover writes it", CUTOVER,
                     f"PASS cutover stopped={boot - 3600} boot={boot - 7200} probes=29\n")
-    m.sh("lock the old account the way the cutover does: no shell, not an administrator",
-         f"sudo /usr/bin/dscl . -create /Users/{OLD} UserShell /usr/bin/false && "
-         f"sudo /usr/sbin/dseditgroup -o edit -d {OLD} -t user admin")
+    lock(m)
     c.values.update({"KEYNAME": "rehearsal-key", "BADDASH": "-rehearsal",
                      "BADSPACE": "rehearsal key", "BLANK": " ", "CONFIRM": OLD,
                      "WRONGNAME": "rehearsal-oldx", "DASHNAME": "-" + OLD,
@@ -344,6 +370,24 @@ def delete_rows(r: Runner) -> None:
     finally:
         m.sh("take the old account out of administration again",
              f"sudo /usr/sbin/dseditgroup -o edit -d {OLD} -t user admin", check=False)
+    # A cron table put back, and an at job: both are STOP lines that name them.
+    m.sh("put a cron table back for the old account, as an administrator would",
+         f"echo '* * * * * /usr/bin/true' > /private/tmp/rehearsal-cron.txt && "
+         f"sudo /usr/bin/crontab -u {OLD} /private/tmp/rehearsal-cron.txt")
+    try:
+        r.block("R2.3", spec=refuse("has a cron table", typed="CONFIRM"),
+                label="R2.3 the old account has a cron table")
+        still_there(r, "cron")
+    finally:
+        m.sh("clear the cron table again", f"sudo /usr/bin/crontab -u {OLD} -r", check=False)
+    m.sh("make an at job, as an administrator", "echo true | sudo /usr/bin/at now + 1 hour")
+    try:
+        r.block("R2.3", spec=refuse("has an at job or an at tab", typed="CONFIRM"),
+                label="R2.3 the old account has an at job")
+        still_there(r, "at")
+    finally:
+        m.sh("remove the at jobs", "for j in $(sudo /usr/bin/atq | /usr/bin/awk '{print $1}'); "
+             "do sudo /usr/bin/atrm \"$j\"; done; sudo /bin/rm -f /var/at/tabs/" + OLD, check=False)
     # The delete needs a secure token on the new admin account. Without one on this runner, the
     # block must stop on that guard, and the good delete is recorded as not rehearsable.
     if r.ctx.values.get("TOKEN") != "yes":
@@ -435,6 +479,7 @@ def rehearse(fixture_path: Path) -> int:
         runner.record(ident, ident.split(".")[0], "NOT REHEARSABLE", "-", reason)
     try:
         setup(runner)
+        lock_cases(runner)
         key_rows(runner)
         copy_rows(runner)
         hand_rows(runner)
