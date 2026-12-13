@@ -1,5 +1,17 @@
 # Changelog
 
+## v1.8.0
+
+### Minor
+
+- check-apply-gate accepts `!failure() && !cancelled()` in an apply's `if:` beside `needs.<plan>.result == 'success'` with the plan in `needs`; an `if:` that names any status function is then read strictly (every `&&` operand one of a short list of exact shapes), which also refuses an upper-case status function and a negated `success()` that passed before.
+- pr-hygiene.yml drops the `reviewer-approval` required check (its `pr-hygiene / reviewer-approval` context is no longer produced; CODEOWNERS already covers the review), and its inputs `agent-bot-id`, `reviewer-bot-id` and `dependabot-requires-reviewer` go with it. A caller that still passes one of those three inputs must delete that line. `names-issue`, `owner-decision-label` and `no-inline-markers` are unchanged.
+- ansible-gated-apply.yml takes an optional ssh_push_delivery secret and push-delivery-name input: the apply job sends the value to each pushed host on standard input, in front of the bundle.
+
+### Patch
+
+- `attest-npm-tarball` accepts ghost-platform's `ring-controller-bundle.yml`, which it refused for want of an identity row.
+
 ## v1.7.0
 
 ### Minor
