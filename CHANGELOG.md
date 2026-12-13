@@ -1,5 +1,13 @@
 # Changelog
 
+## v1.9.0
+
+### Minor
+
+- A host that would change now gets log lines naming its changed tasks, each by role and the name and file:line in the caller's own source (ssh-check-hosts, new roles-dir input, default ansible/roles); a rendered name, loop item or diff line is never printed, and any trouble prints the count only. Verdicts, exit codes and the summary are unchanged; ansible-gated-apply.yml and ansible-drift-check.yml gain it through the pin.
+- The ledger reads a deploy workflow's runs when they change, so an approval given days after the run was created is read. When the owner id is named, an owner's own merge, or a push whose commits are all verified, is a note rather than an exception, and the summary's first line counts those notes. A private repository on a free plan without branch rules is a note, and the same answer anywhere else is unreadable. The run lookback defaults to the window when that is longer, and a runs listing that GitHub counts longer than it returns is unreadable.
+- ansible-gated-apply.yml, ansible-gated-step.yml and the ssh-check-hosts action (so the plan and ansible-drift-check.yml) now accept a host's reply line with an optional last field ` health=green|red|known-red count=N`: without it every verdict, exit status, output and summary is unchanged; green and known-red are applied, red is a new verdict "applied and unhealthy" that ends the host's job and the step with exit status 12, stops the waves after it and is never named settled, and any other form of the field, or the field on a check reply, is refused as a malformed reply is. Only the word and the count are ever printed. A well-formed reply that says red stops every later wave whatever its exit status and verdict; one the call refuses keeps the status of its refusal and the host is never named settled.
+
 ## v1.8.0
 
 ### Minor
