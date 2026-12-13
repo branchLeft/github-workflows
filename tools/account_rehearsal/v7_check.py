@@ -40,7 +40,7 @@ SHELL_WORDS = {
     "sed", "tr", "wc", "cat", "ls", "ps", "mkdir", "install", "cp", "rm", "mktemp", "tail", "head",
     "codesign", "shasum", "lsof", "launchctl", "pgrep", "pkill", "ditto", "chown", "find", "visudo",
     "dseditgroup", "sysctl", "docker", "pbcopy", "env", "printf", "date", "cmp", "true", "limactl",
-    "read_names_file", "REFUSED", "REACHED",
+    "read_names_file", "REFUSED", "REACHED", "comm", "sort", "pwpolicy", "crontab", "pkill", "launchctl",
 }
 
 
@@ -132,7 +132,21 @@ def selftest(fixture: Fixture) -> list[str]:
     sabotaged = Block(target.id, target.card, target.step, target.tag, target.kind, target.inline,
                       text, target.good)
     found = guard_problems(sabotaged)
+    unwrapped = Block(target.id, target.card, target.step, target.tag, target.kind, target.inline,
+                      target.text.replace("(\n", "", 1), target.good)
+    if not subshell_problems(Fixture(blocks={target.id: unwrapped}, **{k: v for k, v in vars(fixture).items() if k != "blocks"})):
+        return ["the check did not notice N3.2 with its subshell taken off"] + ([] if found else ["the check did not notice the guard taken off block N3.2"])
     return [] if found else ["the check did not notice the guard taken off block N3.2"]
+
+
+def subshell_problems(fixture: Fixture) -> list[str]:
+    """Every block runs in a subshell, so an exit in it closes only that subshell, never the owner's window."""
+    out: list[str] = []
+    for block in fixture.blocks.values():
+        lines = [ln.strip() for ln in block.text.splitlines() if ln.strip()]
+        if not lines or lines[0] != "(" or lines[-1] != ")":
+            out.append(f"[{block.id}] a block that is not a subshell: it must start with ( and end with )")
+    return out
 
 
 def main(argv: list[str]) -> int:
@@ -143,6 +157,7 @@ def main(argv: list[str]) -> int:
     problems += syntax_problems(fixture)
     problems += wording_problems(fixture)
     problems += program_problems(fixture)
+    problems += subshell_problems(fixture)
     red = selftest(fixture)
     for line in problems + red:
         print(line)

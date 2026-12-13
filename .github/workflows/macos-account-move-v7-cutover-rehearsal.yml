@@ -78,23 +78,11 @@ jobs:
         timeout-minutes: 30
         run: python3 -B tools/account_rehearsal/v7_rehearse.py section "$FIXTURE" register
 
-      - name: "N3: the checks that change nothing"
-        id: checks
+      - name: "N3: the cutover block, its controls and its go-back"
+        id: cutover
         if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
-        timeout-minutes: 20
-        run: python3 -B tools/account_rehearsal/v7_rehearse.py section "$FIXTURE" checks
-
-      - name: "N3: the wrapper's rule moves, and goes back"
-        id: moves
-        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
-        timeout-minutes: 20
-        run: python3 -B tools/account_rehearsal/v7_rehearse.py section "$FIXTURE" moves
-
-      - name: "N3: stop the old account's programs"
-        id: stop
-        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
-        timeout-minutes: 20
-        run: python3 -B tools/account_rehearsal/v7_rehearse.py section "$FIXTURE" stop
+        timeout-minutes: 30
+        run: python3 -B tools/account_rehearsal/v7_rehearse.py section "$FIXTURE" cutover
 
       - name: "N3: the proofs (not yet rehearsable) and the result refusing without them"
         id: proof
