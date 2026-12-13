@@ -161,11 +161,11 @@ What the blocks read from the cutover:
 **Why yours:** They are your provider accounts, and deleting is irreversible; a wrong key can cost money.
 **Before each one:** read its row in the agents' table (it is under "What the agents do before", below). Delete it only if the Verdict column says delete. If it says leave it, or there is no row: STOP for that one and reply on the card.
 
-1. [new admin account, Chrome] Hetzner Cloud Console: open the project, then Security, then API tokens. Delete the token or tokens that the table says only the old workstation used.
+1. [new admin account, Chrome] Hetzner Cloud Console: open the project, then Security, then API tokens. Delete only the token or tokens whose row says delete in the Verdict column.
    Good: they are gone from the list.
-2. [new admin account, Chrome] Object storage, in the Hetzner Console or the OVHcloud Control Panel: delete each key that the table says only the old workstation used.
+2. [new admin account, Chrome] Object storage, in the Hetzner Console or the OVHcloud Control Panel: delete only each key whose row says delete in the Verdict column.
    Good: gone from the list.
-3. [new admin account, Chrome] npmjs.com, Access Tokens: delete the publish token, only if the table says nothing else uses it.
+3. [new admin account, Chrome] npmjs.com, Access Tokens: delete the publish token, only if its row says delete in the Verdict column.
    Good: gone from the list.
 4. [new admin account, Chrome] Claude Console, the API keys page. Find the key the agents used for extra sessions. The table names its Proton Pass entry; if you do not know which key it is, STOP and reply on the card. Use its menu: disable it if the menu offers that, otherwise delete it. Leave every other key and the budget as they are.
    Good: the key is shown disabled, or it is gone from the list, and no other key changed.
