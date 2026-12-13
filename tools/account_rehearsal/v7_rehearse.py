@@ -108,6 +108,28 @@ def names_stops(runner: Runner, bid: str, label: str) -> None:
                r.machine.fingerprint() == before, "the machine's fingerprint is as it was")
 
 
+def same_window_names(r: Runner, names: str) -> None:
+    """The names step of N1 step 2, run first in this section's Terminal, as the card's one window."""
+    r.block("N1.2", "admin", typed=names, label="N1.2 (the names step, same window)", primary=False)
+
+
+def without_console(r: Runner, bid: str) -> str:
+    """The stand-in's console belongs to the runner's own login, not to the admin account. As v6 did
+    for its step 9.5, the rehearsed run takes that one guard line out; console_control runs it with
+    the guard in place, which must stop, so the guard itself is still rehearsed."""
+    text = r.fixture.blocks[bid].text
+    kept = [line for line in text.splitlines() if "/dev/console" not in line]
+    assert len(kept) == len(text.splitlines()) - 1, f"{bid} no longer has one console guard line"
+    return swapped("\n".join(kept), r.ctx)
+
+
+def console_control(r: Runner, bid: str, names: str, nothing: str) -> None:
+    stops = Spec((stopped(), has(r"^STOP: the screen in front belongs to another account")), ())
+    r.block(bid, "admin", typed=names, label=f"{bid} (control: the screen in front is another account's)",
+            primary=False, spec=stops)
+    print(f"[{bid}] control expects the console STOP ({nothing})", flush=True)
+
+
 def run_section(runner: Runner, name: str) -> None:
     r = runner
     names = f"{r.ctx.present}+{r.ctx.values['OLD_UID']}+{r.ctx.agent}"
@@ -119,6 +141,9 @@ def run_section(runner: Runner, name: str) -> None:
         r.block("N1.2", "admin", typed=names)
         r.block("N1.2", "admin", label="N1.2 (the second run)", primary=False, typed=names)
     elif name == "keys":
+        # The card runs N1 step 2 and then N1 step 3 in one Terminal window; a section is a new one.
+        r.block("N1.2", "admin", typed=names, label="N1.2 (the names step, same window)",
+                primary=False)
         r.block("N1.3", "admin")
         r.block("N1.3", "admin", label="N1.3 (the second run)", primary=False)
     elif name == "agent":
@@ -134,20 +159,25 @@ def run_section(runner: Runner, name: str) -> None:
         not_rehearsable(r, "N2.3")
     elif name == "checks":
         names_stops(r, "N3.2", "N3.2")
-        r.block("N3.2", "admin", typed=names)
+        console_control(r, "N3.2", names, "Nothing was changed")
+        r.block("N3.2", "admin", typed=names, text=without_console(r, "N3.2"))
     elif name == "moves":
         r.block("N3.3", "admin", typed=names)
+        same_window_names(r, names)
         r.block("N3.3.2", "admin", label="N3.3 go-back (swaps the names back)")
         r.block("N3.3", "admin", label="N3.3 (again after the go-back)", primary=False, typed=names)
     elif name == "stop":
-        r.block("N3.4", "admin", typed=names)
-        r.block("N3.4", "admin", label="N3.4 (the second run)", primary=False, typed=names)
+        console_control(r, "N3.4", names, "Nothing was ended")
+        r.block("N3.4", "admin", typed=names, text=without_console(r, "N3.4"))
+        r.block("N3.4", "admin", label="N3.4 (the second run)", primary=False, typed=names,
+                text=without_console(r, "N3.4"))
     elif name == "proof":
         for bid in ("N3.5", "N3.6", "N3.7", "N3.8", "N3.9", "N3.11"):
             not_rehearsable(r, bid)
         r.block("N3.10", "admin", label="N3.10 (refused: the proofs are not there)", spec=Spec(
-            (has(r"STOP: cutover-proof-a is not a PASS"),), ("admin",)))
+            (has(r"STOP: cutover-proof-a is not PASS"),), ("admin",)))
     elif name == "gobacks":
+        same_window_names(r, names)
         r.block("N1.gb", "admin")
         r.block("N2.gb", "admin")
     else:
