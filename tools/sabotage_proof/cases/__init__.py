@@ -20,6 +20,7 @@ from . import (
     log_line,
     pin,
     push,
+    read_health,
     release_trigger,
     rerun_and_gate,
     scan,
@@ -53,6 +54,7 @@ CASES: list[Case] = [
         hop_waves,
         release_trigger,
         changed_tasks,
+        read_health,
     )
     for case in module.CASES
 ]

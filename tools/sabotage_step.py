@@ -364,7 +364,9 @@ def build_cases() -> list[Case]:
             "W6 an answer with no step field is accepted",
             [
                 Edit(
-                    STEP, " step=([a-z][a-z0-9_]{0,31}|-)$'", "( step=)?([a-z][a-z0-9_]{0,31}|-)?$'"
+                    STEP,
+                    " step=([a-z][a-z0-9_]{0,31}|-)( health=(green|red|known-red) count=([0-9]{1,6}))?$'",
+                    "( step=)?([a-z][a-z0-9_]{0,31}|-)?( health=(green|red|known-red) count=([0-9]{1,6}))?$'",
                 ),
                 Edit(STEP, 'f_step="${BASH_REMATCH[6]}"', 'f_step="$STEP"'),
             ],

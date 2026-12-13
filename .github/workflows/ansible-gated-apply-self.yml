@@ -24,6 +24,9 @@ on:
       - .github/dependabot.yml
       - tools/test_ansible_gated_apply.py
       - tools/test_host_fanout.py
+      - tools/test_read_health.py
+      - .github/workflows/ansible-gated-step.yml
+      - tools/test_ansible_gated_step.py
       - tools/test_host_output_scan.py
       - tools/test_host_select.py
       - tools/test_ssh_task_record.py
@@ -45,6 +48,9 @@ on:
       - .github/dependabot.yml
       - tools/test_ansible_gated_apply.py
       - tools/test_host_fanout.py
+      - tools/test_read_health.py
+      - .github/workflows/ansible-gated-step.yml
+      - tools/test_ansible_gated_step.py
       - tools/test_host_output_scan.py
       - tools/test_host_select.py
       - tools/test_ssh_task_record.py
@@ -82,6 +88,9 @@ jobs:
 
       - name: Run the tests of the script that reports what each host's job did
         run: python3 -m unittest discover -s tools -p 'test_host_fanout.py' -v
+
+      - name: Run the tests of the optional health field on a host's reply line
+        run: python3 -m unittest discover -s tools -p 'test_read_health.py' -v
 
       - name: Run the tests of the script that scans a host's output
         run: python3 -m unittest discover -s tools -p 'test_host_output_scan.py' -v

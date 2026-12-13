@@ -590,6 +590,7 @@ same time"), the step records each host that failed and waits for the rest:
   changed nothing.` or `Host N: FAILED, <the reason the step prints>`. The same reason is
   an error line in the job log, and the closing error names every failed host by number.
 - The step still ends red when any host failed, so the `Ansible checks passed` job is red.
+- One exception to "a failure never stops the next wave": a host that applied and answered `health=red` (see "The health field of a reply line") stops the waves after its own.
 - A host that was not listed by the plan (its plan failed or was withheld) is never asked,
   whatever this input says. This input and `skip-failed-hosts` are independent.
 - Leave it `false` when a commit can depend on an order across hosts: a host after a
@@ -603,6 +604,38 @@ before approving.
 
 Named limits: without this input an apply that fails on one host still stops the hosts
 after it (the first failure ends the run, as before); the hosts before it were applied.
+
+#### The health field of a reply line
+
+A host's one summary line may end with one more field, after `floor=` when that is there:
+
+```text
+pull-trigger verdict=V exit=N reason=R mode=M commit=SHA playbook=P changed=C health=H count=K
+```
+
+`H` is `green`, `red` or `known-red`; `K` is a number of one to six digits. The same two fields end the
+`push-receiver` line and the `mode=step` line (after `step=`). Every reader accepts a line with the
+field and a line without it, so a host can start sending it without turning a delivery red. The readers
+are the apply job (a pulled and a pushed host), the `ssh-check-hosts` action (the plan, and so the drift
+check, which calls it), and `ansible-gated-step.yml`.
+
+- Without the field, every verdict, exit status, output and summary is what it was.
+- `green` and `known-red` are applied. The step summary line then reads `Host N: applied (health green,
+  count 0), then a second run that changed nothing.`
+- `red` is a new verdict, **applied and unhealthy**. It is read only after the verdict itself is one the
+  call accepts (a refusal or a failure is the failure it always was). The host's job ends with exit status
+  12, a status no other failure of the step has, and the log says `Host N, apply: applied and unhealthy
+  (health red, count K).` The host gets no second run, is never named in `applied_hosts` or
+  `settled_hosts` (so its release is never tagged settled), and the step ends with status 12. Without
+  `continue-past-failed-apply` the hosts after it are not asked; with it, the waves after the one it was in
+  are not started (the hosts of a wave not started are reported as failed, "not started", and are never
+  settled). A red on the second run is read the same way. Nothing else is done with it: no return, no page.
+- Any other form is refused as a malformed reply is: an unknown word, a repeated field, a field without its
+  count or with a count that is not 1 to 6 digits, text after it, or the field out of place. The log says
+  `the host did not answer with one summary line`.
+- Only the fixed words and the number are ever printed. The text the host sent is not.
+- A check-mode reply (the plan and the drift check) never carries the field. One that does is refused, and
+  the note says `the check answer carried a health field, which only an apply answer may carry`.
 
 #### Which runs reach a host
 
@@ -1046,6 +1079,7 @@ README changes, so does this list.
 | Plan row says the diff matched a secret pattern | A line of the diff looks like a credential (see "What the scan reads" for the shapes that do not count), or holds the check key | Fix the task with `no_log: true` and `diff: false` (ANS-16). The diff is withheld and the job fails. The log and the summary section "where the withheld output is" name the task each pattern fell under (see "Where a withheld host's bytes are"). |
 | Plan row says the diff is too large | More than 300 KB for a host or 900 KB in all | Split the change. The approver must be able to read the whole plan. The same section lists the 15 largest tasks by bytes. |
 | Apply job red, reason `rollback` | The host already ran a newer commit on main than the one approved. The failure message names the planned commit, and names the host's last applied commit when the host's one summary line carries the optional `floor=` field. Without that field the message says the floor is in the host's journal, because the host's stderr is withheld from the public log: read it there. | Nothing to do on a linear main: the newer commit includes this one's changes. With a merge commit the floor can be a mainline commit that does not contain a planned side-branch commit, so check before relying on that. If that newer apply failed, fix forward with a new commit, as for any red host. |
+| Apply job red, "applied and unhealthy", exit status 12 | A host applied and its reply said `health=red` | Nothing further is done by the workflow. The host is not settled and, with waves, the later waves were not started. Read the host's own journal. |
 | Apply job red, "second run" | The apply left something to change, so the role is not idempotent (ANS-11) | Fix the role. The host is already at the applied state. |
 | Apply job red on one host | Hosts after it were not touched; hosts before it were applied | Read the host's log, fix forward with a new commit. |
 | Gate job red, "expected skipped" | A plan or apply ran in a run that cannot reach a host | A defect in a caller's use of the workflow. |
@@ -2055,6 +2089,7 @@ exit status):
 | 30, 31, 40, or an answer that contradicts itself | `failed` | red | red |
 | 255, the SSH call failed | `unreachable` | red | red |
 | not one summary line for this commit | `no-answer` | red | red |
+| a check reply that carries the `health=` field | `no-answer` | red | red |
 | any of the above with a diff that matched a secret pattern or is too large | `withheld` | red | red |
 
 With `skip-failed-hosts` true, every row marked red in the Plan column is a failed host that is left out of

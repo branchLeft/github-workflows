@@ -346,6 +346,12 @@ jobs:
             echo "::error::$1"
             exit 1
           }
+          # A host that applied and then answered health=red. Its own exit status, 12, which no other
+          # failure of this step ends with.
+          unhealthy() {
+            echo "::error::$1"
+            exit 12
+          }
           destination_pattern='^[a-z_][a-z0-9_-]{0,31}@[A-Za-z0-9]([A-Za-z0-9.-]{0,251}[A-Za-z0-9])?$'
           timeout_re='^[1-9][0-9]{0,3}$'
           [[ "$HOST_TIMEOUT_MINUTES" =~ $timeout_re ]] || fail "host-timeout-minutes must be a whole number of minutes."
@@ -426,13 +432,13 @@ jobs:
             fi
             ssh_args+=(-F "$work/jump_config" -o "ProxyJump=$proxy")
           fi
-          re='^pull-trigger verdict=([a-z-]+) exit=([0-9]+) reason=([a-z-]+) mode=step commit=([0-9a-f]{40}) playbook=[A-Za-z0-9_./-]+ changed=([0-9]+|-) step=([a-z][a-z0-9_]{0,31}|-)$'
+          re='^pull-trigger verdict=([a-z-]+) exit=([0-9]+) reason=([a-z-]+) mode=step commit=([0-9a-f]{40}) playbook=[A-Za-z0-9_./-]+ changed=([0-9]+|-) step=([a-z][a-z0-9_]{0,31}|-)( health=(green|red|known-red) count=([0-9]{1,6}))?$'
           # Send one request and require the answer to be one line, for this
           # commit and this step, of an accepted kind. Arguments: a label, then
           # the accepted answers as "exit:verdict" words. The playbook output is
           # dropped: it is on the host, and the job log is public.
           ask() {
-            local label="$1" rc=0 out line accepted ok=1 matched=no f_verdict="" f_exit="" f_reason="" f_commit="" f_changed="" f_step=""
+            local label="$1" rc=0 out line accepted ok=1 matched=no f_verdict="" f_exit="" f_reason="" f_commit="" f_changed="" f_step="" f_health="" f_count=""
             shift
             out=$(timeout "${HOST_TIMEOUT_MINUTES}m" ssh "${ssh_args[@]}" -- "$dest" "$SHA $STEP $CONFIRM" < /dev/null 2> /dev/null) || rc=$?
             line=$(printf '%s\n' "$out" | tr -d '\r' | head -n 1)
@@ -447,6 +453,8 @@ jobs:
               f_commit="${BASH_REMATCH[4]}"
               f_changed="${BASH_REMATCH[5]}"
               f_step="${BASH_REMATCH[6]}"
+              f_health="${BASH_REMATCH[8]}"
+              f_count="${BASH_REMATCH[9]}"
             fi
             if [ "$matched" != yes ]; then
               fail "$label: the host did not answer with one step summary line (exit $rc)."
@@ -465,14 +473,26 @@ jobs:
             if [ "$ok" -ne 0 ] || [ "$f_changed" = - ] || { [ "$f_verdict" = unchanged ] && [ "$f_changed" != 0 ]; }; then
               fail "$label: verdict $f_verdict, reason $f_reason, exit $rc."
             fi
+            # The health field, when the host sent one, is read only after the verdict is one this call
+            # accepts. Green and known-red are applied; red is applied and unhealthy, with its own exit
+            # status. Nothing the host wrote is printed but the word and the number.
+            if [ "$f_health" = red ]; then
+              unhealthy "$label: applied and unhealthy (health red, count $f_count)."
+            fi
+            REPLY_HEALTH=""
+            if [ -n "$f_health" ]; then
+              REPLY_HEALTH=" Health: $f_health, count $f_count."
+            fi
             REPLY_VERDICT="$f_verdict"
             REPLY_CHANGED="$f_changed"
           }
           ask "The step" "10:applied" "0:unchanged"
           first="$REPLY_VERDICT"
           first_changed="$REPLY_CHANGED"
+          first_health="$REPLY_HEALTH"
           ask "The second run, which must change nothing" "0:unchanged"
-          printf 'Step %s at commit %s: %s with %s change(s), then a second run that changed nothing.\n' "$STEP" "$SHA" "$first" "$first_changed" | tee -a "$GITHUB_STEP_SUMMARY"
+          first_health="${first_health:-$REPLY_HEALTH}"
+          printf 'Step %s at commit %s: %s with %s change(s), then a second run that changed nothing.%s\n' "$STEP" "$SHA" "$first" "$first_changed" "$first_health" | tee -a "$GITHUB_STEP_SUMMARY"
 
   # The check a caller requires. It runs even when a needed job failed or was
   # skipped. A dispatch must have passed the guard and the send; any other event

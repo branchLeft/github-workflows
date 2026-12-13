@@ -8416,7 +8416,8 @@ class RunWorkflowStepsTests(unittest.TestCase):
 PUSH_PLAYBOOK = "ansible/playbooks/pushed.yml"
 PUSH_RE = (
     "^push-receiver verdict=([a-z-]+) exit=([0-9]+) reason=([a-z-]+) mode=(check|apply) "
-    "commit=([0-9a-f]{40}) playbook=[A-Za-z0-9_./-]+ changed=([0-9]+)( floor=[0-9a-f]{40})?$"
+    "commit=([0-9a-f]{40}) playbook=[A-Za-z0-9_./-]+ changed=([0-9]+)( floor=[0-9a-f]{40})?"
+    "( health=(green|red|known-red) count=([0-9]{1,6}))?$"
 )
 PLAYBOOK_RE = "^[A-Za-z0-9_][A-Za-z0-9_./-]*$"
 PUSH_STUB_DIR = REPO / ".github/fixtures/ansible-gated-apply/stub"
