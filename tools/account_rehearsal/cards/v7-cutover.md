@@ -1,6 +1,6 @@
 # Account move, part 2: the cutover (cards N1, N2, N3)
 
-Three cards, one afternoon for N2 and N3, and N1 any day before. Hands-on time for the three: about 32 minutes (N1 about 15, N2 about 5, N3 about 12). Waiting for the Mac, a restart or a login is not counted. Each card's Desk title is "Account move, part 2: N of 3", followed by its name.
+Three cards, one afternoon for N2 and N3, and N1 any day before. Hands-on time for the three: about 30 minutes (N1 about 13, N2 about 4 and a half, N3 about 12). Waiting for the Mac, a restart or a login is not counted. Each card's Desk title is "Account move, part 2: N of 3", followed by its name.
 
 **Words used on every card.** The *old account* is the macOS account the agents have used until now (an administrator; the present account). The *new admin account* is the one you work from. The *agent account* is the standard account Claude runs in, and it also runs the test runner's virtual machine. The *virtual machine* is the closed-off Linux computer inside the Mac where our checks run. A *bundle* is one repository's history copied into one file. The *cron table* is the list of jobs that start by themselves at set times. A *sudo rule* says which account may run which program as administrator. The *start-up screen* is the screen where the Mac asks which account to log in to after a restart.
 
@@ -250,7 +250,7 @@ Good: `N2 go-back done: service and mark removed; remove the registration on the
    /usr/bin/install -o root -g wheel -m 440 "$1" "$F.new" || { /bin/rm -f "$F.new"; exit 1; }
    if /usr/sbin/visudo -c -f "$F.new" >/dev/null && /bin/mv -f "$F.new" "$F" && /usr/sbin/visudo -c >/dev/null; then echo "rule moved to the agent account"; exit 0; fi
    /bin/rm -f "$F.new"
-   /bin/cp -p "$B" "$F.new" && /bin/mv -f "$F.new" "$F"
+   /bin/cp -p "$B" "$F.new" && /bin/mv -f "$F.new" "$F"; /bin/rm -f "$F.new"
    /usr/sbin/visudo -c >/dev/null
    exit 1
    RULE

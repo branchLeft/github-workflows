@@ -486,7 +486,7 @@ ${=G} init -q --bare -b main remotes/workspace.git
             "dscl . -list /Users UniqueID | sort; "
             "stat -f '%Su:%Sg %Sp %N' /Users/* /Users/Shared/* /Applications/*.app /opt/homebrew "
             "/Library/Frameworks/* 2>&1; "
-            "ls -lA /var/db/rehearsal-cards 2>&1 | awk '{print $1, $3, $4, $9}'; "
+            "ls -lA /var/db/rehearsal-cards 2>&1 | grep -v runbook-rule-before-cutover | awk '{print $1, $3, $4, $9}'; "
             "find /Applications/Ollama.app /Applications/Xcode.app/Contents -maxdepth 3 "
             "-exec stat -f '%Su:%Sg %Sp %N' {} + 2>&1; "
             f"ls -lA /Users/{p} /Users/{a}/Documents 2>&1 | awk '{{print $1, $3, $4, $9}}'")

@@ -275,7 +275,7 @@ def fileinfo_standin(r: Runner) -> None:
     """An app copy that carries a Finder information attribute, as the owner's copy may. The card's
     check must still pass it, because it no longer asks for strict verification."""
     r.machine.sh("the image's Google Chrome carries a com.apple.FinderInfo attribute (control set-up)",
-                 "sudo xattr -w com.apple.FinderInfo 0 '/Applications/Google Chrome.app' && "
+                 "sudo xattr -wx com.apple.FinderInfo " + "00" * 32 + " '/Applications/Google Chrome.app' && "
                  "xattr -l '/Applications/Google Chrome.app' | grep -c FinderInfo")
 
 
@@ -421,10 +421,11 @@ def finder_control(r: Runner) -> None:
 
 
 def mid_stop(r: Runner, pre: str) -> None:
-    """The sudo rule cannot be replaced (an immutable file), so the move stops after the saved copy was
-    taken. Pasted twice: the saved copy must still be the original rule; the owner's fix then lets it move."""
-    r.machine.sh("the sudo rule file made unchangeable (a stand-in for a move that fails part way)",
-                 f"sudo chflags uchg {RULE_FILE}")
+    """The rule cannot be moved in (the folder is immutable), so the move stops after the saved copy was
+    taken. The folder, not the rule file, is locked: a locked file would be copied with its flag by cp -p.
+    Pasted twice: the saved copy must still be the original rule; the owner's fix then lets it move."""
+    r.machine.sh("the sudoers folder made unchangeable (a stand-in for a move that fails part way)",
+                 "sudo chflags uchg /etc/sudoers.d")
     try:
         n32_stop(r, "N3.2 (control: the move stops part way, the first paste)", n32_text(r), T_RULE_NOT_MOVED)
         r.side("N3.2 (after the first paste): the rule is still the original", "N3",
@@ -435,8 +436,8 @@ def mid_stop(r: Runner, pre: str) -> None:
                == r.machine.sh("the saved copy's digest", f"sudo shasum -a 256 {RULE_BEFORE} | awk '{{print $1}}'",
                                show=False)[1].strip(), "the saved copy matches the rule before the cutover")
     finally:
-        r.machine.sh("the sudo rule file made changeable again (the owner's fix)",
-                     f"sudo chflags nouchg {RULE_FILE}", check=False)
+        r.machine.sh("the sudoers folder made changeable again (the owner's fix)",
+                     "sudo chflags nouchg /etc/sudoers.d", check=False)
 
 
 def cutover_section(r: Runner) -> None:
