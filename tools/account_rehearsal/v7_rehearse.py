@@ -42,7 +42,9 @@ MAKER_SWAPS = {
     "EQHXZ8M8AV": "CHROME_TEAM",
 }
 
-NAMES_FILE = "/var/db/branchleft-cards/accounts"
+# The rehearsal maps the card's /var/db/branchleft-cards to this folder (map.json), so the stand-in
+# commands name the mapped path too.
+NAMES_FILE = "/var/db/rehearsal-cards/accounts"
 STOPS = Spec((stopped(), has(r"^STOP: ")), ())
 
 
@@ -82,6 +84,14 @@ def standins(ctx: Ctx, machine: Machine) -> None:
                            "codesign -dv '/Applications/Google Chrome.app' 2>&1 | "
                            "sed -n 's/^TeamIdentifier=//p'", check=False)
     ctx.values["CHROME_TEAM"] = chrome.strip()
+    # The image's Chrome carries extended attributes, which codesign refuses ("resource fork,
+    # Finder information, or similar detritus"). A copy without them keeps the maker's signature.
+    machine.sh("Google Chrome on the image: a copy without extended attributes, same signature",
+               "sudo ditto --norsrc --noextattr --noqtn '/Applications/Google Chrome.app' "
+               "/private/tmp/chrome-clean.app && sudo rm -rf '/Applications/Google Chrome.app' && "
+               "sudo mv /private/tmp/chrome-clean.app '/Applications/Google Chrome.app' && "
+               "codesign --verify --deep --strict '/Applications/Google Chrome.app' && "
+               "echo 'Google Chrome copy verifies'")
     machine.sh("the drop folder as the agents stage it: mode 700, the non-secret set and digests",
                f"sudo install -d -m 700 /Users/Shared/branchleft-handover && "
                f"echo 'bundle stand-in' | sudo tee /Users/Shared/branchleft-handover/"
