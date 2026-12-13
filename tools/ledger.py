@@ -29,6 +29,7 @@ REPO_RE = re.compile(r"^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$")
 WORKFLOW_RE = re.compile(r"^[A-Za-z0-9._-]+\.ya?ml$")
 ENVIRONMENT_RE = re.compile(r"^[A-Za-z0-9._ -]{1,64}$")
 MAX_WINDOW_HOURS = 24 * 31
+MAX_RUN_LOOKBACK_HOURS = 24 * 90
 COUNTED = ("commits", "pull_requests", "deployments", "checks_not_required")
 
 
@@ -88,6 +89,15 @@ def parse_config(raw: Mapping[str, str]) -> Config:
         refuse("the window is not a number of hours")
     if not 0 < hours <= MAX_WINDOW_HOURS:
         refuse(f"the window must be more than 0 and at most {MAX_WINDOW_HOURS} hours")
+    try:
+        lookback = float(raw["run_lookback_hours"])
+    except ValueError:
+        refuse("the run lookback is not a number of hours")
+    if not hours <= lookback <= MAX_RUN_LOOKBACK_HOURS:
+        refuse(
+            "the run lookback must be at least the window and at most "
+            f"{MAX_RUN_LOOKBACK_HOURS} hours"
+        )
     if (
         not raw["reviewer_login"]
         or not raw["reviewer_id"].isdigit()
@@ -105,6 +115,7 @@ def parse_config(raw: Mapping[str, str]) -> Config:
         ids(raw["owner_ids"], "the owner ids"),
         repo_map(raw["deploy_workflows"], repos, "the deploy workflows", WORKFLOW_RE),
         repo_map(raw["gated_environments"], repos, "the gated environments", ENVIRONMENT_RE),
+        lookback,
     )
 
 
@@ -194,6 +205,7 @@ def build_parser() -> argparse.ArgumentParser:
         audit.add_argument(flag, required=True)
     for flag, default in (
         ("--window-hours", "26"),
+        ("--run-lookback-hours", "240"),
         ("--deploy-workflows", "{}"),
         ("--gated-environments", "{}"),
     ):

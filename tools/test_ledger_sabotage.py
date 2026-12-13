@@ -99,6 +99,18 @@ SABOTAGES = (
     ),
     S(
         READ,
+        "a run last updated before the window is not read again",
+        "if at_moment(found[i], \"updated_at\") >= f.since",
+        "if True",
+    ),
+    S(
+        READ,
+        "the run listing reaches back the lookback before the window",
+        "timedelta(hours=self._cfg.run_lookback_hours)",
+        "timedelta(hours=0)",
+    ),
+    S(
+        READ,
         "the window reaches the feed and the commit list",
         "self._since = now - timedelta(hours=cfg.window_hours)",
         "self._since = now - timedelta(hours=0)",

@@ -158,6 +158,7 @@ class Config:
     owner_ids: frozenset[int]
     deploy_workflows: dict[str, tuple[str, ...]] = field(default_factory=dict)
     gated_environments: dict[str, tuple[str, ...]] = field(default_factory=dict)
+    run_lookback_hours: float = 240.0
 
 
 @dataclass(frozen=True)

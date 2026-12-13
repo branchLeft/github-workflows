@@ -23,6 +23,7 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 from typing import ClassVar, cast
 from unittest import mock
+from urllib.parse import unquote
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
@@ -79,6 +80,7 @@ def cfg(
             "owner_ids": owner_ids,
             "deploy_workflows": deploy,
             "gated_environments": gated,
+            "run_lookback_hours": "240",
         }
     )
 
@@ -1179,6 +1181,7 @@ class Deployments(unittest.TestCase):
             "html_url": f"https://github.com/{REPO}/actions/runs/{run_id}",
             "head_sha": self.SHA,
             "created_at": "2026-12-07T08:00:00Z",
+            "updated_at": "2026-12-07T08:00:00Z",
             "triggering_actor": AGENT,
         }
 
@@ -1387,6 +1390,101 @@ class Deployments(unittest.TestCase):
         world = World()
         world.audit()
         self.assertFalse(any("actions" in path for _, path in world.api.calls))
+
+
+class RunsCreatedBeforeTheWindow(unittest.TestCase):
+    """A run held at its gate for days is read on the night it changes, not the night it was
+    created. GitHub filters the listing by `created`, so the fake does too."""
+
+    FILE = "deploy.yml"
+    SHA = "d" * 40
+    CREATED_FIVE_DAYS_BEFORE = "2026-12-01T10:00:00Z"
+
+    def config(self) -> Config:
+        return cfg(deploy=json.dumps({REPO: [self.FILE]}), gated=json.dumps({REPO: ["production"]}))
+
+    def run_of(self, created: str, updated: str, run_id: int = 10) -> Json:
+        return {
+            "id": run_id,
+            "html_url": f"https://github.com/{REPO}/actions/runs/{run_id}",
+            "head_sha": self.SHA,
+            "created_at": created,
+            "updated_at": updated,
+            "triggering_actor": AGENT,
+        }
+
+    def world(self, runs: Sequence[Json]) -> World:
+        world = World()
+        listing = CreatedFilter(list(runs))
+        listing.answers = world.api.answers
+        world.api = listing
+        listing.answers[f"/repos/{REPO}/compare/main...{self.SHA}"] = {"status": "behind"}
+        listing.answers[f"/repos/{REPO}/deployments"] = [{"id": 70, "environment": "production"}]
+        listing.answers[f"/repos/{REPO}/deployments/70/statuses"] = [
+            {"state": "in_progress", "log_url": f"https://github.com/{REPO}/actions/runs/10/job/1"}
+        ]
+        listing.answers[f"/repos/{REPO}/environments/production"] = {
+            "name": "production",
+            "protection_rules": [{"type": "required_reviewers"}],
+            "can_admins_bypass": True,
+        }
+        listing.answers[f"/repos/{REPO}/environments/production/deployment_protection_rules"] = {
+            "total_count": 0,
+            "custom_deployment_protection_rules": [],
+        }
+        return world
+
+    def approve(self, world: World, user: Json) -> None:
+        entry = {"user": user, "state": "approved", "environments": [{"name": "production"}]}
+        world.api.answers[f"/repos/{REPO}/actions/runs/10/approvals"] = [entry]
+
+    def test_a_run_created_before_the_window_and_approved_inside_it_by_a_stranger_is_reported(
+        self,
+    ) -> None:
+        world = self.world([self.run_of(self.CREATED_FIVE_DAYS_BEFORE, "2026-12-07T09:00:00Z")])
+        self.approve(world, STRANGER)
+        found = world.audit(self.config()).exceptions
+        self.assertEqual([e.kind for e in found], [Kind.DEPLOY])
+        self.assertEqual(found[0].who, "stranger")
+
+    def test_a_run_created_before_the_window_and_untouched_since_is_not_read_further(self) -> None:
+        world = self.world([self.run_of(self.CREATED_FIVE_DAYS_BEFORE, "2026-12-02T09:00:00Z")])
+        self.approve(world, STRANGER)
+        report = world.audit(self.config())
+        self.assertEqual(report.exceptions, [])
+        self.assertEqual(report.deployments, 0)
+        self.assertFalse(any("/actions/runs/10" in path for _, path in world.api.calls))
+
+    def test_a_run_created_inside_the_window_is_read_as_before(self) -> None:
+        world = self.world([self.run_of("2026-12-07T08:00:00Z", "2026-12-07T09:00:00Z")])
+        self.approve(world, STRANGER)
+        found = world.audit(self.config()).exceptions
+        self.assertEqual([e.kind for e in found], [Kind.DEPLOY])
+
+    def test_the_listing_asks_for_runs_created_the_lookback_before_the_window(self) -> None:
+        world = self.world([])
+        world.audit(self.config())
+        listed = [unquote(path) for _, path in world.api.calls if "/runs?" in path]
+        self.assertTrue(listed)
+        self.assertTrue(all("created=>=2026-11-26T10:00:00Z" in path for path in listed))
+
+
+class CreatedFilter(FakeApi):
+    """Answers the runs listing as GitHub does: only the runs created at or after the bound in
+    the `created` query. Every other path is answered as FakeApi answers it."""
+
+    def __init__(self, runs: list[Json]) -> None:
+        super().__init__()
+        self.runs = runs
+
+    def _answer(self, path: str) -> object:
+        if "/actions/workflows/" in path and "/runs?" in path:
+            self.calls.append(("GET", path))
+            bound = unquote(path.split("created=", 1)[1].split("&", 1)[0])
+            bound = bound.removeprefix(">=")
+            listed = [r for r in self.runs if str(r["created_at"]) >= bound]
+            return {"workflow_runs": listed}
+        return super()._answer(path)
 
 
 class GatedEnvironments(unittest.TestCase):
@@ -1714,6 +1812,7 @@ class Command(unittest.TestCase):
             "owner_ids": "",
             "deploy_workflows": "{}",
             "gated_environments": "{}",
+            "run_lookback_hours": "240",
         }
         bad = [
             ("repos", "not a repo name!"),
@@ -1721,6 +1820,9 @@ class Command(unittest.TestCase):
             ("window_hours", "0"),
             ("window_hours", "abc"),
             ("window_hours", "100000"),
+            ("run_lookback_hours", "abc"),
+            ("run_lookback_hours", "10"),
+            ("run_lookback_hours", "100000"),
             ("allowed_merger_ids", "x"),
             ("owner_ids", "1,x"),
             ("reviewer_id", "0"),

@@ -95,8 +95,8 @@ A night with ordinary, approved deployments is green. The ledger does not read a
 - **An exception made inside an actor's permissions.** A merge by an allowed account, with a qualifying approval, green checks and a pull request that should not have been written, is clean. The ledger checks the route, not the judgement.
 - **An approval that left no record.** An administrator bypass of an environment is not listed in the approvals; the ledger reports the deployment as unapproved and notes that administrators could bypass, but cannot tell a bypass from an approval it did not receive.
 - **Anything outside the window, and the feed's own limits.** The window is 26 hours by default so a nightly run overlaps the one before it. The feed is asked for the smallest period that holds the window, and a run that was skipped for longer than the window leaves a gap nobody reads.
-- **A deployment waiting for approval (`action_required`).** A run held at its gate has no deployment yet and is not judged; it is read on a later night once it has started.
-- **A re-run of an old run.** A re-run (attempt 2) of a run created before the window is outside the `created` filter, and it shares the first attempt's approval record. A deployment made that way is not seen.
+- **A deployment waiting for approval (`action_required`).** A run held at its gate has no deployment yet and is not judged. The run is listed while its `created` time is within `run-lookback-hours` of the window's start, and it is read on each night it was last updated inside the window: the night it is approved, starts, finishes or is re-run. A run held at its gate for longer than the lookback is not listed at all, so an approval given after that is missed.
+- **A re-run of an old run.** A re-run (attempt 2) of a run created before the lookback is outside the `created` filter, and it shares the first attempt's approval record. A deployment made that way is not seen.
 - **Whether a pull request's head is the code that was reviewed.** It checks the approval's commit against the final head, not the diff between them.
 - **Repositories it was not given, and repositories the token cannot read.** The second is reported as `unreadable`; the first is invisible.
 - **The audit log.** It answers 404 on this plan, so nothing here depends on it.
@@ -109,6 +109,7 @@ All have defaults, so a caller passes only what differs.
 | --- | --- | --- |
 | `repos` | the caller's repository | `owner/name`, separated by commas, spaces or new lines. |
 | `window-hours` | `26` | How far back to read. More than 0, at most 744. |
+| `run-lookback-hours` | `240` | How far before the window a deploy workflow's runs are listed by creation. At least `window-hours`, at most 2160. A run is read only if it was last updated inside the window. |
 | `allowed-mergers` | `branchleft-agent[bot]` | Logins that may merge, separated by commas. Compared without regard to case. |
 | `allowed-merger-ids` | the id of that bot | Numeric ids of the accounts in `allowed-mergers`. When set, a merger needs one of them. |
 | `reviewer-bot-login` | `branchleft-reviewer[bot]` | The bot whose approval the route requires. |

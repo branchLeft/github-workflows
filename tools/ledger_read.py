@@ -270,14 +270,21 @@ class Reader:
             )
 
     def _runs(self, f: Fetched, workflow: str) -> list[object]:
-        created = quote(">=" + stamp(f.since), safe="")
+        """The runs created a lookback before the window, last updated inside it. A run is
+        updated when it is approved, starts, finishes or is re-run, so each run is read on the
+        night it changed. A run last updated before the window was read on an earlier night."""
+        created = quote(">=" + stamp(f.since - timedelta(hours=self._cfg.run_lookback_hours)), safe="")
         found: dict[int, object] = {}
         # The runs of the default branch, and every manual dispatch: a dispatch can name any ref.
         for query in (f"branch={quote(f.branch, safe='')}", "event=workflow_dispatch"):
             tail = f"/actions/workflows/{workflow}/runs?{query}&created={created}&per_page=100"
             for run in self._pages(f, tail, "workflow_runs"):
                 found[at(run, "id", int)] = run
-        return [found[i] for i in sorted(found)]
+        return [
+            found[i]
+            for i in sorted(found)
+            if at_moment(found[i], "updated_at") >= f.since
+        ]
 
     def _deployed(self, f: Fetched, run: object) -> list[str]:
         """Environments this run's jobs started a deployment in: a deployment belongs to the run
