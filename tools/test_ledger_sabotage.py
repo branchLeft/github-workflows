@@ -117,6 +117,18 @@ SABOTAGES = (
         "if False:",
     ),
     S(
+        RULES,
+        "an owner act is noted only with the owner's numeric id, not a login alone",
+        "return bool(cfg.owner_ids) and identity_allowed(who, cfg.owners, cfg.owner_ids)",
+        "return bool(cfg.owner_ids) and who is not None and who.login.casefold() in cfg.owners",
+    ),
+    S(
+        RULES,
+        "an owner act with no owner ids configured is not noted",
+        "return bool(cfg.owner_ids) and identity_allowed(who, cfg.owners, cfg.owner_ids)",
+        "return identity_allowed(who, cfg.owners, cfg.owner_ids)",
+    ),
+    S(
         READ,
         "the no-rules answer is a note, not an unreadable record",
         "        except PlanHasNoRules:\n            return Required(None, False,",

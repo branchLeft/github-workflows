@@ -80,6 +80,12 @@ def merger_allowed(who: Actor | None, cfg: Config) -> bool:
     return mergers or identity_allowed(who, cfg.owners, cfg.owner_ids)
 
 
+def is_owner_act(who: Actor | None, cfg: Config) -> bool:
+    """An act of an owner, by login and numeric id. Without owner ids a login alone is not proof,
+    so nothing is the owner's own act then."""
+    return bool(cfg.owner_ids) and identity_allowed(who, cfg.owners, cfg.owner_ids)
+
+
 def is_reviewer_bot(who: Actor, cfg: Config) -> bool:
     return who.type == "Bot" and who.login == cfg.reviewer_login and who.id == cfg.reviewer_id
 
@@ -160,7 +166,14 @@ class Judge:
             verified = sum(1 for c in commits if maybe(c, "commit.verification.verified", bool))
             text += f" {len(shas)} commit(s): {', '.join(shas[:SHOWN])}{more}; authors {who_of('author')}; "
             text += f"committers {who_of('committer')}; {verified} of {len(shas)} verified."
-        self.record(Kind.NO_PR, text)
+        if is_owner_act(e.actor, self.cfg):
+            link = f"https://github.com/{f.repo}/commit/{e.after}"
+            self.report.notes.append(
+                f"{link} {name(e.actor)}: pushed by the owner with no pull request "
+                f"({short(e.before)}..{short(e.after)} on {f.branch})."
+            )
+        else:
+            self.record(Kind.NO_PR, text)
 
     def entry(self, e: Entry) -> None:
         """One feed entry. A merge's pull requests are noted for judging."""
@@ -235,7 +248,13 @@ class Judge:
             )
         if not has_approval(pd.reviews, head, merged, self.cfg):
             text = f"PR #{n} was merged at head {short(head)} with no approval by the reviewer or an owner at that head, given before the merge."
-            self.record(Kind.UNAPPROVED, text)
+            if is_owner_act(merger, self.cfg):
+                link = f"https://github.com/{self.repo}/pull/{n}"
+                self.report.notes.append(
+                    f"{link} {name(merger)}: merged by the owner without another approval."
+                )
+            else:
+                self.record(Kind.UNAPPROVED, text)
         if red:
             more = f" and {len(red) - SHOWN} more" if len(red) > SHOWN else ""
             shown = ", ".join(clean(r, 60) for r in red[:SHOWN])

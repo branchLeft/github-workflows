@@ -760,6 +760,48 @@ class NoRulesOnThePlan(unittest.TestCase):
         self.assertFalse(any("no merge rules" in n for n in report.notes))
 
 
+class OwnerActs(unittest.TestCase):
+    """An act of the owner, by login and numeric id, is the owner's own and is noted, not
+    reported. Without owner ids a login alone is not proof, so it stays an exception. A rewrite
+    of the branch stays an exception whoever made it."""
+
+    def test_an_owner_merge_without_approval_is_a_note_when_the_owner_id_matches(self) -> None:
+        world = World()
+        world.add_merged_pull(4, "a" * 40, "b" * 40, merged_by=OWNER, reviews=[])
+        report = world.audit(cfg(owner_ids="5"))
+        self.assertEqual(report.exceptions, [])
+        self.assertTrue(any("merged by the owner without another approval" in n for n in report.notes))
+
+    def test_an_owner_merge_with_the_wrong_owner_id_stays_an_exception(self) -> None:
+        world = World()
+        world.add_merged_pull(4, "a" * 40, "b" * 40, merged_by=OWNER, reviews=[])
+        found = kinds(world.audit(cfg(owner_ids="6")))
+        self.assertIn(Kind.UNAPPROVED, found)
+        self.assertIn(Kind.MERGER, found)
+
+    def test_an_owner_merge_with_no_owner_ids_stays_an_exception(self) -> None:
+        world = World()
+        world.add_merged_pull(4, "a" * 40, "b" * 40, merged_by=OWNER, reviews=[])
+        self.assertEqual(kinds(world.audit(cfg(owner_ids=""))), [Kind.UNAPPROVED])
+
+    def test_an_owner_push_with_no_pull_request_is_a_note_when_the_owner_id_matches(self) -> None:
+        world = World()
+        world.add_direct_commit("c" * 40, actor=OWNER)
+        report = world.audit(cfg(owner_ids="5"))
+        self.assertEqual(report.exceptions, [])
+        self.assertTrue(any("pushed by the owner with no pull request" in n for n in report.notes))
+
+    def test_an_owner_push_with_the_wrong_owner_id_stays_a_record(self) -> None:
+        world = World()
+        world.add_direct_commit("c" * 40, actor=OWNER)
+        self.assertEqual(kinds(world.audit(cfg(owner_ids="6"))), [Kind.NO_PR])
+
+    def test_an_owner_force_push_is_still_an_exception(self) -> None:
+        world = World()
+        world.add_activity("force_push", "c" * 40, actor=OWNER)
+        self.assertEqual(kinds(world.audit(cfg(owner_ids="5"))), [Kind.REWRITTEN])
+
+
 class UnexpectedMerger(unittest.TestCase):
     def kinds_for(self, merged_by: Json | None, config: Config | None = None) -> list[str]:
         world = World()
