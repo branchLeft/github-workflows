@@ -35,7 +35,12 @@ NOT_REHEARSABLE_V7 = {
 
 # The stand-in apps are links to apps another maker signed, found on the image; the card's maker
 # identifiers are replaced by theirs in the rehearsed text only. The card text is not changed.
-MAKER_SWAPS = {"9BNSXJN65R": "DOCKER_TEAM", "Q6L2SF6YDW": "CLAUDE_TEAM", "EQHXZ8M8AV": "CLAUDE_TEAM"}
+# Chrome is the image's own Google Chrome: its team identifier is read from it, not borrowed.
+MAKER_SWAPS = {
+    "9BNSXJN65R": "DOCKER_TEAM",
+    "Q6L2SF6YDW": "CLAUDE_TEAM",
+    "EQHXZ8M8AV": "CHROME_TEAM",
+}
 
 NAMES_FILE = "/var/db/branchleft-cards/accounts"
 STOPS = Spec((stopped(), has(r"^STOP: ")), ())
@@ -71,9 +76,12 @@ def standins(ctx: Ctx, machine: Machine) -> None:
     ctx.values["DOCKER_TEAM"] = ctx.expect.get("team_Docker", "")
     ctx.values["CLAUDE_TEAM"] = ctx.expect.get("team_Claude", "")
     machine.lima_standins()
-    machine.sh("the Chrome stand-in: a link to the Claude stand-in (a signed app)",
-               "sudo ln -s /Applications/Claude.app '/Applications/Google Chrome.app' && "
-               "ls -l /Applications")
+    # The image's own Google Chrome is what the card copies. Its maker's team identifier is read
+    # here, so the card's check is rehearsed against the real signature.
+    _, chrome = machine.sh("Google Chrome on the image: its maker's team identifier",
+                           "codesign -dv '/Applications/Google Chrome.app' 2>&1 | "
+                           "sed -n 's/^TeamIdentifier=//p'", check=False)
+    ctx.values["CHROME_TEAM"] = chrome.strip()
     machine.sh("the drop folder as the agents stage it: mode 700, the non-secret set and digests",
                f"sudo install -d -m 700 /Users/Shared/branchleft-handover && "
                f"echo 'bundle stand-in' | sudo tee /Users/Shared/branchleft-handover/"
