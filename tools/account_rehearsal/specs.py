@@ -169,6 +169,27 @@ def stat_line(user_group: str, mode: str, tail: str = "") -> str:
     return rf"^{re.escape(user_group)} {re.escape(mode)}{re.escape(tail)}"
 
 
+def git_sign_in_spec(c: Ctx) -> Spec:
+    """Card 7 step 11 when the clone's helper is current: the sign-in is written and read back.
+
+    The output is the success line, then the empty `credential.helper` line, then the helper
+    line with `$HOME` written as those letters (the map turns the card's `branchLeft` into
+    `workspace`)."""
+
+    def written(o: Outcome, cc: Ctx) -> str | None:
+        lines = o.lines
+        for i, ln in enumerate(lines):
+            if ln == "git sign-in written":
+                rest = lines[i + 1:i + 3]
+                if len(rest) == 2 and rest[0] == "" and rest[1].startswith(
+                        '!/usr/bin/python3 "$HOME/workspace/.claude/hooks/agent_token.py" git-credential'):
+                    return None
+                return f"after the sign-in line: {rest!r}, card: a blank line then the helper line"
+        return "no line `git sign-in written`"
+
+    return Spec((rc0(), written, lacks(r"^STOP"), lacks(r"(?i)\berror\b")), ("admin",))
+
+
 def shifted(card_uid: int) -> Check:
     def check(o: Outcome, c: Ctx) -> str | None:
         return has(rf"^UniqueID: {card_uid + c.uid_delta}$")(o, c)
@@ -259,17 +280,23 @@ def make_specs(c: Ctx) -> dict[str, Spec]:
         has(rf"^Regular File {p} /Users/{p}/\.config/rehearsal/rehearsal-agent\.pem$"),
         has(rf"^Regular File {p} /Users/{p}/\.config/rehearsal/rehearsal-reviewer\.pem$"),
         has(rf"^Regular File {p} /Users/{p}/workspace-move\.bundle$"), answers=("admin",))
-    for key in ("7.5", "7.6", "7.7", "7.8", "7.12", "7.13"):
+    for key in ("7.5", "7.6", "7.7", "7.8", "7.13", "7.14"):
         add(key, rc0(), empty(), answers=("admin",))
     add("7.9", rc0(), exact(r"^all three identical$"), answers=("admin",))
     add("7.10", rc0(), has(r"Cloning into"), has(r"^cloned$"), answers=("admin",))
-    add("7.11", has(rf"^-Users-{p}-workspace -> -Users-{a}-workspace$"), has(r"^\s*[1-9]\d*$"),
+    # The clone's helper is the stand-in's old one (it answers "ok" to helper-version), so the
+    # first run must refuse and write nothing; run_section then makes the helper current and
+    # runs git_sign_in_spec() on the same block.
+    add("7.11", rc0(), has(r"^STOP: the helper in the clone answered"),
+        lacks(r"git sign-in written"), answers=("admin",))
+    add("7.12", has(rf"^-Users-{p}-workspace -> -Users-{a}-workspace$"), has(r"^\s*[1-9]\d*$"),
         answers=("admin",))
-    add("7.v", rc0(), nlines(5),
+    add("7.v", rc0(), nlines(6),
         call(lambda o, c: None if all(ln.startswith(c.agent + " ") for ln in o.lines)
              else "a line does not start with the agent account's name"),
         has(r"^\S+ -rw------- .*rehearsal-agent\.pem$"),
-        has(r"^\S+ -rw------- .*rehearsal-reviewer\.pem$"), answers=("admin",))
+        has(r"^\S+ -rw------- .*rehearsal-reviewer\.pem$"),
+        has(r"\.gitconfig$"), answers=("admin",))
     add("7.gb", rc0(), empty(), answers=("admin",))
     add("6a.6", rc0(), has(r"^end of list$"), answers=("admin",))
     add("6a.7", rc0(), has(r"\d+ bytes$"), answers=("admin",))
@@ -288,6 +315,7 @@ def make_specs(c: Ctx) -> dict[str, Spec]:
     add("8.6", rc0(), nlines(1), has(r"^secret_run:"), answers=("admin",))
     add("8.gb", rc0(), has(r"parsed OK$"), answers=("admin",))
     add("9.1", rc0(), empty(), typed="OLD_USER+OLD_UID")
+    add("9.4.2", rc0(), has(r"^\d{4}-\d\d-\d\d \d\d:\d\d  \d+ bytes$"), answers=("admin",))
     add("9.2", rc0(), call(lsof_names), call(lsof_has_names), answers=("admin",))
     add("9.3", rc0(), lacks(r"No such file"),
         has(r"^homebrew\.mxcl\.postgresql@14\.plist\.disabled$"),
@@ -313,17 +341,23 @@ def make_specs(c: Ctx) -> dict[str, Spec]:
             ln.startswith(c.digest16) for ln in o.lines) else
             f"digest does not start with the card-5 digest {c.digest16!r}"))
     add("12.6", rc0(), nlines(3), lacks(r"No such file"))
-    add("12.7", probes_all("REFUSED"))
+    add("12.7", probes_all("REFUSED"), typed="OLD_USER+OLD_UID+AGENT_USER", answers=("admin",))
     add("12.10", rc0(), call(lsof_names), lacks(r"^(postgres|redis-ser|ollama)\s"), lacks(rf"^\S+\s+\d+\s+{p}\s"),
         lacks(r":(5432|6379|11434) "), answers=("admin",))
     add("13.2", rc0(), call(listening_check), answers=("admin",))
-    add("13.3", probes_all("REFUSED"))
+    add("13.3", probes_all("REFUSED"), typed="OLD_USER+OLD_UID+AGENT_USER", answers=("admin",))
     add("19.3", rc0(), empty(), typed="KEYNAME")
     add("19.4", rc0(), has(r"SHA256:"), has(r"\+-+\[SHA256\]-+\+"), answers=("pp", "pp"),
         timeout=180.0)
     add("19.5", rc0(), nlines(1), has(r"^ssh-ed25519 \S+ rehearsal-key$"))
     add("19.6", rc0(), exact(r"^\S{12} rehearsal-key$"))
     add("12.9", exact(r"^0$", r"^0$"))
+    # The control needs the App's key, which the rehearsal does not have: its answer there is the
+    # refusal, and the 40-character id is written down as not rehearsable.
+    add("12.9.2", alt(has(r"^[0-9a-f]{40}\s+HEAD$"), has(r"could not read Username"),
+                      "the rehearsal has no App key, so git is refused, as the card's second "
+                      "answer says; the 40-character id needs the owner's App key"),
+        timeout=120.0)
     add("12.12", rc0(), exact(r"^card 12 recorded as done$"), answers=("admin",))
     add("12.gb.i1", rc0(), empty(), answers=("admin",))
     add("13.4", rc0(), exact(r"^card 13 recorded as done$"), answers=("admin",))
@@ -420,6 +454,7 @@ def add_cards_14_to_17(add: Callable[..., None], c: Ctx) -> None:
     add("17.27", rc0(), has(r"^/private/var/folders/zz/rehearsal17hash$"),
         has(r"^[1-9]\d* entries owned by the old number$"), has(r"^0 of them are LOOK"), answers=admin)
     add("17.28", rc0(), has(r"^removing [1-9]\d* entries$"), has(r"^removed$"), answers=admin)
+    add("17.31", rc0(), exact(r"^old sudo rule file removed$"), answers=("admin",))
     add("17.29", rc0(), exact(r"^find errors: \d+ expected \(a file removed while it ran\), 0 other$", r"^0 TOTAL$"), answers=admin)
 
 
@@ -545,10 +580,19 @@ def lsof_has_names(o: Outcome, c: Ctx) -> str | None:
 
 
 def controls_check(o: Outcome, c: Ctx) -> str | None:
+    """Card 12 step 4: seven control lines. The installed-hooks line is FAILED on the owner's Mac,
+    expected (its path is not the guardrails package's). The managed-settings line is OK there,
+    because the guardrails package is installed; the rehearsal's stand-in has no such package, so
+    there it may say FAILED, and that is written down rather than failed."""
     rows = [ln for ln in o.lines if re.match(r"^(OK|FAILED) ", ln)]
     ok = [r.startswith("OK") for r in rows]
-    want = [True] * 7 if c.phase == "after20" else [True] * 5 + [False] * 2
-    return None if ok == want else f"controls {rows}, card ({c.phase}): {want}"
+    if c.phase == "after20":
+        return None if ok == [True] * 7 else f"controls {rows}, card (after 20): all OK"
+    if len(ok) != 7 or ok[:5] != [True] * 5 or ok[6] is not False:
+        return f"controls {rows}, card: six OK and the installed-hooks line FAILED"
+    if ok[5] is False:
+        c.notes.append("the managed-settings line is FAILED: the stand-in has no guardrails package")
+    return None
 
 
 def listening_check(o: Outcome, c: Ctx) -> str | None:

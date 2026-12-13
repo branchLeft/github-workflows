@@ -23,8 +23,8 @@ from pathlib import Path
 import guards
 from model import Block, Fixture, Outcome, load_fixture
 from shell import Terminal
-from specs import (Check, Ctx, Spec, call, empty, exact, has, lacks, make_specs, nlines,
-                   nonzero_total, rc0, stopped, total_of)
+from specs import (Check, Ctx, Spec, call, empty, exact, git_sign_in_spec, has, lacks, make_specs,
+                   nlines, nonzero_total, rc0, stopped, total_of)
 from standins import COMMIT, WORK_PATH, Machine, home, make_password
 from vmstandin import STANDIN_VM
 
@@ -432,7 +432,10 @@ def sec_7(r: Runner) -> None:
     files = [ln for ln in modes.splitlines() if " -rw" in ln or " -r" in ln]
     r.side("7.x1", "7", not bad and all(" -rw-------" in ln for ln in files) and bool(files),
             f"files made by `sudo -u A cat | sudo -u B tee` under umask 077: {modes!r}")
-    for step in ("7.9", "7.10", "7.11", "7.12", "7.13", "7.v"):
+    for step in ("7.9", "7.10"):
+        r.block(step)
+    git_sign_in(r)
+    for step in ("7.12", "7.13", "7.14", "7.v"):
         r.block(step)
     _, modes2 = m.sh("modes of the tar-copied folders",
                      f"sudo find {home(c.agent)}/.claude -maxdepth 4 -exec stat -f "
@@ -444,11 +447,38 @@ def sec_7(r: Runner) -> None:
     _, left = m.sh("what the go-back left", f"sudo ls -A {home(c.agent)}", check=False)
     _, config_left = m.sh("what the go-back left in .config", f"sudo ls -A {home(c.agent)}/.config",
                           check=False)
-    r.side("7.x3", "7", all(x not in left for x in ("workspace", ".claude")) and not
+    r.side("7.x3", "7", all(x not in left for x in ("workspace", ".claude", ".gitconfig")) and not
            config_left.strip(),
            f"after the go-back the agent home holds: {left!r}; its .config holds: {config_left!r}")
-    for step in ("7.5", "7.6", "7.7", "7.8", "7.9", "7.10", "7.11", "7.12", "7.13"):
+    # card 7 step 11 is not repeated: the clone it reads is made again from the bundle, and its
+    # helper is the stand-in's old one until the helper is replaced, which only the first pass did
+    for step in ("7.5", "7.6", "7.7", "7.8", "7.9", "7.10", "7.12", "7.13", "7.14"):
         r.block(step, label=f"{step} (again after the go-back)", primary=False)
+
+
+def git_sign_in(r: Runner) -> None:
+    """Card 7 step 11, with the helper first too old, then current, as merging the helper's pull
+    request would make it."""
+    c, m = r.ctx, r.machine
+    helper = f"{home(c.agent)}/workspace/.claude/hooks/agent_token.py"
+    r.block("7.11")
+    _, before = m.sh("nothing written to the agent account's git config by the refusal",
+                     f"sudo test -e {home(c.agent)}/.gitconfig && echo written || echo nothing written",
+                     check=False)
+    r.side("7.x4", "7", before.strip().splitlines()[-1:] == ["nothing written"],
+           f"after the refusal: {before.strip()!r}")
+    m.sh("the stand-in for merging the helper pull request: the clone's helper answers 2 to "
+         "helper-version",
+         f"sudo -H -u {c.agent} /bin/sh -c 'echo \"print(2)\" > {helper}'")
+    r.block("7.11", spec=git_sign_in_spec(c), label="7.11 (again, with the helper current)")
+    _, cfg = m.sh("the sign-in as the agent account's git config holds it",
+                  f"sudo -H -u {c.agent} /usr/bin/git config --global --get-all credential.helper; "
+                  f"sudo -H -u {c.agent} /usr/bin/git config --global --get "
+                  f"credential.https://github.com.helper", check=False)
+    lines = cfg.splitlines()
+    r.side("7.x5", "7", len(lines) >= 2 and lines[0] == "" and lines[1].startswith(
+        '!/usr/bin/python3 "$HOME/workspace/.claude/hooks/agent_token.py" git-credential'),
+           f"read back with git config: {lines!r}")
 
 
 def sec_8_9(r: Runner) -> None:
@@ -481,7 +511,7 @@ def sec_8_9(r: Runner) -> None:
         r.block(step, label=f"{step} (again after the go-back)", primary=False)
 
     # ---- card 9
-    for step in ("9.1", "9.2", "9.3", "9.4"):
+    for step in ("9.1", "9.2", "9.3", "9.4", "9.4.2"):
         r.block(step)
     # step 5 stops when the screen in front belongs to another account: the runner's console is
     # its own login, so the card refuses here and nothing is ended; then the same step with only
@@ -537,6 +567,7 @@ def sec_10_13(r: Runner) -> None:
         r.block(step)
     r.not_rehearsable("12.8")
     r.block("12.9")
+    r.block("12.9.2")
     api_key_control(r)
     r.block("12.10")
     r.not_rehearsable("12.11")
@@ -685,6 +716,7 @@ def sec_17_18(r: Runner) -> None:
     """Cards 17 and 18, the removal of the present account, and the hazard it must not cause."""
     removal(r)
     uid_reuse(r)
+    r.block("17.31")
 
 
 def sec_gobacks(r: Runner) -> None:
