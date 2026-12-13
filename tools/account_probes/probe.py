@@ -186,7 +186,7 @@ def probe1() -> None:
 
     # Put the cron table back by root, and see whether the job still runs as the account.
     marker = Path(f"/Users/Shared/{name}-cron.txt")
-    marker.unlink(missing_ok=True)
+    root(["/bin/rm", "-f", str(marker)])  # written by the locked account: the runner cannot delete it
     rc, out = root(["/usr/bin/crontab", "-u", name, str(cron_src)])
     result(p, "cron_put_back", "INFO", f"rc={rc} {one_line(out)}")
     ran = wait_for(marker, 150)
@@ -245,7 +245,7 @@ def probe2() -> None:
     as_user(a, ["/usr/bin/tee", str(g)], stdin="four\n")
     f4 = folder / "f4.txt"
     as_user(a, ["/usr/bin/tee", str(f4)], stdin="home copy\n")
-    result(p, "acl_on_later_file", "INFO", one_line(sh(["/bin/ls", "-le", str(g)])[1]))
+    result(p, "acl_on_later_file", "INFO", one_line(root(["/bin/ls", "-le", str(f3), str(g)])[1]))
     read_all(b, [f3, g, f4])
 
     # B copies one file home, then the copy's owner, mode and access list are read.
@@ -271,24 +271,29 @@ def probe2() -> None:
     result(p, "third_reads_file", "INFO", f"rc={rc}")
     rc, _ = as_user(c, ["/bin/rm", str(folder / "f5.txt")])
     result(p, "third_deletes_file", "INFO", f"rc={rc}")
-    result(p, "remaining_in_folder", "INFO",
-           one_line(sh(["/bin/ls", "-la", str(folder)])[1]))
-    home_b.unlink(missing_ok=True)
+    result(p, "remaining_in_folder", "INFO", one_line(root(["/bin/ls", "-la", str(folder)])[1]))
+    root(["/bin/rm", "-f", str(home_b)])  # owned by the copying account
 
 
 # ---------------------------------------------------------------- probe 3: Docker for another account
 
 def docker_state(label: str) -> None:
-    for path in ["/Library/PrivilegedHelperTools", "/Library/LaunchDaemons", "/usr/local/bin",
-                 "/var/run/docker.sock", "/Applications/Docker.app"]:
-        rc, out = root(["/bin/ls", "-ld", path])
-        result("p3", f"{label}_{path.strip('/').replace('/', '_')}", "INFO", f"rc={rc} {one_line(out, 300)}")
+    """What the install would put in place: helpers, daemons, symlinks, group, socket, app."""
+    rc, out = root(["/usr/bin/find", "/Library/PrivilegedHelperTools", "/Library/LaunchDaemons",
+                    "/usr/local/bin", "/Library/Application Support", "-maxdepth", "1", "-iname", "*docker*"])
+    result("p3", f"{label}_docker_named_entries", "INFO", f"rc={rc} {one_line(out, 1200)}")
+    rc, out = root(["/bin/ls", "-l", "/var/run/docker.sock"])
+    result("p3", f"{label}_socket", "INFO", f"rc={rc} {one_line(out, 300)}")
     rc, out = sh(["/usr/bin/dscl", ".", "-read", "/Groups/docker"])
     result("p3", f"{label}_docker_group", "INFO", f"rc={rc} {one_line(out, 300)}")
+    rc, out = sh(["/usr/bin/defaults", "read", "/Applications/Docker.app/Contents/Info",
+                  "CFBundleShortVersionString"])
+    result("p3", f"{label}_app_version", "INFO", f"rc={rc} {one_line(out, 100)}")
 
 
 def probe3() -> None:
     p = "p3"
+    docker_state("before")  # first: the runner image may already carry Docker
     arch = DOCKER_DMG.get(os.uname().machine, "arm64")
     url = f"https://desktop.docker.com/mac/main/{arch}/Docker.dmg"
     dmg = WORK / "Docker.dmg"
@@ -306,7 +311,6 @@ def probe3() -> None:
     result(p, "copy_to_applications", "OK" if rc == 0 else "FAIL", f"rc={rc} {one_line(out, 200)}")
     sh(["/usr/bin/hdiutil", "detach", str(mount)], timeout=120)
 
-    docker_state("before")
     user = "bprobedock"
     make_account(user, admin=False)
     installer = "/Applications/Docker.app/Contents/MacOS/install"
