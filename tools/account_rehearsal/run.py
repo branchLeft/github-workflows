@@ -1432,17 +1432,18 @@ def removal(r: Runner) -> None:
     # refusal: a loose file that was never copied has no copy to match
     r.block("17.9", typed="UNCOPIED", label="17.9 (input: a loose file never copied)", primary=False)
     r.block("17.11", label="17.11 (refusal: a loose file left uncopied)",
-            spec=Spec((has(r"^STOP: the copy of loose-uncopied\.txt does not match its original"),),
+            spec=Spec((has(r"^STOP: the original or the copy could not be read"), lacks(r"^identical:")),
                       ("admin",)))
     # refusal: a copy that fails half-way, because one file in a dot folder cannot be read
     m.sh("a dot folder with a file nobody can read (refusal)",
          f"mkdir -p {home(c.present)}/.halfcopy && echo locked > {home(c.present)}/.halfcopy/locked && "
-         f"chmod 000 {home(c.present)}/.halfcopy/locked && chown -R {c.present} {home(c.present)}/.halfcopy")
+         f"chmod 000 {home(c.present)}/.halfcopy/locked", user=c.present)
     r.block("17.9", typed="HALFCOPY", label="17.9 (input: a dot folder with an unreadable file)",
             primary=False)
     r.block("17.10", label="17.10 (refusal: a copy that fails half-way)",
             spec=Spec((has(r"^STOP: the copy reported an error"),), ("admin",)))
-    m.sh("let the unreadable file be read again", f"chmod 644 {home(c.present)}/.halfcopy/locked")
+    m.sh("let the unreadable file be read again", f"chmod 644 {home(c.present)}/.halfcopy/locked",
+         user=c.present)
     # M2: an empty folder name, and names that are refused
     r.block("17.12", typed="EMPTY", label="17.7 (control: nothing typed)", primary=False,
             spec=Spec((rc0(), empty()), (), "EMPTY"))
