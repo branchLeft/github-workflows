@@ -24,7 +24,7 @@ from pathlib import Path
 from model import Block, Fixture, load_fixture
 
 NAMES = re.compile(r"\$\{?(OLD_USER|OLD_UID|AGENT_USER|RUNNER_TOKEN)\b")
-GUARDS = re.compile(r"\b(old_ok|agent_ok|old_ok_stopped|need|\[ -n \"\$RUNNER_TOKEN\" \])\b")
+GUARDS = re.compile(r"\b(old_ok|agent_ok|old_ok_stopped|read_names_file|need|\[ -n \"\$RUNNER_TOKEN\" \])\b")
 SETUP_EXPORT = re.compile(r"export ")
 # The one program outside the four folders: Docker's own command-line link, named on card N1 step 7.
 DOCKER_CLI = {"/usr/local/bin/docker"}
@@ -40,6 +40,7 @@ SHELL_WORDS = {
     "sed", "tr", "wc", "cat", "ls", "ps", "mkdir", "install", "cp", "rm", "mktemp", "tail", "head",
     "codesign", "shasum", "lsof", "launchctl", "pgrep", "pkill", "ditto", "chown", "find", "visudo",
     "dseditgroup", "sysctl", "docker", "pbcopy", "env", "printf", "date", "cmp", "true", "limactl",
+    "read_names_file", "REFUSED", "REACHED",
 }
 
 
@@ -102,7 +103,8 @@ def command_heads(text: str) -> list[str]:
         if "=" in head or head.startswith(("$", "!", "-", "\"", "'", "<", ">", "/^", "+", "*")):
             continue
         # a word of an unclosed quote in a message is not a command; the rehearsal is the proof
-        if head in {"that"}:
+        # a lone slash is a fragment of an awk regex the quote stripping did not reach, never a program
+        if head in {"that", "/"}:
             continue
         # fragments of awk programs, heredoc terminators and single letters are not commands
         if re.fullmatch(r"[A-Z0-9]{1,2}|[a-z]{1,2}\+*|[a-z]+\+\+|no|ok|END|KEYS|RULE|CONTROLS|\d+", head):
@@ -125,7 +127,7 @@ def program_problems(fixture: Fixture) -> list[str]:
 
 def selftest(fixture: Fixture) -> list[str]:
     target = fixture.blocks["N3.2"]
-    text = target.text.replace("old_ok || exit 1", "true", 1).replace("agent_ok || exit 1", "true", 1)
+    text = target.text.replace("read_names_file || exit 1", "true", 1).replace("old_ok || exit 1", "true", 1).replace("agent_ok || exit 1", "true", 1)
     assert text != target.text, "N3.2 no longer has its guard lines"
     sabotaged = Block(target.id, target.card, target.step, target.tag, target.kind, target.inline,
                       text, target.good)

@@ -7,9 +7,9 @@ Usage: v7_rehearse.py check FIXTURE           static checks (v7_check.py), any m
 The machinery is the v6 rehearsal's: the same Runner, Terminal, Machine stand-ins, state folder and
 result rows. What is new is which blocks run, what each must print, and what the stand-in stands
 in for: the two apps' maker identifiers (the stand-in apps are links to signed apps on the image),
-and the drop folder the agents would make. A block that needs a real restart, a real login, the
-lock or the writable check (none written yet) is listed as NOT REHEARSABLE with its reason, and is
-never counted as passed.
+and the drop folder the agents would make. The names are typed once, in N1 step 2, and kept in
+/var/db/branchleft-cards/accounts; every later block reads that file. A block that needs a real
+restart or a real login is listed as NOT REHEARSABLE with its reason, and is never counted as passed.
 """
 # ruff: noqa: TRY003
 
@@ -29,20 +29,15 @@ NOT_REHEARSABLE_V7 = {
     "N1.8": "the claude.ai sign-in and the emailed code",
     "N2.1": "GitHub's Runners page and the token page",
     "N2.3": "GitHub's Runners page",
-    "N3.5": "OPEN: the lock is not written yet (lock probe pending)",
     "N3.6": "a real restart and the start-up unlock",
-    "N3.7": "needs the lock (OPEN) and a real restart, so its controls and listeners cannot run yet",
-    "N3.8": "needs the lock (OPEN), so the probes cannot run against the locked account yet",
-    "N3.9": "OPEN: the writable check is not written yet (probe pending)",
-    "N3.11": "a real login of the agent account and its virtual machine after a restart",
-    "N3.12": "a Desk reply",
+    "N3.8": "a real login of the agent account and its virtual machine after a restart",
 }
 
 # The stand-in apps are links to apps another maker signed, found on the image; the card's maker
 # identifiers are replaced by theirs in the rehearsed text only. The card text is not changed.
 MAKER_SWAPS = {"9BNSXJN65R": "DOCKER_TEAM", "Q6L2SF6YDW": "CLAUDE_TEAM", "EQHXZ8M8AV": "CLAUDE_TEAM"}
 
-NAMES3 = "OLD_USER+OLD_UID+AGENT_USER"
+NAMES_FILE = "/var/db/branchleft-cards/accounts"
 STOPS = Spec((stopped(), has(r"^STOP: ")), ())
 
 
@@ -93,12 +88,14 @@ def standins(ctx: Ctx, machine: Machine) -> None:
 
 
 def names_stops(runner: Runner, bid: str, label: str) -> None:
-    """Each names step with a typed value that must stop it: empty, its own account, an unknown one."""
+    """N1 step 2 with a typed value that must stop it: empty, the agent name is the present account's
+    own, an account that does not exist."""
     r = runner
     cases = (
-        ("empty names", "EMPTY+EMPTY+EMPTY"),
-        ("the agent name is the present account's own", f"{r.ctx.present}+{r.ctx.values['OLD_UID']}+{r.ctx.present}"),
-        ("an account that does not exist", "no-such-account-xyz+999+no-such-account-xyz"),
+        ("empty names", "EMPTY+EMPTY+EMPTY+EMPTY"),
+        ("the agent name is the present account's own",
+         f"{r.ctx.present}+{r.ctx.values['OLD_UID']}+{r.ctx.present}+{r.ctx.admin}"),
+        ("an account that does not exist", "no-such-account-xyz+999+no-such-account-xyz+no-such-account-xyz"),
     )
     for case, typed in cases:
         before = r.machine.fingerprint()
@@ -108,9 +105,16 @@ def names_stops(runner: Runner, bid: str, label: str) -> None:
                r.machine.fingerprint() == before, "the machine's fingerprint is as it was")
 
 
-def same_window_names(r: Runner, names: str) -> None:
-    """The names step of N1 step 2, run first in this section's Terminal, as the card's one window."""
-    r.block("N1.2", "admin", typed=names, label="N1.2 (the names step, same window)", primary=False)
+def names_file_control(r: Runner, bid: str) -> None:
+    """The names file must be root:wheel 644. With it open to all, the block must stop and change nothing."""
+    r.machine.sh("the names file opened to all (control set-up)", f"sudo chmod 666 {NAMES_FILE}")
+    before = r.machine.fingerprint()
+    stops = Spec((stopped(), has(r"names file is missing or is not root:wheel 644")), ())
+    r.block(bid, "admin", label=f"{bid} (control: the names file is not root:wheel 644)",
+            primary=False, spec=stops)
+    r.side(f"{bid} (control: names file) nothing changed", bid.split(".")[0],
+           r.machine.fingerprint() == before, "the machine's fingerprint is as it was")
+    r.machine.sh("the names file put back as the card keeps it", f"sudo chmod 644 {NAMES_FILE}")
 
 
 def without_console(r: Runner, bid: str) -> str:
@@ -123,27 +127,27 @@ def without_console(r: Runner, bid: str) -> str:
     return swapped("\n".join(kept), r.ctx)
 
 
-def console_control(r: Runner, bid: str, names: str, nothing: str) -> None:
+def console_control(r: Runner, bid: str, nothing: str) -> None:
     stops = Spec((stopped(), has(r"^STOP: the screen in front belongs to another account")), ())
-    r.block(bid, "admin", typed=names, label=f"{bid} (control: the screen in front is another account's)",
+    r.block(bid, "admin", label=f"{bid} (control: the screen in front is another account's)",
             primary=False, spec=stops)
     print(f"[{bid}] control expects the console STOP ({nothing})", flush=True)
 
 
 def run_section(runner: Runner, name: str) -> None:
     r = runner
-    names = f"{r.ctx.present}+{r.ctx.values['OLD_UID']}+{r.ctx.agent}"
+    names = f"{r.ctx.present}+{r.ctx.values['OLD_UID']}+{r.ctx.agent}+{r.ctx.admin}"
     if name == "setup":
         standins(r.ctx, r.machine)
         r.record("setup", "0", "PASS", "-", "stand-ins made")
     elif name == "names":
         names_stops(r, "N1.2", "N1.2")
         r.block("N1.2", "admin", typed=names)
-        r.block("N1.2", "admin", label="N1.2 (the second run)", primary=False, typed=names)
+        # The names are typed once: a second run must stop before anything is written.
+        r.block("N1.2", "admin", label="N1.2 (control: typed again, the names are already kept)",
+                primary=False, typed=names,
+                spec=Spec((stopped(), has(r"STOP: the names are already kept")), ()))
     elif name == "keys":
-        # The card runs N1 step 2 and then N1 step 3 in one Terminal window; a section is a new one.
-        r.block("N1.2", "admin", typed=names, label="N1.2 (the names step, same window)",
-                primary=False)
         r.block("N1.3", "admin")
         r.block("N1.3", "admin", label="N1.3 (the second run)", primary=False)
     elif name == "agent":
@@ -152,32 +156,32 @@ def run_section(runner: Runner, name: str) -> None:
         not_rehearsable(r, "N1.7")
         not_rehearsable(r, "N1.8")
     elif name == "register":
-        r.block("N2.2", "admin", typed=f"{r.ctx.agent}+EMPTY", label="N2.2 (control: no code)",
+        r.block("N2.2", "admin", typed="EMPTY", label="N2.2 (control: no code)",
                 primary=False, spec=STOPS)
-        r.block("N2.2", "admin", typed=f"{r.ctx.agent}+RUNNER_TOKEN")
+        r.block("N2.2", "admin", typed="RUNNER_TOKEN")
         not_rehearsable(r, "N2.1")
         not_rehearsable(r, "N2.3")
     elif name == "checks":
-        names_stops(r, "N3.2", "N3.2")
-        console_control(r, "N3.2", names, "Nothing was changed")
-        r.block("N3.2", "admin", typed=names, text=without_console(r, "N3.2"))
+        names_file_control(r, "N3.2")
+        console_control(r, "N3.2", "Nothing was changed")
+        r.block("N3.2", "admin", text=without_console(r, "N3.2"))
     elif name == "moves":
-        r.block("N3.3", "admin", typed=names)
-        same_window_names(r, names)
+        r.block("N3.3", "admin")
         r.block("N3.3.2", "admin", label="N3.3 go-back (swaps the names back)")
-        r.block("N3.3", "admin", label="N3.3 (again after the go-back)", primary=False, typed=names)
+        r.block("N3.3", "admin", label="N3.3 (again after the go-back)", primary=False)
     elif name == "stop":
-        console_control(r, "N3.4", names, "Nothing was ended")
-        r.block("N3.4", "admin", typed=names, text=without_console(r, "N3.4"))
-        r.block("N3.4", "admin", label="N3.4 (the second run)", primary=False, typed=names,
+        console_control(r, "N3.4", "Nothing was ended")
+        r.block("N3.4", "admin", text=without_console(r, "N3.4"))
+        r.block("N3.4", "admin", label="N3.4 (the second run)", primary=False,
                 text=without_console(r, "N3.4"))
     elif name == "proof":
-        for bid in ("N3.5", "N3.6", "N3.7", "N3.8", "N3.9", "N3.11"):
-            not_rehearsable(r, bid)
-        r.block("N3.10", "admin", label="N3.10 (refused: the proofs are not there)", spec=Spec(
-            (has(r"STOP: cutover-proof-a is not PASS"),), ("admin",)))
+        # Part of the proof runs: with the old account still an administrator (the lock is OPEN, so it
+        # is not yet written here) the block must stop at its first check, and write no result.
+        r.block("N3.7", "admin", label="N3.7 (control: the old account is still an administrator)",
+                primary=False, spec=STOPS)
+        not_rehearsable(r, "N3.6")
+        not_rehearsable(r, "N3.8")
     elif name == "gobacks":
-        same_window_names(r, names)
         r.block("N1.gb", "admin")
         r.block("N2.gb", "admin")
     else:
@@ -205,7 +209,6 @@ def specs_v7(ctx: Ctx) -> dict[str, Spec]:
         "N3.3.2": Spec((rc0(),), ("admin",)),
         "N3.4": Spec((rc0(), has(r"nothing besides system helpers"),
                       has(r"PASS: the old account runs nothing")), ("admin",)),
-        "N3.10": Spec((rc0(),), ("admin",)),
         "N1.gb": Spec((rc0(), has(r"N1 go-back done")), ("admin",)),
         "N2.gb": Spec((rc0(), has(r"N2 go-back done")), ("admin",)),
     }
