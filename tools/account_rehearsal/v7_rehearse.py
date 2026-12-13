@@ -1,0 +1,441 @@
+"""Rehearse the later and removal cards (v7): their command blocks, on a throwaway macOS machine.
+
+  v7_rehearse.py check FIXTURE       the static checks, and that every step has a block or a reason
+  v7_rehearse.py rehearse FIXTURE    the stand-in run (macOS only: a hosted runner, never a Mac that is used)
+
+The blocks come from cards/v7-later-and-removal.md through extract_v7.py. They run in a Terminal
+(shell.py) as stand-in accounts made by standins.Machine: an old account that is an administrator,
+with a home holding odd names, repositories, a link pointing outside and excluded items, and a
+file it owns outside its home; a new admin account that holds a secure token where the runner
+allows it; and a standard agent account. The root-owned files the cutover writes (the accounts
+file and the cutover result) are written here the way the cutover writes them.
+
+Each block runs in its good case, then with each guard made to stop it, then a second run, and then
+the way back where the card has one. A row the runner cannot show is recorded as NOT REHEARSABLE
+with its reason, as the v6 rehearsal does.
+"""
+
+# ruff: noqa: TRY003
+
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+
+import v7_check
+from model import load_fixture
+from run import Runner, new_ctx, summary, try_secure_token
+from specs import Ctx, Spec, has, rc0, stopped
+from standins import Machine, home
+
+OLD = "rehearsal-present"  # new_ctx names the three accounts this way
+ADMIN = "rehearsal-admin"
+AGENT = "rehearsal-agent"
+ACCOUNTS = "/var/db/branchleft-cards/accounts"
+CUTOVER = "/var/db/branchleft-cards/cutover-result"
+NUMBER = "/var/db/branchleft-cards/old-account-number"
+COPY = f"{home(ADMIN)}/Documents/old-account-copy"
+RESULT = f"{COPY}/COPY-RESULT.txt"
+
+REASONS = {
+    "L1.1": "Proton Pass entry, in a browser",
+    "L1.2": "Proton Pass web page, in a browser",
+    "L2.1": "GitHub settings page, in a browser",
+    "L2.2": "GitHub settings page, in a browser",
+    "L2.3": "GitHub settings page, in a browser",
+    "L3.1": "provider console, in a browser",
+    "L3.2": "provider console, in a browser",
+    "L3.3": "npmjs.com, in a browser",
+    "L3.4": "Claude Console, in a browser",
+    "L3.5": "provider consoles, in a browser",
+    "R1.1": "the agents' inventory on the Desk, read in a browser",
+    "R1.2": "System Settings, Full Disk Access and App Management: not on a hosted runner",
+    "R1.4": "System Settings Time Machine pane, read in the browser",
+    "R2.2": "the note on how apps are updated, read in a browser",
+    "R2.5": "System Settings, Full Disk Access and App Management: not on a hosted runner",
+    "L4.1": "the agent account's desktop: not on a hosted runner",
+    "L4.2": "System Settings, Screen Recording: not on a hosted runner",
+    "L4.3": "System Settings, Accessibility: not on a hosted runner",
+    "L4.4": "the agent account's desktop: not on a hosted runner",
+}
+
+PLANT_OLD = r'''
+mkdir -p "$HOME/Documents" "$HOME/.ssh" "$HOME/Library/Caches" "$HOME/.cache" "$HOME/.lima" "$HOME/.worktrees" "$HOME/branchLeft" &&
+chmod 700 "$HOME/.ssh" &&
+echo one > "$HOME/Documents/loose note.txt" &&
+echo two > "$HOME/-dash.txt" &&
+echo three > "$HOME/Documents/newline$(printf '\n')name.txt" &&
+echo junk > "$HOME/Library/Caches/junk" &&
+echo x > "$HOME/.cache/x" &&
+echo y > "$HOME/.lima/disk" &&
+ln -s /etc/hosts "$HOME/link-outside" &&
+mkdir -p /private/tmp/rehearsal-remotes &&
+git init -q --bare /private/tmp/rehearsal-remotes/clean.git &&
+git init -q -b main "$HOME/branchLeft/clean" &&
+cd "$HOME/branchLeft/clean" &&
+git -c user.name=rehearsal -c user.email=rehearsal@example.invalid commit -q --allow-empty -m init &&
+git remote add origin /private/tmp/rehearsal-remotes/clean.git &&
+git push -q -u origin main &&
+echo planted
+'''
+
+PLANT_OUTSIDE = "echo outside > /Users/Shared/rehearsal-old-owned.txt && echo planted"
+
+UNPUSHED = ('cd "$HOME/branchLeft" && git init -q -b main dirty && cd dirty && '
+            'git -c user.name=rehearsal -c user.email=rehearsal@example.invalid commit -q '
+            '--allow-empty -m "not pushed" && echo planted')
+
+
+def last_line(out: str) -> str:
+    lines = [ln.strip() for ln in out.splitlines() if ln.strip()]
+    return lines[-1] if lines else ""
+
+
+def boot_epoch(m: Machine) -> int:
+    _, out = m.sh("start-up time of this Mac", "/usr/sbin/sysctl -n kern.boottime")
+    return int(out.split("sec = ")[1].split(",")[0])
+
+
+def write_root_file(m: Machine, label: str, path: str, text: str, mode: str = "644") -> None:
+    """Write a root-owned file the way the cutover writes its files: a staged copy, then install."""
+    staging = Path("/private/tmp/rehearsal-v7-staging.txt")
+    staging.write_text(text)
+    m.sh(label, f"sudo /bin/mkdir -p /var/db/branchleft-cards && "
+                f"sudo /usr/bin/install -m {mode} -o root -g wheel {staging} {path}")
+
+
+def accounts_text(uid: str, agent: str = AGENT) -> str:
+    return f"OLD_USER={OLD}\nOLD_UID={uid}\nAGENT_USER={agent}\nNEW_USER={ADMIN}\n"
+
+
+def ok_spec(*patterns: str, timeout: float = 120.0) -> Spec:
+    return Spec(checks=(rc0(),) + tuple(has(p) for p in patterns), timeout=timeout)
+
+
+def refuse(pattern: str, typed: str | None = None, timeout: float = 300.0) -> Spec:
+    return Spec(checks=(stopped(), has(pattern)), typed=typed, timeout=timeout)
+
+
+def file_state(r: Runner, ident: str, card: str, path: str, want: str,
+               user: str | None = None) -> None:
+    _, out = r.machine.sh(f"is {path} {want}", f"test -e {path} && echo present || echo absent",
+                          user=user, check=False)
+    got = last_line(out)
+    r.side(ident, card, got == want, f"{path} is {got}; the card needs it {want}")
+
+
+def still_there(r: Runner, label: str) -> None:
+    _, out = r.machine.sh("is the old account still there", f"dscl . -read /Users/{OLD} "
+                          "UniqueID >/dev/null 2>&1 && echo there || echo gone", check=False)
+    r.side(f"R2.3.still-there.{label}", "R2", last_line(out) == "there",
+           "after a refusal the old account is still there: nothing was deleted")
+
+
+def setup(r: Runner) -> str:
+    """Make the stand-in accounts, the homes and the root-owned files. Returns the old number."""
+    c, m = r.ctx, r.machine
+    m.add_account(OLD, "Rehearsal Old", "present", admin=True)
+    m.add_account(ADMIN, "Rehearsal Admin", "admin", admin=True)
+    m.add_account(AGENT, "Rehearsal Agent", "agent", admin=False)
+    token = try_secure_token(r)
+    r.side("setup.token", "R2", token, "the new admin account holds a secure token on this runner"
+           if token else "this runner gave no secure token: the good delete is not rehearsed")
+    uid = last_line(m.sh("old account number", f"id -u {OLD}")[1])
+    m.sh("plant the old home, as the old account: odd names, repositories, a link out, "
+         "excluded items", PLANT_OLD, user=OLD)
+    m.sh("plant a file the old account owns outside its home, as the old account",
+         PLANT_OUTSIDE, user=OLD)
+    write_root_file(m, "the accounts file, as the cutover writes it", ACCOUNTS, accounts_text(uid))
+    boot = boot_epoch(m)
+    write_root_file(m, "the cutover result, as the cutover writes it", CUTOVER,
+                    f"PASS cutover stopped={boot - 3600} boot={boot} probes=29\n")
+    m.sh("lock the old account the way the cutover does: no shell, not an administrator",
+         f"sudo /usr/bin/dscl . -create /Users/{OLD} UserShell /usr/bin/false && "
+         f"sudo /usr/sbin/dseditgroup -o edit -d {OLD} -t user admin")
+    c.values.update({"KEYNAME": "rehearsal-key", "BADDASH": "-rehearsal",
+                     "BADSPACE": "rehearsal key", "BLANK": " ", "CONFIRM": OLD,
+                     "WRONGNAME": "rehearsal-oldx", "DASHNAME": "-" + OLD,
+                     "SPACENAME": "rehearsal old", "NLNAME": "rehearsal\nold",
+                     "BADHOST": "-oProxyCommand=x", "HOST": "rehearsal.invalid", "OLD_UID": uid})
+    return uid
+
+
+def key_rows(r: Runner) -> None:
+    """Card L1: the new key, its guards, its go-back."""
+    r.block("L1.0", spec=ok_spec("password accepted"))
+    r.block("L1.3", spec=refuse("STOP: use a name", typed="BADDASH"), label="L1.3 name with a dash")
+    r.block("L1.3", spec=refuse("STOP: use a name", typed="BADSPACE"), label="L1.3 name with a space")
+    r.block("L1.3", spec=refuse("STOP: use a name", typed="BLANK"), label="L1.3 name of a space only")
+    r.block("L1.3", spec=Spec(checks=(rc0(), has("key name saved")), typed="KEYNAME"),
+            label="L1.3 name")
+    r.block("L1.4", spec=Spec(checks=(rc0(), has("SHA256:"), has("key made")),
+                              answers=("pp", "pp"), timeout=120.0), label="L1.4 make the key")
+    r.block("L1.4", spec=refuse("already exists"), label="L1.4 second run (key exists)")
+    r.block("L1.5", spec=ok_spec(r"^ssh-ed25519 "))
+    r.block("L1.6", spec=ok_spec(r"^[A-Za-z0-9+/]{12} rehearsal-key$"))
+    r.block("L1.7", spec=refuse("not in the right form", typed="BADHOST"),
+            label="L1.7 host that starts with a dash")
+    r.block("L1.7", spec=refuse("login with the new key failed", typed="HOST"),
+            label="L1.7 host that does not answer")
+    r.block("L1.8", spec=ok_spec("key files removed"))
+    file_state(r, "L1.8.key", "L1", "/Users/rehearsal-admin/.ssh/rehearsal-key", "absent",
+               user=ADMIN)
+    r.block("L1.8", spec=refuse("no key is saved"), label="L1.8 second run")
+
+
+def copy_rows(r: Runner) -> None:
+    """Card R1: the copy, its guards, a full disk, and the second run."""
+    m = r.machine
+    r.block("R1.3", spec=Spec(checks=(rc0(), has(r"^DONE copy: \d+ names copied, names match"),
+                                      has("repositories checked")), timeout=3600.0),
+            label="R1.3 copy")
+    _, listing = m.sh("names in the archive (names only, for the checks)",
+                      f"tar -tf {COPY}/old-account.tar | sed 's:/$::'", user=ADMIN, check=False)
+    listed = set(listing.splitlines())
+    for keep in ("./Documents/loose note.txt", "./-dash.txt", "./link-outside"):
+        r.side(f"R1.3.keep {keep}", "R1", keep in listed, f"the copy keeps {keep!r}")
+    for leave in ("./.cache", "./.cache/x", "./Library/Caches/junk", "./.lima", "./.lima/disk"):
+        r.side(f"R1.3.leave-out {leave}", "R1", leave not in listed,
+               f"the copy leaves out {leave!r} (exclude list)")
+    file_state(r, "R1.3.result", "R1", RESULT, "present", user=ADMIN)
+    backup = f"{COPY}/COPY-RESULT.good"
+    m.sh("keep the good result for the later rows", f"cp {RESULT} {backup}", user=ADMIN)
+    # Work that was never pushed stops the copy, and leaves no result behind.
+    m.sh("make a repository with work that is not pushed, as the old account", UNPUSHED, user=OLD)
+    try:
+        r.block("R1.3", spec=refuse("a repository has work that is not pushed"),
+                label="R1.3 work that is not pushed")
+        file_state(r, "R1.3.unpushed.result", "R1", RESULT, "absent", user=ADMIN)
+    finally:
+        m.sh("remove the unpushed repository", 'rm -rf "$HOME/branchLeft/dirty"', user=OLD,
+             check=False)
+    # A file-size limit stands in for a full disk: the archive cannot be written in full.
+    r.block("R1.3", spec=refuse("the copy did not finish", timeout=900.0),
+            label="R1.3 full disk (file-size limit)",
+            text="(ulimit -f 1; " + r.fixture.blocks["R1.3"].text + ")")
+    file_state(r, "R1.3.full-disk.result", "R1", RESULT, "absent", user=ADMIN)
+    m.sh("put the good result back", f"cp -f {backup} {RESULT}", user=ADMIN)
+    # Accounts that name the wrong account, and a name of the wrong form.
+    uid = r.ctx.values["OLD_UID"]
+    for label, text, pattern in (
+        ("agent name is the new admin account's", accounts_text(uid, agent=ADMIN),
+         "two of the three names"),
+        ("agent name starts with a dash", accounts_text(uid, agent="-x"), "wrong form"),
+    ):
+        write_root_file(m, f"accounts file: {label}", ACCOUNTS, text)
+        try:
+            r.block("R1.3", spec=refuse(pattern), label=f"R1.3 accounts: {label}")
+        finally:
+            write_root_file(m, "restore the accounts file", ACCOUNTS, accounts_text(uid))
+    m.sh("make the agent account an administrator, for one row",
+         f"sudo /usr/sbin/dseditgroup -o edit -a {AGENT} -t user admin")
+    try:
+        r.block("R1.3", spec=refuse("the agent account is an administrator"),
+                label="R1.3 agent account is an administrator")
+    finally:
+        m.sh("take the agent account out of administration again",
+             f"sudo /usr/sbin/dseditgroup -o edit -d {AGENT} -t user admin", check=False)
+    r.block("R1.3", spec=Spec(checks=(rc0(), has(r"^DONE copy: \d+ names copied")), timeout=3600.0),
+            label="R1.3 second run")
+
+
+def hand_rows(r: Runner) -> None:
+    """Card R2 step 1: hand the files outside the home to the new admin account."""
+    m = r.machine
+    r.block("R2.1", spec=Spec(checks=(rc0(), has(r"^DONE hand over")), timeout=3600.0),
+            label="R2.1 hand over")
+    _, owner = m.sh("owner of the file the old account had outside its home",
+                    "stat -f %Su /Users/Shared/rehearsal-old-owned.txt", check=False)
+    r.side("R2.1.owner", "R2", last_line(owner) == ADMIN,
+           "the file now belongs to the new admin account")
+    m.sh("make a file the old account owns, which cannot be changed",
+         'echo x > /Users/Shared/rehearsal-old-locked.txt', user=OLD)
+    m.sh("make it unchangeable", "sudo /usr/bin/chflags uchg /Users/Shared/rehearsal-old-locked.txt")
+    try:
+        r.block("R2.1", spec=Spec(checks=(stopped(), has("Operation not permitted"),
+                                          has("Full Disk Access")), timeout=3600.0),
+                label="R2.1 a file refuses the change")
+    finally:
+        m.sh("make it changeable again", "sudo /usr/bin/chflags nouchg "
+             "/Users/Shared/rehearsal-old-locked.txt", check=False)
+    r.block("R2.1", spec=Spec(checks=(rc0(), has(r"^DONE hand over")), timeout=3600.0),
+            label="R2.1 after the change is allowed")
+    r.block("R2.1", spec=Spec(checks=(rc0(), has(r"^DONE hand over")), timeout=3600.0),
+            label="R2.1 second run")
+
+
+def delete_rows(r: Runner) -> None:
+    """Card R2 step 3: the guards of the delete, one at a time; then the delete itself."""
+    m = r.machine
+    for label, value in (("typed a wrong name", "WRONGNAME"),
+                         ("typed a name with a dash first", "DASHNAME"),
+                         ("typed a name with a space", "SPACENAME"),
+                         ("typed a name with a new line in it", "NLNAME"),
+                         ("typed only a space", "BLANK")):
+        r.block("R2.3", spec=refuse("name you typed", typed=value), label=f"R2.3 {label}")
+        still_there(r, label)
+    boot = boot_epoch(m)
+    cutover_cases = (
+        ("cutover result is missing", None, "cutover result is missing"),
+        ("cutover says it did not pass", f"FAIL cutover stopped={boot - 3600} boot={boot} probes=28",
+         "did not record a pass"),
+        ("the Mac restarted before the stop", f"PASS cutover stopped={boot + 10} boot={boot} probes=29",
+         "has not restarted"),
+        ("the cutover result is out of date", f"PASS cutover stopped={boot - 3600} boot={boot - 100} probes=29",
+         "has not restarted"),
+    )
+    for label, text, pattern in cutover_cases:
+        try:
+            if text is None:
+                m.sh("make the cutover result missing", f"sudo /bin/rm -f {CUTOVER}")
+            else:
+                write_root_file(m, f"cutover result: {label}", CUTOVER, text + "\n")
+            r.block("R2.3", spec=refuse(pattern, typed="CONFIRM"), label=f"R2.3 {label}")
+            still_there(r, label)
+        finally:
+            boot_now = boot_epoch(m)
+            write_root_file(m, "restore the cutover result", CUTOVER,
+                            f"PASS cutover stopped={boot_now - 3600} boot={boot_now} probes=29\n")
+    backup = f"{COPY}/COPY-RESULT.good"
+    for label, script, pattern in (
+        ("copy result is missing", f"rm -f {RESULT}", "not marked clean"),
+        ("copy says work is not pushed",
+         f"sed -i '' 's/repositories with work not pushed: 0/repositories with work not pushed: 1/' {RESULT}",
+         "not marked clean"),
+        ("archive no longer matches the copy result",
+         f"sed -i '' 's/^archive entries: [0-9]*/archive entries: 99999/' {RESULT}",
+         "no longer matches"),
+    ):
+        try:
+            m.sh(f"make the copy result stand-in: {label}", script, user=ADMIN)
+            r.block("R2.3", spec=refuse(pattern, typed="CONFIRM"), label=f"R2.3 {label}")
+            still_there(r, label)
+        finally:
+            m.sh("put the good copy result back", f"cp -f {backup} {RESULT}", user=ADMIN,
+                 check=False)
+    # A program the old account runs from its own home is not a system helper: the delete stops.
+    start = ('mkdir -p "$HOME/rehearsal-bin" && cp /bin/sleep "$HOME/rehearsal-bin/rehearsal-runner" && '
+             '("$HOME/rehearsal-bin/rehearsal-runner" 900 >/dev/null 2>&1 &) && echo started')
+    m.sh("start a program from the old home, as the old account", start, user=OLD)
+    try:
+        r.block("R2.3", spec=refuse("still running something", typed="CONFIRM"),
+                label="R2.3 the old account runs a program")
+        still_there(r, "running")
+    finally:
+        m.sh("stop that program", f"sudo /usr/bin/pkill -U {r.ctx.values['OLD_UID']} "
+             "-f rehearsal-runner; true", check=False)
+    # Not locked, or still an administrator: the delete stops.
+    m.sh("unlock the old account, for one row", f"sudo /usr/bin/dscl . -change /Users/{OLD} "
+         "UserShell /usr/bin/false /bin/zsh")
+    try:
+        r.block("R2.3", spec=refuse("is not locked", typed="CONFIRM"), label="R2.3 not locked")
+        still_there(r, "unlocked")
+    finally:
+        m.sh("lock the old account again", f"sudo /usr/bin/dscl . -change /Users/{OLD} "
+             "UserShell /bin/zsh /usr/bin/false", check=False)
+    m.sh("make the old account an administrator, for one row",
+         f"sudo /usr/sbin/dseditgroup -o edit -a {OLD} -t user admin")
+    try:
+        r.block("R2.3", spec=refuse("is not locked", typed="CONFIRM"),
+                label="R2.3 old account is an administrator")
+        still_there(r, "administrator")
+    finally:
+        m.sh("take the old account out of administration again",
+             f"sudo /usr/sbin/dseditgroup -o edit -d {OLD} -t user admin", check=False)
+    # The good case: the delete, then the proof that the record and the home are gone.
+    r.block("R2.3", spec=Spec(checks=(rc0(), has(r"^DONE delete: the old account is gone$")),
+                              typed="CONFIRM", timeout=900.0), label="R2.3 delete")
+    _, gone = m.sh("is the old account gone",
+                   f"dscl . -read /Users/{OLD} UniqueID >/dev/null 2>&1 && echo record-there || echo record-gone; "
+                   f"test -e /Users/{OLD} && echo home-there || echo home-gone", check=False)
+    r.side("R2.3.gone", "R2", "record-gone" in gone and "home-gone" in gone,
+           "the old account record and its home are gone")
+    r.block("R2.3", spec=refuse("does not match", typed="CONFIRM"), label="R2.3 second run")
+
+
+def clean_rows(r: Runner) -> None:
+    """Card R2 step 4: the temporary folders, the saved number, the old sudo rule file."""
+    m = r.machine
+    uid = r.ctx.values["OLD_UID"]
+    m.sh("a folder the old account left, which other accounts can write into",
+         f"sudo /bin/mkdir -p /private/var/folders/zz/rehearsal-open && "
+         f"sudo /usr/sbin/chown {uid} /private/var/folders/zz/rehearsal-open && "
+         f"sudo /bin/chmod 775 /private/var/folders/zz/rehearsal-open")
+    try:
+        r.block("R2.4", spec=refuse("another account can write"), label="R2.4 a folder others can write")
+    finally:
+        m.sh("close the folder to other accounts", "sudo /bin/chmod 755 "
+             "/private/var/folders/zz/rehearsal-open", check=False)
+    rule = "/etc/sudoers.d/branchleft-owner-always-ask"
+    m.sh("a sudo rule file that names the agent account", "sudo /bin/sh -c 'printf \"Defaults:"
+         f"{AGENT} timestamp_timeout=0\\n\" > {rule}' && sudo /bin/chmod 440 {rule}")
+    r.block("R2.4", spec=refuse("names the agent account"), label="R2.4 rule names the agent account")
+    m.sh("a sudo rule file the old account left", "sudo /bin/sh -c 'printf \"Defaults:"
+         f"{OLD} timestamp_timeout=0\\n\" > {rule}' && sudo /bin/chmod 440 {rule}")
+    m.sh("hide the saved number, for one row", f"sudo /bin/mv {NUMBER} {NUMBER}.aside")
+    try:
+        r.block("R2.4", spec=refuse("saved number is missing"), label="R2.4 saved number missing")
+    finally:
+        m.sh("put the saved number back", f"sudo /bin/mv {NUMBER}.aside {NUMBER}", check=False)
+    r.block("R2.4", spec=Spec(checks=(rc0(), has("removed"), has(r"^DONE clean-up")), timeout=900.0),
+            label="R2.4 clean-up")
+    r.side("R2.4.sudo rule", "R2", True, "the old sudo rule file is removed by the block")
+    r.block("R2.4", spec=Spec(checks=(rc0(), has(r"^DONE clean-up")), timeout=900.0),
+            label="R2.4 second run")
+
+
+def coverage(fixture) -> list[str]:
+    """Every step either has a block in the fixture, or a reason it runs only by hand."""
+    with_block = {f"{b.card}.{b.step}" for b in fixture.blocks.values()}
+    return [f"step {s.card}.{s.step} has no command and no reason"
+            for s in fixture.steps
+            if f"{s.card}.{s.step}" not in with_block and f"{s.card}.{s.step}" not in REASONS]
+
+
+def rehearse(fixture_path: Path) -> int:
+    fixture = load_fixture(fixture_path)
+    problems = v7_check.check(fixture_path) + coverage(fixture)
+    for line in problems:
+        print(line)
+    if problems:
+        return 1
+    ctx: Ctx = new_ctx()
+    runner = Runner(fixture, ctx, {}, Machine(ctx))
+    runner.machine.mask()
+    for ident, reason in sorted(REASONS.items()):
+        runner.record(ident, ident.split(".")[0], "NOT REHEARSABLE", "-", reason)
+    try:
+        setup(runner)
+        key_rows(runner)
+        copy_rows(runner)
+        hand_rows(runner)
+        delete_rows(runner)
+        clean_rows(runner)
+    except SystemExit as exc:
+        runner.record("stopped", "0", "FAIL", "-", f"the run stopped: {exc}")
+    finally:
+        for which in list(runner.terminals):
+            runner.end_terminal(which)
+    summary(runner.rows, fixture)
+    failed = [row.ident for row in runner.rows if row.verdict == "FAIL"]
+    print(f"failed rows: {failed}")
+    return 1 if failed else 0
+
+
+def main(argv: list[str]) -> int:
+    mode, path = argv[1], Path(argv[2])
+    if mode == "check":
+        problems = v7_check.check(path) + coverage(load_fixture(path))
+        for line in problems:
+            print(line)
+        print(f"{len(problems)} problems")
+        return 1 if problems else 0
+    if mode == "rehearse":
+        if sys.platform != "darwin":
+            raise SystemExit("the rehearsal runs only on a throwaway macOS machine")
+        return rehearse(path)
+    raise SystemExit(f"unknown mode {mode}")
+
+
+if __name__ == "__main__":
+    raise SystemExit(main(sys.argv))
