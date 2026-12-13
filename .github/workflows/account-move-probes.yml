@@ -1,0 +1,67 @@
+name: DO NOT MERGE account move probes
+
+# Four probes that settle design questions for the account move (branchLeft/workspace#4874), on
+# throwaway GitHub-hosted macOS machines. Each probe is tools/account_probes/probe.py N. It makes
+# invented accounts with random passwords, reads no secret, and never prints one. The pull request
+# that carries it is a draft and is never merged. This workflow does not run the account rehearsal:
+# that workflow is removed from this branch.
+
+on:
+  push:
+    branches: [agent/4874-account-move-probes]
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}-${{ github.run_id }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  probes:
+    strategy:
+      fail-fast: false
+      matrix:
+        # macos-15 is the runner the rehearsal uses. macos-14 and macos-13 are the older images
+        # GitHub offers; the owner's Mac is macOS 14.3.1, so macos-14 is the closest.
+        runner: [macos-15, macos-14, macos-13]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 180
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: The runner (facts only)
+        run: |
+          sw_vers
+          uname -m
+          python3 --version
+          python3 -c 'import sys; assert sys.version_info >= (3, 12), sys.version'
+          id
+          sudo -n true && echo "passwordless sudo: yes"
+
+      - name: "Probe 1: the lock"
+        id: p1
+        timeout-minutes: 45
+        run: python3 -B tools/account_probes/probe.py 1
+
+      - name: "Probe 2: the drop folder"
+        id: p2
+        if: ${{ !cancelled() }}
+        timeout-minutes: 30
+        run: python3 -B tools/account_probes/probe.py 2
+
+      - name: "Probe 3: Docker for another account"
+        id: p3
+        if: ${{ !cancelled() }}
+        timeout-minutes: 60
+        run: python3 -B tools/account_probes/probe.py 3
+
+      - name: "Probe 4: writable by the agent account"
+        id: p4
+        if: ${{ !cancelled() }}
+        timeout-minutes: 45
+        run: python3 -B tools/account_probes/probe.py 4
