@@ -1106,7 +1106,7 @@ Good: `given back`. Afterwards remove the mark with `/usr/bin/sudo /bin/rm -f /v
     Good: the two numbers are equal and above 0. Different, or 0: STOP and paste the line.
 15. [new admin account] One list of everything you copied out, to read before anything is deleted: each folder, its file count and its size.
     ```
-    for d in "$HOME/Documents/from-present-account"/*(N/); do echo "$d  files: $(/usr/bin/find "$d" -type f | /usr/bin/wc -l | /usr/bin/tr -d ' ')  size: $(/usr/bin/du -sh "$d" | /usr/bin/awk '{print $1}')"; done; echo "folders copied: $(/bin/ls -1 "$HOME/Documents/from-present-account" 2>/dev/null | /usr/bin/wc -l | /usr/bin/tr -d ' ')"
+    for d in "$HOME/Documents/from-present-account"/*(N/); do [ "${d:t}" = loose-files ] && continue; echo "$d  files: $(/usr/bin/find "$d" -type f | /usr/bin/wc -l | /usr/bin/tr -d ' ')  size: $(/usr/bin/du -sh "$d" | /usr/bin/awk '{print $1}')"; done; echo "folders copied: $(/bin/ls -1 "$HOME/Documents/from-present-account" 2>/dev/null | /usr/bin/grep -vx loose-files | /usr/bin/wc -l | /usr/bin/tr -d ' ')"
     ```
     Good: one line per folder you chose, then `folders copied:` and the same count. Anything you meant to keep that is not listed: STOP, do not delete.
 16. [new admin account] Read this before you go on. This card does not copy the present account's Keychain (saved passwords and Wi-Fi), its Mail, Messages, Notes or Photos libraries, its browser profile or its settings. If any of those holds something only there, STOP now and reply on the card. If you use Time Machine, check that a backup of the present account finished today.
