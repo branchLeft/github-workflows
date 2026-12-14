@@ -1,10 +1,4 @@
-name: DO NOT MERGE macOS Secure Token off probe
-
-# Throwaway probe, on a one-use GitHub-hosted macOS VM, of which command takes a Secure Token away from a
-# standard account: (a) sudo fdesetup remove, (b) sysadminctl -secureTokenOff in prompt form under expect.
-# It creates invented accounts (testadmin, teststd, teststd2) with generated, masked passwords, and prints
-# only statuses, exit codes and login results. Runs only on pushes to agent/4874-token-off-probe.
-# This branch is never merged.
+name: macos card rehearsal (app folder)
 
 on:
   push:
@@ -14,16 +8,34 @@ permissions:
   contents: read
 
 jobs:
-  token-off-probe:
-    # macos-14 was cancelled before any step ran (run 49333270324: no runner assigned), so this is the
-    # next major, the same fallback as the rehearsal workflow. The owner's Mac is macOS 14.3.1.
+  rehearse:
     runs-on: macos-15
-    timeout-minutes: 30
+    timeout-minutes: 10
     steps:
-      - name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/checkout@v4
         with:
           persist-credentials: false
-
-      - name: Probe the Secure Token removal commands
-        run: python3 -B tools/token_probe/probe.py
+      - name: Make a stand-in app folder with open items
+        run: |
+          sudo rm -f /Applications/Xcode.app
+          sudo mkdir -p "/Applications/Xcode.app/Contents/a b"
+          sudo touch /Applications/Xcode.app/Contents/open "/Applications/Xcode.app/Contents/a b/world" /Applications/Xcode.app/Contents/closed
+          sudo chmod 775 "/Applications/Xcode.app/Contents/a b"
+          sudo chmod 664 /Applications/Xcode.app/Contents/open
+          sudo chmod 666 "/Applications/Xcode.app/Contents/a b/world"
+          sudo chmod 644 /Applications/Xcode.app/Contents/closed
+      - name: Run the card's block as written
+        run: |
+          zsh tools/app_folder/block.zsh | tee out.txt
+          grep -qx 'open to other accounts before: 3' out.txt
+          grep -qx 'open to other accounts after: 0' out.txt
+          grep -qx 'PASS: Xcode is closed to other accounts' out.txt
+      - name: Run it again on a closed folder
+        run: zsh tools/app_folder/block.zsh | grep -x 'PASS: Xcode is closed to other accounts'
+      - name: A change the system refuses must stop it
+        run: |
+          sudo chmod 666 /Applications/Xcode.app/Contents/open
+          sudo chflags uchg /Applications/Xcode.app/Contents/open
+          if zsh tools/app_folder/block.zsh > out.txt; then exit 1; fi
+          cat out.txt
+          grep -q '^STOP: macOS still refuses' out.txt
