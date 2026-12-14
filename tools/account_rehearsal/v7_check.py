@@ -33,7 +33,7 @@ DOCKER_CLI = {"/usr/local/bin/docker"}
 CARD_WORDS = {"Claude", "Chrome", "C", "usage", "limactl"}
 # The shell's own words, the card's helper functions and the words a block uses as plain text.
 SHELL_WORDS = {
-    "read", "echo", "printf", "export", "unset", "true", "false", "exit", "cd", "norm", "need",
+    "read", "echo", "printf", "export", "unset", "true", "false", "exit", "cd", "norm", "need", "trap",
     "short", "old_ok", "agent_ok", "old_ok_stopped", "if", "then", "else", "elif", "fi", "for", "do", "done",
     "case", "esac", "while", "return", "local", "typeset", "print", "eval", "test", "[", "{", "}",
     "(", ")", "C", "sh", "zsh", "set", "sudo", "shift", "sleep", "stat", "dscl", "id", "awk", "grep",

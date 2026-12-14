@@ -73,13 +73,13 @@ T_SHELL = "STOP: the old account's shell is not /usr/bin/false. Nothing is prove
 T_SUDO = "STOP: the old account still has a sudo rule. Nothing is proved."
 T_JOB = "STOP: a job waits in /var/at/jobs. Nothing is proved."
 T_CONTROLS = ("STOP: the agent account's checks are not 7 OK and the one expected FAILED. Nothing is proved; "
-              "reply on the Desk with the lines.")
+              "ask Claude in the agent account with the lines.")
 T_PROBE = "STOP: the test script is not root's, read-only, with the recorded digest. Nothing is proved."
 T_VM = ("STOP: the virtual machine's configuration is not readable as root, has no mounts line, or shares "
         "a folder of this Mac with it. Nothing is proved.")
-T_WRITABLE_NEW = "STOP: 1 path(s) became writable since the baseline. Nothing is proved; reply on the Desk with these lines."
-T_PROGRAM_FOLDER = ("STOP: the agent account can write where programs are kept. Nothing is proved; reply on the "
-                    "Desk with these lines.")
+T_WRITABLE_NEW = "STOP: 1 path(s) became writable since the baseline. Nothing is proved; ask Claude in the agent account with these lines."
+T_PROGRAM_FOLDER = ("STOP: the agent account can write where programs are kept. Nothing is proved; ask Claude in "
+                    "the agent account with these lines.")
 T_PROBES = "STOP: the probes did not all say REFUSED (28 refused of 29 probe lines, 0 other lines). Do not go on."
 T_PROGRAM = "STOP: the old account runs a program: LOOK rehearsal-case-program /private/tmp/rehearsal-case-program. Nothing is proved."
 T_PROGRAM_BIN = "STOP: the old account runs a program: LOOK sleep /bin/sleep. Nothing is proved."
@@ -92,7 +92,9 @@ T_NO_TOKEN = ("STOP: the new admin account has no Secure Token, so the start-up 
               "restart. Nothing was changed.")
 T_NO_OWNER = "STOP: the new admin account is not a Volume Owner on the disk's unlock list. Nothing was changed."
 T_RULE_NOT_MOVED = ("STOP: the sudo rule was not moved and the old rule is in place. Nothing else was changed; "
-                    "reply on the Desk.")
+                    "ask Claude in the agent account.")
+T_BASELINE = ("STOP: the writable baseline is missing, is not root's, or has changed since card N1 step 5. "
+              "Nothing is proved. Ask Claude in the agent account with this line.")
 T_KEY_MISSING_N1 = "STOP: a key is missing or is not a plain file. Nothing was copied."
 T_KEY_COPY = "STOP: a key could not be copied. Nothing else was copied."
 T_PLIST = ("STOP: Docker is installed, but its helper file still names the old account, or does not name the "
@@ -103,9 +105,26 @@ PLIST_PASS = Spec((rc0(), lacks(r"^STOP: ")), ("admin",), None, 180.0)
 # N1 step 5: the closing (admin) and the baseline (agent), and the cases of each.
 PROGRAM_APP = "/Applications/Rehearsal Case App.app"  # made up: a space in its name, mode 777, an access entry
 OWNED_APP = "/Applications/Rehearsal Owned.app"  # made up: owned by the agent account, so its owner can write
+BASELINE_FILE = "/var/db/branchleft-cards/writable-baseline"  # root's record, written by card N1 step 5
+BASELINE_SAVED = "/private/tmp/rehearsal-baseline-saved"
+RECORD_FILE = "/var/db/branchleft-cards/closed-folders"  # root's record of what the closings closed
+
+
+def record_lines(r: Runner, label: str) -> int:
+    """The number of lines in the closed-folders record (0 if it is absent or empty)."""
+    _, out = r.machine.sh(label, f"sudo /usr/bin/wc -l < {RECORD_FILE} 2>/dev/null || echo 0", check=False, show=False)
+    return int(out.strip().splitlines()[-1] or 0)
+
+
+def record_has(r: Runner, text: str) -> bool:
+    """Whether the closed-folders record holds a line with this text."""
+    _, out = r.machine.sh(f"the record holds {text} (case)",
+                          f"sudo /usr/bin/grep -c -F '{text}' {RECORD_FILE} 2>/dev/null || echo 0",
+                          check=False, show=False)
+    return int(out.strip().splitlines()[-1] or 0) > 0
 # The one admin block also keeps the baseline and makes the folder; map-v7.json renames branchLeft to workspace.
 BASELINE_LINES = (has(r"^admin: 0  agent programs: 0$"), has(r"^end of list$"),
-                  has(r"^looking for folders that other accounts can change; about a minute$"),
+                  has(r"^looking for folders that other accounts can change; about three minutes, longer with many programs; nothing prints meanwhile$"),
                   has(r"^walk: [0-9]+ seconds;"), has(r"^closing and checks: [0-9]+ seconds"),
                   has(r"^baseline kept: [0-9]+ writable paths$"), has(r"^folder workspace ready$"),
                   has(r"^seconds for the whole block: [0-9]+$"))
@@ -114,7 +133,7 @@ CLOSED_OK = Spec((rc0(), has(r"^closed to other accounts: /Applications/"),
                   *BASELINE_LINES), ("admin",), None, 600.0)
 NOTHING_TO_CLOSE = Spec((rc0(), has(r"^nothing to close: no program folder is writable"),
                          has(r"^PASS: nothing to close; the list is empty$"), lacks(r"^STOP"),
-                         has(r"^looking for folders that other accounts can change; about a minute$"),
+                         has(r"^looking for folders that other accounts can change; about three minutes, longer with many programs; nothing prints meanwhile$"),
                          has(r"^baseline kept: [0-9]+ writable paths$"), has(r"^folder workspace ready$")),
                         ("admin",), None, 600.0)
 SETUP_APP = ("sudo /bin/sh -c 'A=\"/Applications/Rehearsal Case App.app\"; mkdir -p \"$A/Contents/MacOS\" && "
@@ -767,6 +786,14 @@ def proof_section(r: Runner) -> None:
                lambda: r.machine.sh("Applications writable by others (case set-up)", "sudo chmod o+w /Applications"),
                lambda: r.machine.sh("Applications not writable by others again (case tear-down)",
                                     "sudo chmod o-w /Applications", check=False))
+    proof_case(r, "the writable baseline changed after card N1 step 5 (one line added as root)",
+               exact_stop(T_BASELINE),
+               lambda: r.machine.sh("the baseline saved, and one line added to it (case set-up)",
+                                    f"sudo /bin/sh -c 'cp -p {BASELINE_FILE} {BASELINE_SAVED} && "
+                                    f"echo /private/tmp/rehearsal-added >> {BASELINE_FILE}'"),
+               lambda: r.machine.sh("the baseline put back as it was (case tear-down)",
+                                    f"sudo /bin/sh -c 'cp -p {BASELINE_SAVED} {BASELINE_FILE} && "
+                                    f"rm -f {BASELINE_SAVED}'", check=False))
     proof_run(r, "N3.4 (after the cases: the state is as it was)", False, stop, boot)
 
 
@@ -800,6 +827,7 @@ def program_folders(r: Runner) -> None:
     # The image as it is: its program folders are writable to the agent account, so the closing changes them.
     r.block("N1.5", "admin")
     r.block("N1.5", "admin", label="N1.5 (the second run changes nothing)", primary=False, spec=NOTHING_TO_CLOSE)
+    before_owned = record_lines(r, "the record's line count before the owned folder's stop (case)")
     # Case: a folder the agent account owns stays writable whatever the mode, so the closing must stop.
     r.machine.sh("a folder the agent account owns (case set-up)",
                  f"sudo /bin/sh -c 'mkdir -p \"{OWNED_APP}\" && chmod 755 \"{OWNED_APP}\" && "
@@ -808,10 +836,18 @@ def program_folders(r: Runner) -> None:
             spec=Spec((stopped(), has(r"^still writable, owned by the agent account: /Applications/Rehearsal Owned\.app$"),
                        has(r"^STOP: 1 path\(s\) stay writable")), ("admin",), None, 600.0))
     _, out = r.machine.sh("the baseline after the owned folder's stop (case)",
-                          f"sudo /bin/sh -c 'test -e \"{agent_home}/.branchleft-writable-baseline\" && echo PRESENT || echo ABSENT'",
+                          f"sudo /bin/sh -c 'test -e {BASELINE_FILE} && echo PRESENT || echo ABSENT'",
                           show=False)
     r.side("N1.5 (owned folder): no baseline kept", "N1", out.strip() == "ABSENT", out.strip())
     r.machine.sh("the owned folder removed (case tear-down)", f"sudo rm -rf \"{OWNED_APP}\"", check=False)
+    # Case: a run stopped after the closing, pasted again with nothing left to close, ends in PASS and the
+    # record still holds what the stopped run wrote (the owned folder) and what the first run wrote.
+    r.block("N1.5", "admin", label="N1.5 (pasted again after the stop: PASS, nothing left to close)",
+            primary=False, spec=NOTHING_TO_CLOSE)
+    after_owned = record_lines(r, "the record's line count after the stopped run pasted again (case)")
+    r.side("N1.5 (stopped, then pasted again): the record is complete", "N1",
+           before_owned > 0 and after_owned >= before_owned and record_has(r, "Rehearsal Owned.app"),
+           f"{before_owned} lines before the stop, {after_owned} after the paste")
     # Case: a 777 app with a space in its name and an access entry is closed; its other modes do not change.
     r.machine.sh("an app with a space in its name, mode 777, and an access entry (case set-up)", SETUP_APP)
     before, _ = snapshot(r, "the made-up app's modes before the closing (case)")
@@ -825,8 +861,13 @@ def program_folders(r: Runner) -> None:
            problem or f"{len(before)} items")
     no_entry = not any("allow" in line and "write" in line for line in acl)
     r.side("N1.5 (made-up app): the access entry is gone", "N1", no_entry, " ".join(acl) or "none")
+    before_second = record_lines(r, "the record's line count before the second run (case)")
     r.block("N1.5", "admin", label="N1.5 (the second run changes nothing, made-up app)", primary=False,
             spec=NOTHING_TO_CLOSE)
+    after_second = record_lines(r, "the record's line count after the second run (case)")
+    r.side("N1.5 (a second run keeps the first list)", "N1",
+           before_second > 0 and after_second >= before_second and record_has(r, "Rehearsal Case App.app"),
+           f"{before_second} lines before the second run, {after_second} after")
     again, _ = snapshot(r, "the made-up app's modes after the second run (case)")
     r.side("N1.5 (made-up app): the second run changes no mode", "N1", again == after,
            "same modes" if again == after else "modes changed by the second run")
