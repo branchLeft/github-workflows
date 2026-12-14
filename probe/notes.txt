@@ -1,1 +1,2 @@
 Verified push probe for branchLeft/workspace#4874. This file is a text file.
+A second line, added by the verified-push probe with the hook step.
