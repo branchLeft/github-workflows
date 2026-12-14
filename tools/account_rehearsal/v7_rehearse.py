@@ -71,8 +71,6 @@ CRON_LINE = "17 3 * * * /usr/bin/true"
 
 # The whole sentence of each STOP the proof and the cutover can print for one check.
 T_NOT_ADMIN = "STOP: the old account is still an administrator, or its number changed. Nothing is proved."
-T_NOT_DISABLED = "STOP: the old account is not shown as disabled. Nothing is proved."
-T_SHELL = "STOP: the old account's shell is not /usr/bin/false. Nothing is proved."
 T_SUDO = "STOP: the old account still has a sudo rule. Nothing is proved."
 T_JOB = "STOP: a job waits in /var/at/jobs. Nothing is proved."
 T_CONTROLS = ("STOP: the agent account's checks are not 8 OK. Nothing is proved; "
@@ -84,8 +82,10 @@ T_WRITABLE_NEW = "STOP: 1 path(s) became writable since the baseline. Nothing is
 T_PROGRAM_FOLDER = ("STOP: the agent account can write where programs are kept. Nothing is proved; ask Claude in "
                     "the agent account with these lines.")
 T_PROBES = "STOP: the probes did not all say REFUSED (28 refused of 29 probe lines, 0 other lines). Do not go on."
-T_PROGRAM = "STOP: the old account runs a program: LOOK rehearsal-case-program /private/tmp/rehearsal-case-program. Nothing is proved."
-T_PROGRAM_BIN = "STOP: the old account runs a program: LOOK sleep /bin/sleep. Nothing is proved."
+T_LOG_OUT = ("If you logged in to it after the restart, log it out and paste this block again. "
+             "Nothing is proved.")
+T_PROGRAM = "STOP: the old account runs a program: LOOK rehearsal-case-program /private/tmp/rehearsal-case-program. " + T_LOG_OUT
+T_PROGRAM_BIN = "STOP: the old account runs a program: LOOK sleep /bin/sleep. " + T_LOG_OUT
 T_NOT_RESTARTED = "STOP: the Mac has not restarted since the stop in card N3 step 2. Nothing is proved."
 T_SCREEN = "STOP: the screen in front belongs to another account. Nothing is proved."
 T_KEYS_MISSING = "STOP: card N1 is not done: a key is missing in the agent account. Nothing was changed."
@@ -487,6 +487,18 @@ def cron_gone_and_saved(r: Runner, label: str) -> None:
     r.side(label, "N3", got == ["GONE", "SAVED"], f"got {got}")
 
 
+def account_state(r: Runner, label: str, admin: str) -> None:
+    """The old account is the owner's personal account after the move: it must stay usable. Read: in the
+    admin group or not, its shell, whether the directory calls it disabled, and one command run as it."""
+    old = r.ctx.present
+    _, out = r.machine.sh(label, f"dseditgroup -o checkmember -m {old} admin 2>/dev/null | cut -d' ' -f1; "
+                          f"dscl . -read /Users/{old} UserShell | awk '{{print $2}}'; "
+                          f"sudo pwpolicy -u {old} -getpolicy 2>&1 | grep -qi disabled && echo DISABLED || echo ENABLED; "
+                          f"sudo su - {old} -c 'echo RUNS' 2>/dev/null | tail -1", check=False, show=False)
+    got = out.split()
+    r.side(label, "N3", got == [admin, "/bin/zsh", "ENABLED", "RUNS"], f"got {got}")
+
+
 def cron_back(r: Runner, label: str) -> None:
     old = r.ctx.present
     _, out = r.machine.sh(label, f"sudo /usr/bin/crontab -u {old} -l 2>&1", check=False, show=False)
@@ -563,17 +575,19 @@ def cutover_section(r: Runner) -> None:
     mid_stop(r, pre)
     r.block("N3.2", "admin", label="N3.2", text=n32_text(r))
     cron_gone_and_saved(r, "N3.2: the old account's cron table is removed and saved, not empty")
-    r.block("N3.2.2", "admin", label="N3.2 go-back (undoes the rule and the lock)")
+    account_state(r, "N3.2: the old account is usable and not an administrator", "no")
+    r.block("N3.2.2", "admin", label="N3.2 go-back (puts the rule and the administrator right back)")
     r.side("N3.2 go-back: the rule is the original, byte for byte", "N3",
            rule_digest(r, "the rule's digest after the go-back") == pre, "the digest is as before the cutover")
     cron_back(r, "N3.2 go-back: the old account's cron table is back")
+    account_state(r, "N3.2 go-back: the old account is an administrator again", "yes")
     r.block("N3.2", "admin", label="N3.2 (again after the go-back)", primary=False, text=n32_text(r))
 
 
 # ------------------------------------------------------------------ card N3 step 4: the proof
 PROOF_OK = (
     rc0(), has(r"^restarted after the stop: yes$"), has(r"^old account has no cron table: yes$"),
-    has(r"^old account: locked, no shell, no sudo rule, no waiting job$"),
+    has(r"^old account: not an administrator, no sudo rule, no waiting job$"),
     has(r"^old account runs nothing: yes$"),
     has(r"^agent account checks: 8 OK$"),
     has(r"^test script: root, read-only, recorded digest$"),
@@ -716,21 +730,11 @@ def proof_section(r: "V7Runner") -> None:
                lambda: (install_program(), run_program([program, "3600"])()), stop_old)
     proof_case(r, "a program of the old account in a system folder (/bin/sleep)", exact_stop(T_PROGRAM_BIN),
                run_program(["/bin/sleep", "600"]), stop_old)
-    proof_case(r, "not locked (still an administrator)", exact_stop(T_NOT_ADMIN),
+    proof_case(r, "still an administrator", exact_stop(T_NOT_ADMIN),
                lambda: r.machine.sh("the old account put back in the admin group (case set-up)",
                                     f"sudo dseditgroup -o edit -a {old} -t user admin"),
                lambda: r.machine.sh("the old account out of the admin group again (case tear-down)",
                                     f"sudo dseditgroup -o edit -d {old} -t user admin", check=False))
-    proof_case(r, "enabled again, out of the admin group", exact_stop(T_NOT_DISABLED),
-               lambda: r.machine.sh("the old account enabled again (case set-up)",
-                                    f"sudo pwpolicy -u {old} -enableuser"),
-               lambda: r.machine.sh("the old account disabled again (case tear-down)",
-                                    f"sudo pwpolicy -u {old} -disableuser", check=False))
-    proof_case(r, "shell put back", exact_stop(T_SHELL),
-               lambda: r.machine.sh("the old account's shell put back to /bin/zsh (case set-up)",
-                                    f"sudo dscl . -create /Users/{old} UserShell /bin/zsh"),
-               lambda: r.machine.sh("the old account's shell put back to /usr/bin/false (case tear-down)",
-                                    f"sudo dscl . -create /Users/{old} UserShell /usr/bin/false", check=False))
     proof_case(r, "a sudo rule of the old account", exact_stop(T_SUDO),
                lambda: r.machine.sh("a sudo rule for the old account (case set-up)",
                                     f"sudo sh -c 'echo \"{old} ALL = (root) NOPASSWD: /usr/bin/true\" > "
@@ -959,10 +963,10 @@ def specs_v7(ctx: Ctx) -> dict[str, Spec]:
                       has(r"^both keys are in the agent account$"), has(r"^CHECKS PASSED: nothing has been changed yet$"),
                       has(r"^old account's cron table kept$"), has(r"^rule moved to the agent account$"),
                       has(r"^agent account holds the rule; the old account does not$"),
-                      has(r"^old account is locked; its files are kept$"),
+                      has(r"^old account is an ordinary account now; its files are kept$"),
                       has(r"^nothing besides system helpers$"),
                       has(r"^PASS: the old account runs nothing; stop time kept$")), ("admin",)),
-        "N3.2.2": Spec((rc0(), has(r"^N3 go-back done: rule and lock undone; the old account's programs are not brought back$")),
+        "N3.2.2": Spec((rc0(), has(r"^N3 go-back done: rule and administrator right are back; the old account's programs are not brought back$")),
                        ("admin",)),
         "N1.gb": Spec((rc0(), has(r"N1 go-back done")), ("admin",)),
         "N2.gb": Spec((rc0(), has(r"N2 go-back done")), ("admin",)),

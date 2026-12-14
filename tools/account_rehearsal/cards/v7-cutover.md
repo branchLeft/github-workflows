@@ -284,10 +284,10 @@ Good: `N2 go-back done: service and mark removed; remove the registration on the
 
 ## Card N3: Account move, part 2: 3 of 3, the cutover
 
-**Ask:** Lock the old account, move its sudo rule to the agent account, stop its programs, restart, and prove the result, in about twelve minutes of your time.
+**Ask:** Move the old account's sudo rule to the agent account, take its administrator right away, stop its programs, restart, and prove the result, in about twelve minutes of your time.
 **Stops working:** from "close" (step 1) until the agent account is logged in again (step 5): agents do not run. CI from step 2, when the old account's programs end, until step 5 (about six minutes after the restart, while the agent account's virtual machine starts).
 **Stop for the night:** only after step 5 is done. A STOP is not a place to leave it: either finish the card, or run the go-back.
-**Removal:** the old account is removed within three days of this card, by the removal cards, which say so. Until then it is locked and its files are kept. If step 4 stops on the old account's lock (its shell, its disabled state, its sudo rule or a waiting job), the old account is removed the same day, and the removal cards say so.
+**After:** the old account stays as the owner's personal account: an ordinary account, not an administrator, with its files as they are. A later card clears the agents' keys and work logins out of it. The old name "present account" in the commands means this account.
 **Tested:** the commands on this card were run on macOS 15.8.3 in a test run, not on a real Mac. The test run used other folder names and stand-ins for the three apps (Docker, Claude and Chrome). Not tested on macOS 14.3.1; a restart, a login window and a LaunchAgent after the lock were not tested.
 
 **If a line starts with STOP, or anything looks different:** nothing gets worse by waiting. Copy the line, switch to the agent account, open Claude (you tested it in N1 step 7), paste the line and say which step you are at. If Claude does not open there, run the go-back in N3 step 2 and log in to the old account: the agents work there as before.
@@ -339,26 +339,23 @@ Good: `N2 go-back done: service and mark removed; remove the registration on the
    /usr/sbin/visudo -c >/dev/null
    exit 1
    RULE
-   [ "$(/usr/bin/sudo -l -U "$AGENT_USER" | /usr/bin/grep -c '^ *(_branchleftrunbook)')" = 1 ] && [ "$(/usr/bin/sudo -l -U "$OLD_USER" | /usr/bin/grep -c '^ *(_branchleftrunbook)')" = 0 ] && echo "agent account holds the rule; the old account does not" || { echo "STOP: the rule is not on the agent account alone. The lock has not been done; the go-back below puts the old rule back. Ask Claude in the agent account."; exit 1; }
+   [ "$(/usr/bin/sudo -l -U "$AGENT_USER" | /usr/bin/grep -c '^ *(_branchleftrunbook)')" = 1 ] && [ "$(/usr/bin/sudo -l -U "$OLD_USER" | /usr/bin/grep -c '^ *(_branchleftrunbook)')" = 0 ] && echo "agent account holds the rule; the old account does not" || { echo "STOP: the rule is not on the agent account alone. The old account is still an administrator; the go-back below puts the old rule back. Ask Claude in the agent account."; exit 1; }
    /bin/rm -f "$T" "$T.in"
-   /usr/bin/sudo /usr/sbin/dseditgroup -o edit -d "$OLD_USER" -t user admin || { echo "STOP: the rule is moved; the old account could not be taken out of the admin group. Nothing else was locked; ask Claude in the agent account."; exit 1; }
-   /usr/bin/sudo /usr/bin/dscl . -create "/Users/$OLD_USER" UserShell /usr/bin/false || { echo "STOP: the rule is moved and the old account is out of the admin group; its shell could not be changed. Ask Claude in the agent account."; exit 1; }
-   /usr/bin/sudo /usr/bin/pwpolicy -u "$OLD_USER" -disableuser || { echo "STOP: the rule is moved; the old account could not be disabled. Ask Claude in the agent account."; exit 1; }
-   /usr/bin/sudo /bin/sh -c 'umask 077; /usr/bin/crontab -u "$1" -l > /var/db/branchleft-cards/old-crontab 2>/dev/null; /usr/sbin/chown root:wheel /var/db/branchleft-cards/old-crontab; /bin/chmod 600 /var/db/branchleft-cards/old-crontab' sh "$OLD_USER" || { echo "STOP: the rule is moved and the old account is locked, but its cron table could not be saved, so nothing was removed from it. Ask Claude in the agent account."; exit 1; }
+   /usr/bin/sudo /usr/sbin/dseditgroup -o edit -d "$OLD_USER" -t user admin || { echo "STOP: the rule is moved; the old account could not be taken out of the admin group. Nothing else was changed; ask Claude in the agent account."; exit 1; }
+   /usr/bin/sudo /bin/sh -c 'umask 077; /usr/bin/crontab -u "$1" -l > /var/db/branchleft-cards/old-crontab 2>/dev/null; /usr/sbin/chown root:wheel /var/db/branchleft-cards/old-crontab; /bin/chmod 600 /var/db/branchleft-cards/old-crontab' sh "$OLD_USER" || { echo "STOP: the rule is moved and the old account is no longer an administrator, but its cron table could not be saved, so nothing was removed from it. Ask Claude in the agent account."; exit 1; }
    echo "old account's cron table kept"
    /usr/bin/sudo /usr/bin/crontab -u "$OLD_USER" -r 2>/dev/null; /usr/bin/sudo /bin/rm -f "/var/at/tabs/$OLD_USER"
-   /usr/bin/sudo /usr/bin/pwpolicy -u "$OLD_USER" -getpolicy 2>&1 | /usr/bin/grep -q 'disabled' || { echo "STOP: the rule is moved, the old account is out of the admin group and has no shell, but it is not shown as disabled. Ask Claude in the agent account."; exit 1; }
-   echo "old account is locked; its files are kept"
-   /usr/bin/sudo /bin/sh -c '/bin/mkdir -p /var/db/branchleft-cards && /bin/date +%s > /var/db/branchleft-cards/cutover-stopped' || { echo "STOP: the account is locked but the stop time could not be kept. Run the go-back, then this block again."; exit 1; }
+   echo "old account is an ordinary account now; its files are kept"
+   /usr/bin/sudo /bin/sh -c '/bin/mkdir -p /var/db/branchleft-cards && /bin/date +%s > /var/db/branchleft-cards/cutover-stopped' || { echo "STOP: the old account is no longer an administrator but the stop time could not be kept. Run the go-back, then this block again."; exit 1; }
    /usr/bin/sudo /usr/bin/pkill -KILL -u "$OLD_USER"
    /bin/sleep 3
    L="$(/usr/bin/sudo /bin/ps -U "$OLD_USER" -o pid=,comm= | /usr/bin/awk '{ sub(/^ +/, ""); sub(/^[0-9]+ +/, ""); p = $0; n = p; sub(/.*\//, "", n); s = (p ~ /^\/(System|usr\/libexec|usr\/sbin|sbin|Library\/Apple)\//); if (n ~ /^(sh|bash|zsh|dash|ksh|csh|tcsh|fish|perl|ruby|osascript|node)$/ || n ~ /^(python|perl|ruby|node)/) s = 0; if (!s && !(p in seen)) { seen[p] = 1; print "LOOK " (n == "" ? "(no name)" : n) " " (p == "" ? "(no readable path)" : p); bad = 1 } } END { if (!bad) print "nothing besides system helpers" }')"
    echo "$L"
-   echo "$L" | /usr/bin/grep -qx 'nothing besides system helpers' || { echo "STOP: the rule is moved, the account is locked and the stop time is kept, but it still runs the program on the LOOK line. Restart the Mac now (step 3); step 4 checks again. Ask Claude in the agent account with that line if step 4 stops."; exit 1; }
+   echo "$L" | /usr/bin/grep -qx 'nothing besides system helpers' || { echo "STOP: the rule is moved and the stop time is kept, but the old account still runs the program on the LOOK line. Restart the Mac now (step 3); step 4 checks again. Ask Claude in the agent account with that line if step 4 stops."; exit 1; }
    echo "PASS: the old account runs nothing; stop time kept"
    )
    ```
-   Good: `old account is signed out`, `new admin account: Secure Token and Volume Owner`, `both keys are in the agent account`, `CHECKS PASSED`, `old account's cron table kept`, `rule moved to the agent account`, `agent account holds the rule; the old account does not`, `old account is locked; its files are kept`, `nothing besides system helpers`, then `PASS: the old account runs nothing; stop time kept`. Any `STOP:` line: read what it says was done; the go-back below undoes the rule and the lock.
+   Good: `old account is signed out`, `new admin account: Secure Token and Volume Owner`, `both keys are in the agent account`, `CHECKS PASSED`, `old account's cron table kept`, `rule moved to the agent account`, `agent account holds the rule; the old account does not`, `old account is an ordinary account now; its files are kept`, `nothing besides system helpers`, then `PASS: the old account runs nothing; stop time kept`. Any `STOP:` line: read what it says was done; the go-back below undoes the rule and the lock.
 
    **Go back** (from the new admin account; undoes the rule, the lock and the removed cron table; the old account can sign in and administer again, and the programs that were ended are not started again):
    ```
@@ -367,15 +364,13 @@ Good: `N2 go-back done: service and mark removed; remove the registration on the
    need OLD_USER OLD_UID || exit 1
    [ "$(/usr/bin/id -u -- "$OLD_USER")" = "$OLD_UID" ] || { echo "STOP: the old account's number changed. Nothing was changed."; exit 1; }
    /usr/bin/sudo /bin/sh -c 'B=/var/db/branchleft-cards/runbook-rule-before-cutover; F=/etc/sudoers.d/branchleft-runbook; [ -f "$B" ] || exit 1; /bin/cp -p "$B" "$F.new" && /bin/mv -f "$F.new" "$F" && /usr/sbin/visudo -c >/dev/null' || { echo "STOP: the saved sudo rule could not be put back. Nothing else was changed; ask Claude in the agent account."; exit 1; }
-   /usr/bin/sudo /usr/bin/pwpolicy -u "$OLD_USER" -enableuser || { echo "STOP: the rule is back; the old account could not be enabled. Ask Claude in the agent account."; exit 1; }
-   /usr/bin/sudo /usr/bin/dscl . -create "/Users/$OLD_USER" UserShell /bin/zsh || { echo "STOP: the rule is back and the account is enabled; its shell could not be restored. Ask Claude in the agent account."; exit 1; }
-   /usr/sbin/dseditgroup -o checkmember -m "$OLD_USER" admin 2>/dev/null | /usr/bin/grep -q '^yes' || /usr/bin/sudo /usr/sbin/dseditgroup -o edit -a "$OLD_USER" -t user admin || { echo "STOP: the rule is back and the account is enabled; it could not be put back in the admin group. Ask Claude in the agent account."; exit 1; }
-   /usr/bin/sudo /bin/sh -c 'if [ -s "$1" ]; then /usr/bin/crontab -u "$2" "$1"; fi' sh /var/db/branchleft-cards/old-crontab "$OLD_USER" || { echo "STOP: the rule and the account are back, but the saved cron table could not be put back. Ask Claude in the agent account."; exit 1; }
+   /usr/sbin/dseditgroup -o checkmember -m "$OLD_USER" admin 2>/dev/null | /usr/bin/grep -q '^yes' || /usr/bin/sudo /usr/sbin/dseditgroup -o edit -a "$OLD_USER" -t user admin || { echo "STOP: the rule is back; the old account could not be put back in the admin group. Ask Claude in the agent account."; exit 1; }
+   /usr/bin/sudo /bin/sh -c 'if [ -s "$1" ]; then /usr/bin/crontab -u "$2" "$1"; fi' sh /var/db/branchleft-cards/old-crontab "$OLD_USER" || { echo "STOP: the rule and the administrator right are back, but the saved cron table could not be put back. Ask Claude in the agent account."; exit 1; }
    /usr/bin/sudo /bin/rm -f /var/db/branchleft-cards/cutover-stopped /var/db/branchleft-cards/cutover-result
-   echo "N3 go-back done: rule and lock undone; the old account's programs are not brought back"
+   echo "N3 go-back done: rule and administrator right are back; the old account's programs are not brought back"
    )
    ```
-   Good: `N3 go-back done: rule and lock undone; the old account's programs are not brought back`.
+   Good: `N3 go-back done: rule and administrator right are back; the old account's programs are not brought back`.
 
 3. [new admin account] Restart the Mac from the Apple menu. If a window says other users are logged in, click Restart. At the start-up screen choose the **new admin account** and type its password, `macos / owner-admin-account / login-password`, field `Password`. That is the password you typed a few minutes ago to switch back to this account, so it is known to work, and step 2 checked that this account can unlock the disk. Log in to the new admin account only. If the password is refused, check Caps Lock (the password field shows a Caps Lock symbol in the corner of the login window when it is on) and check that the keyboard is set to the right language. Apple's help says a reset message can appear after up to three tries; if none appears, restart the Mac and try again. If the reset appears, it asks for your Apple Account email or phone number and its password, and may ask for a verification code sent to your other devices. Apple's page is [If you forgot your Mac login password](https://support.apple.com/en-us/102633). On your phone, Claude at claude.ai can help you through this.
    Good: the new admin account's desktop. If this account is not shown at all, restart once and look again; if it is still not there, stop here and ask Claude on your phone.
@@ -396,15 +391,12 @@ Good: `N2 go-back done: service and mark removed; remove the registration on the
    [ "$(/usr/bin/stat -f %Su /dev/console)" = "$(/usr/bin/id -un)" ] || { echo "STOP: the screen in front belongs to another account. Nothing is proved."; exit 1; }
    /usr/bin/sudo /usr/bin/crontab -u "$OLD_USER" -l 2>&1 | /usr/bin/grep -q 'no crontab' || { echo "STOP: the old account still has a cron table. Nothing is proved; ask Claude in the agent account."; exit 1; }
    echo "old account has no cron table: yes"
-   S2="$(/usr/bin/sudo /usr/bin/pwpolicy -u "$OLD_USER" -getpolicy 2>&1)"; U="$(/usr/bin/sudo /usr/bin/dscl . -read "/Users/$OLD_USER" UserShell | /usr/bin/awk '{print $2}')"
-   [ "$U" = /usr/bin/false ] || { echo "STOP: the old account's shell is not /usr/bin/false. Nothing is proved."; exit 1; }
-   echo "$S2" | /usr/bin/grep -q 'disabled' || { echo "STOP: the old account is not shown as disabled. Nothing is proved."; exit 1; }
    /usr/bin/sudo -l -U "$OLD_USER" 2>&1 | /usr/bin/grep -q 'not allowed to run sudo' || { echo "STOP: the old account still has a sudo rule. Nothing is proved."; exit 1; }
    if /usr/bin/sudo /bin/ls /var/at/jobs 2>/dev/null | /usr/bin/grep -q .; then echo "STOP: a job waits in /var/at/jobs. Nothing is proved."; exit 1; fi
-   echo "old account: locked, no shell, no sudo rule, no waiting job"
+   echo "old account: not an administrator, no sudo rule, no waiting job"
    [ "$(/bin/ps -ax -o pid= | /usr/bin/wc -l | /usr/bin/tr -d ' ')" -gt 50 ] || { echo "STOP: the program list could not be read. Nothing is proved."; exit 1; }
    R="$(/bin/ps -U "$OLD_USER" -o pid=,comm= | /usr/bin/awk '{ sub(/^ +/, ""); sub(/^[0-9]+ +/, ""); p = $0; n = p; sub(/.*\//, "", n); s = (p ~ /^\/(System|usr\/libexec|usr\/sbin|sbin|Library\/Apple)\//); if (n ~ /^(sh|bash|zsh|dash|ksh|csh|tcsh|fish|perl|ruby|osascript|node)$/ || n ~ /^(python|perl|ruby|node)/) s = 0; if (!s && !(p in seen)) { seen[p] = 1; print "LOOK " (n == "" ? "(no name)" : n) " " (p == "" ? "(no readable path)" : p); bad = 1 } } END { if (!bad) print "nothing besides system helpers" }')"
-   echo "$R" | /usr/bin/grep -qx 'nothing besides system helpers' || { echo "STOP: the old account runs a program: $R. Nothing is proved."; exit 1; }
+   echo "$R" | /usr/bin/grep -qx 'nothing besides system helpers' || { echo "STOP: the old account runs a program: $R. If you logged in to it after the restart, log it out and paste this block again. Nothing is proved."; exit 1; }
    echo "old account runs nothing: yes"
    C="$(/usr/bin/sudo -H -u "$AGENT_USER" /usr/bin/env -i HOME="/Users/$AGENT_USER" PATH=/usr/bin:/bin:/usr/sbin:/sbin NEWU="$NEW_USER" OLDU="$OLD_USER" NHOME="$HOME" PH="$(/usr/bin/dscl . -read "/Users/$OLD_USER" NFSHomeDirectory | /usr/bin/awk '{print $2}')" /bin/zsh -f <<'CONTROLS'
    C(){ if eval "$2" >/dev/null 2>&1; then print -r -- "OK       $1"; else print -r -- "FAILED   $1"; fi }
@@ -452,7 +444,7 @@ Good: `N2 go-back done: service and mark removed; remove the registration on the
    T="$(/usr/bin/mktemp)" && echo "PASS cutover stopped=$S boot=$B probes=29" > "$T" && /usr/bin/sudo /usr/bin/install -o root -g wheel -m 644 "$T" /var/db/branchleft-cards/cutover-result && /bin/rm -f "$T" && echo "PASS: cutover-result written" && /bin/cat /var/db/branchleft-cards/cutover-result
    )
    ```
-   Good: `restarted after the stop: yes`, `old account has no cron table: yes`, `old account: locked, no shell, no sudo rule, no waiting job`, `old account runs nothing: yes`, `agent account checks: 8 OK`, `test script: root, read-only, recorded digest`, `no listener of the old account, and no service port`, `virtual machine: no folder of this Mac is shared into it`, `29 of 29 refused`, `writable check: nothing under the program folders`, `writable paths new since the baseline: 0`, `writable check: no new writable path`, then a line that starts `PASS cutover` and `PASS: cutover-result written`. Any `STOP:` line: nothing is proved, and the old result is gone; ask Claude in the agent account with the line.
+   Good: `restarted after the stop: yes`, `old account has no cron table: yes`, `old account: not an administrator, no sudo rule, no waiting job`, `old account runs nothing: yes`, `agent account checks: 8 OK`, `test script: root, read-only, recorded digest`, `no listener of the old account, and no service port`, `virtual machine: no folder of this Mac is shared into it`, `29 of 29 refused`, `writable check: nothing under the program folders`, `writable paths new since the baseline: 0`, `writable check: no new writable path`, then a line that starts `PASS cutover` and `PASS: cutover-result written`. Any `STOP:` line: nothing is proved, and the old result is gone; ask Claude in the agent account with the line.
 
    Note for the reader: the agent account's checks run from this window; no shell of the agent account is opened.
 
