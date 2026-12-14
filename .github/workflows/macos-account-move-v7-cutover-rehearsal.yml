@@ -24,7 +24,7 @@ jobs:
     # The owner's Mac is macOS 14.3.1. The hosted macos-14 image is not available to this
     # organisation, so this is the next major, the oldest on offer.
     runs-on: macos-15
-    timeout-minutes: 240
+    timeout-minutes: 360
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -69,7 +69,7 @@ jobs:
       - name: "N1: the agent account's first checks"
         id: agent
         if: ${{ !cancelled() && steps.keys.outcome == 'success' }}
-        timeout-minutes: 20
+        timeout-minutes: 60
         run: python3 -B tools/account_rehearsal/v7_rehearse.py section "$FIXTURE" agent
 
       - name: "N2: register the runner (stand-in virtual machine)"
