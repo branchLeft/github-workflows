@@ -9,6 +9,7 @@ neighbour that must not be, and the real-API client is exercised against a local
 from __future__ import annotations
 
 import argparse
+import base64
 import contextlib
 import io
 import json
@@ -29,6 +30,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import ledger as led
 import ledger_http as net
+import ledger_owners as own
 import ledger_read as rd
 from ledger_http import Api
 from ledger_model import (
@@ -37,6 +39,7 @@ from ledger_model import (
     ConfigError,
     Exc,
     Kind,
+    NotFoundError,
     PlanHasNoRulesError,
     RateLimitError,
     RepoReport,
@@ -53,6 +56,11 @@ MERGED_AT = "2026-12-07T09:00:00Z"
 BEFORE_MERGE = "2026-12-07T08:00:00Z"
 AFTER_MERGE = "2026-12-07T10:00:00Z"
 START = "1" * 40
+BASE_SHA = "2" * 40
+MERGE = "3" * 40
+HEAD = "4" * 40
+OLD_HEAD = "5" * 40
+CODEOWNERS_TEXT = "/.github/workflows/ @example-org/owners\n"
 
 AGENT = {"login": "agent-app[bot]", "id": 111, "type": "Bot"}
 REVIEWER = {"login": "reviewer-app[bot]", "id": 222, "type": "Bot"}
@@ -106,7 +114,7 @@ class FakeApi:
                 if isinstance(found, ApiError):
                     raise found
                 return found
-        unreadable(f"GET {path} answered HTTP 404")
+        raise NotFoundError(f"GET {path} answered HTTP 404")
 
     def get(self, path: str) -> object:
         return self._answer(path)
@@ -234,6 +242,7 @@ class World:
         self.api.answers[f"/repos/{repo}/commits"] = self.commits
         # No required-status-checks rule: every check is judged, under the fallback rule.
         self.api.answers[f"/repos/{repo}/rules/branches/main"] = []
+        self.api.answers[f"/repos/{repo}/commits/{BASE_SHA}"] = commit_json(BASE_SHA)
 
     def require(self, contexts: Sequence[str], *, merge_queue: bool = False) -> None:
         """The branch's rules require these checks (and, optionally, use a merge queue)."""
@@ -301,8 +310,10 @@ class World:
         on_merge_commit: bool = False,
         title: str = "A change",
         author: str = "agent-app[bot]",
+        touched: Sequence[Json] = (),
     ) -> None:
-        """`on_merge_commit`: the checks ran on the merge commit (a merge queue), not the head."""
+        """`on_merge_commit`: the checks ran on the merge commit (a merge queue), not the head.
+        `touched`: the files the pull request changed, as the files endpoint lists them."""
         repo = self.repo
         self._entry(kind, sha, merged_by or AGENT)
         self.commits.append(commit_json(sha, AGENT, {"login": "web-flow"}))
@@ -314,11 +325,13 @@ class World:
                 "merge_commit_sha": merge_commit or sha,
             }
         ]
+        self.api.answers[f"/repos/{repo}/pulls/{number}/files?per_page=100"] = list(touched)
         self.api.answers[f"/repos/{repo}/pulls/{number}"] = {
             "number": number,
             "title": title,
             "user": {"login": author},
             "html_url": f"https://github.com/{repo}/pull/{number}",
+            "base": {"ref": base, "sha": BASE_SHA},
             "head": {"sha": head},
             "merge_commit_sha": merge_commit or sha,
             "merged_at": MERGED_AT,
@@ -2128,6 +2141,166 @@ class Command(unittest.TestCase):
                 led.parse_config({**good, "deploy_workflows": text})
 
 
+def file_json(name: str, previous: str | None = None) -> Json:
+    blob: Json = {"filename": name, "status": "modified"}
+    if previous is not None:
+        blob["previous_filename"] = previous
+    return blob
+
+
+def codeowners_blob(text: str) -> Json:
+    """The contents endpoint's answer for a file: base64, with the line breaks GitHub adds."""
+    encoded = base64.encodebytes(text.encode("utf-8")).decode("ascii")
+    return {"type": "file", "encoding": "base64", "size": len(text), "content": encoded}
+
+
+def owner_world(
+    *,
+    touched: Sequence[Json] = (file_json(".github/workflows/ci.yml"),),
+    reviews: Sequence[object] | None = None,
+    merged_by: Json | None = AGENT,
+    codeowners: str | None = CODEOWNERS_TEXT,
+    private: bool = True,
+) -> World:
+    """A private (or public) repository with one pull request merged to main, whose base carries
+    `codeowners` (None: no CODEOWNERS file at all)."""
+    world = World()
+    if not private:
+        world.api.answers[f"/repos/{REPO}"] = {"default_branch": "main", "private": False}
+    world.add_merged_pull(7, MERGE, HEAD, merged_by=merged_by, reviews=reviews, touched=touched)
+    if codeowners is not None:
+        blob = codeowners_blob(codeowners)
+        world.api.answers[f"/repos/{REPO}/contents/.github/CODEOWNERS?ref={BASE_SHA}"] = blob
+    return world
+
+
+class OwnerPaths(unittest.TestCase):
+    """An agent merge of a path CODEOWNERS gives to the owner, in a private repository, needs an
+    approval by an owner at the merged head, given before the merge. Public repositories are
+    enforced by GitHub and are not read."""
+
+    def judge(self, world: World) -> RepoReport:
+        return world.audit(cfg(owner_ids="5"))
+
+    def test_an_agent_merge_of_an_owned_path_without_an_owner_approval_is_reported(self) -> None:
+        report = self.judge(owner_world())
+        self.assertEqual(kinds(report), [Kind.OWNER_PATH])
+        self.assertEqual(report.exceptions[0].pr, 7)
+        self.assertIn("1 owned path", report.exceptions[0].description)
+
+    def test_an_owner_approval_at_the_merged_head_before_the_merge_is_clean(self) -> None:
+        reviews = [review_json(OWNER, "APPROVED", HEAD)]
+        self.assertEqual(kinds(self.judge(owner_world(reviews=reviews))), [])
+
+    def test_a_path_the_codeowners_file_does_not_give_to_the_owner_is_clean(self) -> None:
+        report = self.judge(owner_world(touched=[file_json("docs/readme.md")]))
+        self.assertEqual(kinds(report), [])
+
+    def test_an_owner_merge_is_a_note_and_is_not_judged_as_an_agent_merge(self) -> None:
+        report = self.judge(owner_world(merged_by=OWNER, reviews=[]))
+        self.assertEqual(kinds(report), [])
+        self.assertEqual(report.owner_acts, 1)
+
+    def test_a_public_repository_is_not_read_for_owners(self) -> None:
+        world = owner_world(private=False)
+        self.assertEqual(kinds(self.judge(world)), [])
+        self.assertFalse(any("/contents/" in path for _, path in world.api.calls))
+
+    def test_no_codeowners_file_gives_no_finding(self) -> None:
+        self.assertEqual(kinds(self.judge(owner_world(codeowners=None))), [])
+
+    def test_a_file_renamed_out_of_an_owned_path_still_counts(self) -> None:
+        touched = [file_json("docs/new.md", previous=".github/workflows/old.yml")]
+        self.assertEqual(kinds(self.judge(owner_world(touched=touched))), [Kind.OWNER_PATH])
+
+    def test_the_last_matching_line_wins_and_a_line_without_owners_clears(self) -> None:
+        text = "/.github/workflows/ @example-org/owners\n/.github/workflows/docs/\n"
+        cleared = self.judge(
+            owner_world(codeowners=text, touched=[file_json(".github/workflows/docs/a.md")])
+        )
+        self.assertEqual(kinds(cleared), [])
+        still = self.judge(owner_world(codeowners=text, touched=[file_json(".github/workflows/ci.yml")]))
+        self.assertEqual(kinds(still), [Kind.OWNER_PATH])
+
+    def test_an_owner_approval_of_an_earlier_head_does_not_count(self) -> None:
+        reviews = [review_json(OWNER, "APPROVED", OLD_HEAD)]
+        self.assertIn(Kind.OWNER_PATH, kinds(self.judge(owner_world(reviews=reviews))))
+
+    def test_an_owner_approval_given_after_the_merge_does_not_count(self) -> None:
+        reviews = [review_json(OWNER, "APPROVED", HEAD, submitted=AFTER_MERGE)]
+        self.assertIn(Kind.OWNER_PATH, kinds(self.judge(owner_world(reviews=reviews))))
+
+    def test_a_later_change_request_withdraws_an_owner_approval(self) -> None:
+        reviews = [
+            review_json(OWNER, "APPROVED", HEAD),
+            review_json(OWNER, "CHANGES_REQUESTED", HEAD, submitted="2026-12-07T08:30:00Z"),
+        ]
+        self.assertIn(Kind.OWNER_PATH, kinds(self.judge(owner_world(reviews=reviews))))
+
+    def test_the_description_names_no_path_and_no_title(self) -> None:
+        touched = [file_json(".github/workflows/payroll-secret.yml")]
+        report = self.judge(owner_world(touched=touched))
+        text = report.exceptions[0].description
+        self.assertNotIn("payroll", text)
+        self.assertNotIn(".github", text)
+        self.assertNotIn("A change", text)
+
+    def test_a_codeowners_line_that_cannot_be_read_is_unreadable_not_clean(self) -> None:
+        report = self.judge(owner_world(codeowners="/.github/workflows/ [ci] @example-org/owners\n"))
+        self.assertEqual(kinds(report), [Kind.UNREADABLE])
+        self.assertIn("could not be judged", report.exceptions[0].description)
+        self.assertNotIn("[ci]", report.exceptions[0].description)
+
+    def test_a_base_commit_that_cannot_be_read_is_unreadable_not_no_file(self) -> None:
+        world = owner_world()
+        world.api.answers[f"/repos/{REPO}/commits/{BASE_SHA}"] = ApiError("base is gone")
+        report = self.judge(world)
+        self.assertIn(Kind.UNREADABLE, kinds(report))
+        self.assertNotIn(Kind.OWNER_PATH, kinds(report))
+
+    def test_a_codeowners_read_that_fails_is_unreadable_not_no_file(self) -> None:
+        world = owner_world(codeowners=None)
+        world.api.answers[f"/repos/{REPO}/contents/.github/CODEOWNERS?ref={BASE_SHA}"] = ApiError(
+            "GET contents answered HTTP 500"
+        )
+        self.assertIn(Kind.UNREADABLE, kinds(self.judge(world)))
+
+    def test_a_repository_whose_privacy_is_unknown_is_unreadable_for_an_agent_merge(self) -> None:
+        world = owner_world()
+        world.api.answers[f"/repos/{REPO}"] = {"default_branch": "main"}
+        report = self.judge(world)
+        self.assertIn(Kind.UNREADABLE, kinds(report))
+        self.assertIn("private", report.exceptions[0].description)
+
+
+class CodeOwnersRules(unittest.TestCase):
+    """The reading of a CODEOWNERS file that the owner-path rule depends on."""
+
+    def test_a_readable_file_is_judged_and_a_line_without_owners_is_fine(self) -> None:
+        lines = ["# note", "", "/a/ @example-org/owners", "*.md"]
+        self.assertIsNone(own.codeowners_problem(lines))
+
+    def test_a_character_class_is_refused_without_echoing_the_pattern(self) -> None:
+        problem = own.codeowners_problem(["/a/[x] @example-org/owners"])
+        self.assertIsNotNone(problem)
+        self.assertNotIn("[x]", problem or "")
+
+    def test_a_negated_pattern_is_refused(self) -> None:
+        self.assertIsNotNone(own.codeowners_problem(["!/a/ @example-org/owners"]))
+
+    def test_an_owner_that_is_not_an_account_or_team_is_refused(self) -> None:
+        self.assertIsNotNone(own.codeowners_problem(["/a/ owners"]))
+
+    def test_a_comment_after_the_owners_is_refused(self) -> None:
+        self.assertIsNotNone(own.codeowners_problem(["/a/ @example-org/owners #note"]))
+
+    def test_owned_paths_are_counted_once_each(self) -> None:
+        lines = ["/a/ @example-org/owners"]
+        self.assertEqual(own.owned_count(lines, ["a/x.yml", "a/x.yml", "b/y.yml"]), 1)
+        self.assertEqual(own.owned_count(lines, ["a/x.yml", "a/z.yml"]), 2)
+        self.assertEqual(own.owned_count([], ["a/x.yml"]), 0)
+
+
 class _Handler(BaseHTTPRequestHandler):
     log: ClassVar[list[tuple[str, str, str]]] = []
     plan: ClassVar[dict[str, list[tuple[int, dict[str, str], str]]]] = {}
@@ -2173,6 +2346,15 @@ class HttpClient(unittest.TestCase):
     def test_a_get_sends_the_token_and_parses_json(self) -> None:
         self.serve("/x", 200, '{"a": 1}')
         self.assertEqual(self.api.get("/x"), {"a": 1})
+
+    def test_a_404_is_a_not_found_error_and_a_403_is_only_unreadable(self) -> None:
+        self.serve("/missing", 404, '{"message": "Not Found"}')
+        with self.assertRaises(NotFoundError):
+            self.api.get("/missing")
+        self.serve("/forbidden", 403, '{"message": "Forbidden"}')
+        with self.assertRaises(ApiError) as caught:
+            self.api.get("/forbidden")
+        self.assertNotIsInstance(caught.exception, NotFoundError)
         self.assertEqual(_Handler.log[0][2], "Bearer secret-token")
 
     def test_pages_follows_the_next_link_and_joins_the_lists(self) -> None:
