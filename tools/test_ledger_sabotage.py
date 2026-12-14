@@ -22,12 +22,16 @@ MODULES = (
     "ledger_checks.py",
     "ledger_http.py",
     "ledger_model.py",
+    "ledger_owners.py",
     "ledger_read.py",
     "ledger_rules.py",
 )
+# Imported unedited by ledger_owners.py: the CODEOWNERS matcher the owner-path rule judges with.
+IMPORTED = ("codeowners_match.py",)
 TESTS = "test_ledger.py"
 TIMEOUT_SECONDS = 300
 RULES, READ, CLI = "ledger_rules.py", "ledger_read.py", "ledger.py"
+LEDGER_OWNERS = "ledger_owners.py"
 HTTP = "ledger_http.py"
 HTTP, CHECKS = "ledger_http.py", "ledger_checks.py"
 
@@ -240,7 +244,12 @@ SABOTAGES = (
         "pass",
     ),
     # --- approvals ---------------------------------------------------------------------------
-    S(RULES, "an approval must be of the final head", "and commit == head", "and True"),
+    S(
+        RULES,
+        "an approval must be of the final head",
+        "        and commit == head\n        and (",
+        "        and True\n        and (",
+    ),
     S(
         RULES,
         "an approval given after the merge approves nothing",
@@ -277,6 +286,121 @@ SABOTAGES = (
         "a merger must be on the allowed list",
         "if who is None or who.login.casefold() not in logins:",
         "if who is None:",
+    ),
+    # --- the owner paths: an agent's merge of a path CODEOWNERS gives the owner -------------
+    S(
+        RULES,
+        "an agent's merge of an owned path with no owner approval is a record",
+        "if touched and not owner_approved(pd.reviews, head, merged, self.cfg):",
+        "if False:",
+    ),
+    S(
+        RULES,
+        "a path CODEOWNERS does not give to an owner is not a record",
+        "if touched and not owner_approved(pd.reviews, head, merged, self.cfg):",
+        "if not owner_approved(pd.reviews, head, merged, self.cfg):",
+    ),
+    S(
+        RULES,
+        "an owner approval counts only at the final head",
+        'state == "APPROVED" and commit == head and identity_allowed(who, cfg.owners, cfg.owner_ids)',
+        'state == "APPROVED" and identity_allowed(who, cfg.owners, cfg.owner_ids)',
+    ),
+    S(
+        RULES,
+        "the reviewer App's approval alone does not satisfy the owner-path rule",
+        'state == "APPROVED" and commit == head and identity_allowed(who, cfg.owners, cfg.owner_ids)',
+        'state == "APPROVED" and commit == head and (identity_allowed(who, cfg.owners, cfg.owner_ids) or is_reviewer_bot(who, cfg))',
+    ),
+    S(
+        RULES,
+        "a CODEOWNERS line that cannot be judged is unreadable, not clean",
+        "if problem is not None:",
+        "if False:",
+    ),
+    S(
+        RULES,
+        "a repository with no CODEOWNERS file gives no owner-path finding",
+        "if owned.codeowners is None:",
+        "if False:",
+    ),
+    S(
+        RULES,
+        "each owned path is counted in the finding",
+        "paths = f\"{touched} owned path{'s' if touched != 1 else ''}\"",
+        "paths = f\"1 owned path{'s' if touched != 1 else ''}\"",
+    ),
+    S(
+        LEDGER_OWNERS,
+        "a line the matcher cannot read is refused",
+        "if not PATTERN_RE.match(tokens[0]) or not all(OWNER_RE.match(o) for o in tokens[1:]):",
+        "if False:",
+    ),
+    S(
+        READ,
+        "only an agent App's merge is read for owners",
+        'if data is None or not agent_merge(actor(data.pull, "merged_by"), self._cfg):',
+        "if data is None:",
+    ),
+    S(
+        READ,
+        "a public repository is not read for owners",
+        "        if f.private is False:\n            return",
+        "        if False:\n            return",
+    ),
+    S(
+        READ,
+        "a repository whose privacy is unknown is unreadable for an agent merge",
+        "        if f.private is None:",
+        "        if False:",
+    ),
+    S(
+        READ,
+        "the base commit must exist before its CODEOWNERS file is read",
+        'self._get(f, f"/commits/{base}")',
+        "None",
+    ),
+    S(
+        READ,
+        "a pull request at the files cap is unreadable",
+        "if len(listed) >= MAX_FILES:",
+        "if False:",
+    ),
+    S(
+        READ,
+        "a rename counts the name the file had before",
+        'if (old := maybe(item, "previous_filename", str)) is not None:',
+        "if (old := None) is not None:",
+    ),
+    S(
+        READ,
+        "a missing CODEOWNERS file at one place ends the search there",
+        "            except NotFoundError:\n                continue",
+        "            except NotFoundError:\n                return None",
+    ),
+    S(
+        READ,
+        "a failed read of CODEOWNERS is unreadable, not no file",
+        "            except NotFoundError:",
+        "            except ValueError:",
+    ),
+    S(
+        READ,
+        "a CODEOWNERS answer that is not an inline base64 file is unreadable",
+        'if at(blob, "type", str) != "file" or at(blob, "encoding", str) != "base64":',
+        "if False:",
+    ),
+    S(
+        HTTP,
+        "a 404 is a not-found error, so a missing file is absence",
+        "if error.code == 404:",
+        "if False:",
+    ),
+    S(
+        RULES,
+        "an owner's merge is not judged for owned paths",
+        "        if (owned := self.f.owners.get(n)) is not None:",
+        "        if False:",
     ),
     S(
         RULES,
@@ -537,6 +661,8 @@ def main() -> int:
     with tempfile.TemporaryDirectory() as scratch:
         directory = Path(scratch)
         shutil.copy(HERE / TESTS, directory / TESTS)
+        for name in IMPORTED:
+            shutil.copy(HERE / name, directory / name)
         for name, text in sources.items():
             (directory / name).write_text(text, encoding="utf-8")
         for sabotage in SABOTAGES:

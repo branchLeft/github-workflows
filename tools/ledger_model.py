@@ -19,11 +19,17 @@ class Kind(StrEnum):
     NO_APPROVAL = "deployment-without-approval"
     OFF_BRANCH = "deployment-off-branch"
     UNGATED = "environment-ungated"
+    OWNER_PATH = "unapproved-owner-path"
     UNREADABLE = "unreadable"
 
 
 class ApiError(Exception):
     """A read that failed or answered something this tool cannot read. Never a pass."""
+
+
+class NotFoundError(ApiError):
+    """GitHub answered HTTP 404 for a path. Read where absence is a fact (a CODEOWNERS file
+    that is not there), and an ordinary unreadable record everywhere else."""
 
 
 class PlanHasNoRulesError(ApiError):
@@ -144,6 +150,15 @@ class PullData:
 
 
 @dataclass(frozen=True)
+class OwnerRead:
+    """For a pull request an agent merged in a private repository: the paths it touched (a rename
+    counts both names) and the CODEOWNERS file at its base commit, None when there is none."""
+
+    files: tuple[str, ...]
+    codeowners: tuple[str, ...] | None
+
+
+@dataclass(frozen=True)
 class RunData:
     workflow: str
     run: object
@@ -198,6 +213,7 @@ class Fetched:
     compared: dict[int, list[object]] = field(default_factory=dict)
     merged: dict[str, list[tuple[int, str | None]]] = field(default_factory=dict)
     pulls: dict[int, PullData] = field(default_factory=dict)
+    owners: dict[int, OwnerRead] = field(default_factory=dict)
     required: Required = Required(None, False)
     environments: dict[str, tuple[object, object]] = field(default_factory=dict)
     on_branch: dict[str, bool] = field(default_factory=dict)

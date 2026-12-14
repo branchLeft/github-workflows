@@ -86,6 +86,8 @@
 /tools/ledger_checks.py                        @branchLeft/branchleft-admin
 /tools/ledger_http.py                          @branchLeft/branchleft-admin
 /tools/ledger_model.py                         @branchLeft/branchleft-admin
+/tools/ledger_owners.py                        @branchLeft/branchleft-admin
+/tools/codeowners_match.py                     @branchLeft/branchleft-admin
 /tools/ledger_read.py                          @branchLeft/branchleft-admin
 /tools/ledger_rules.py                         @branchLeft/branchleft-admin
 
