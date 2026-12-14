@@ -15,7 +15,9 @@ permissions:
 
 jobs:
   token-off-probe:
-    runs-on: macos-14
+    # macos-14 was cancelled before any step ran (run 49333270324: no runner assigned), so this is the
+    # next major, the same fallback as the rehearsal workflow. The owner's Mac is macOS 14.3.1.
+    runs-on: macos-15
     timeout-minutes: 30
     steps:
       - name: Checkout
