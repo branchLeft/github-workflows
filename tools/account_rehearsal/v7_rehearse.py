@@ -72,7 +72,7 @@ T_NOT_DISABLED = "STOP: the old account is not shown as disabled. Nothing is pro
 T_SHELL = "STOP: the old account's shell is not /usr/bin/false. Nothing is proved."
 T_SUDO = "STOP: the old account still has a sudo rule. Nothing is proved."
 T_JOB = "STOP: a job waits in /var/at/jobs. Nothing is proved."
-T_CONTROLS = ("STOP: the agent account's checks are not 7 OK and the one expected FAILED. Nothing is proved; "
+T_CONTROLS = ("STOP: the agent account's checks are not 8 OK. Nothing is proved; "
               "ask Claude in the agent account with the lines.")
 T_PROBE = "STOP: the test script is not root's, read-only, with the recorded digest. Nothing is proved."
 T_VM = ("STOP: the virtual machine's configuration is not readable as root, has no mounts line, or shares "
@@ -105,14 +105,15 @@ PLIST_PASS = Spec((rc0(), lacks(r"^STOP: ")), ("admin",), None, 180.0)
 # N1 step 5: the closing (admin) and the baseline (agent), and the cases of each.
 PROGRAM_APP = "/Applications/Rehearsal Case App.app"  # made up: a space in its name, mode 777, an access entry
 OWNED_APP = "/Applications/Rehearsal Owned.app"  # made up: owned by the agent account, so its owner can write
-BASELINE_FILE = "/var/db/branchleft-cards/writable-baseline"  # root's record, written by card N1 step 5
+BASELINE_FILE = "/var/db/rehearsal-cards/writable-baseline"  # root's record, written by card N1 step 5 (renamed)
 BASELINE_SAVED = "/private/tmp/rehearsal-baseline-saved"
-RECORD_FILE = "/var/db/branchleft-cards/closed-folders"  # root's record of what the closings closed
+RECORD_FILE = "/var/db/rehearsal-cards/closed-folders"  # root's record of what the closings closed (renamed)
 
 
 def record_lines(r: Runner, label: str) -> int:
     """The number of lines in the closed-folders record (0 if it is absent or empty)."""
-    _, out = r.machine.sh(label, f"sudo /usr/bin/wc -l < {RECORD_FILE} 2>/dev/null || echo 0", check=False, show=False)
+    _, out = r.machine.sh(label, f"sudo /bin/sh -c '/usr/bin/wc -l < {RECORD_FILE}' 2>/dev/null || echo 0",
+                          check=False, show=False)
     return int(out.strip().splitlines()[-1] or 0)
 
 
@@ -241,10 +242,19 @@ def standins(ctx: Ctx, machine: Machine) -> None:
                "workspace-move.bundle >/dev/null && "
                "sudo chmod 644 /Users/Shared/branchleft-handover/workspace-move.bundle && "
                f"sudo chown -R {ctx.present}:staff /Users/Shared/branchleft-handover; ls -l /Users/Shared")
-    machine.sh("the guardrails folder and the managed settings file the checks of the agent account look for",
+    # Stand-ins for the guard: the package folder with its two files (root's, 644), and the managed settings
+    # file naming that folder. The real package is installed by its own install program, not by this card.
+    machine.sh("the guard's package and the managed settings file that names it (stand-ins)",
                "sudo install -d -m 755 /usr/local/libexec/branchleft-guardrails && "
+               "sudo sh -c 'echo commit > /usr/local/libexec/branchleft-guardrails/commit.txt && "
+               "echo tripwire > /usr/local/libexec/branchleft-guardrails/tripwire.py' && "
+               "sudo chown root:wheel /usr/local/libexec/branchleft-guardrails/commit.txt "
+               "/usr/local/libexec/branchleft-guardrails/tripwire.py && "
+               "sudo chmod 644 /usr/local/libexec/branchleft-guardrails/commit.txt "
+               "/usr/local/libexec/branchleft-guardrails/tripwire.py && "
                "sudo install -d -m 755 '/Library/Application Support/ClaudeCode' && "
-               "sudo sh -c 'echo {} > \"/Library/Application Support/ClaudeCode/managed-settings.json\"'")
+               "sudo sh -c 'echo /usr/local/libexec/branchleft-guardrails > "
+               "\"/Library/Application Support/ClaudeCode/managed-settings.json\"'")
     machine.start_background(ctx.present, ["/bin/sh", "-c", "exec sleep 3600"])
 
 
@@ -562,7 +572,7 @@ PROOF_OK = (
     rc0(), has(r"^restarted after the stop: yes$"), has(r"^old account has no cron table: yes$"),
     has(r"^old account: locked, no shell, no sudo rule, no waiting job$"),
     has(r"^old account runs nothing: yes$"),
-    has(r"^agent account checks: 7 OK and the one expected FAILED"),
+    has(r"^agent account checks: 8 OK$"),
     has(r"^test script: root, read-only, recorded digest$"),
     has(r"^no listener of the old account, and no service port$"),
     has(r"^virtual machine: no folder of this Mac is shared into it$"),
@@ -786,6 +796,13 @@ def proof_section(r: Runner) -> None:
                lambda: r.machine.sh("Applications writable by others (case set-up)", "sudo chmod o+w /Applications"),
                lambda: r.machine.sh("Applications not writable by others again (case tear-down)",
                                     "sudo chmod o-w /Applications", check=False))
+    proof_case(r, "the guard on commands the agents run is missing (its commit.txt is gone)", exact_stop(T_CONTROLS),
+               lambda: r.machine.sh("the guard's commit.txt moved aside (case set-up)",
+                                    "sudo mv /usr/local/libexec/branchleft-guardrails/commit.txt "
+                                    "/private/tmp/rehearsal-commit.txt"),
+               lambda: r.machine.sh("the guard's commit.txt put back (case tear-down)",
+                                    "sudo mv /private/tmp/rehearsal-commit.txt "
+                                    "/usr/local/libexec/branchleft-guardrails/commit.txt", check=False))
     proof_case(r, "the writable baseline changed after card N1 step 5 (one line added as root)",
                exact_stop(T_BASELINE),
                lambda: r.machine.sh("the baseline saved, and one line added to it (case set-up)",
