@@ -1,0 +1,33 @@
+#!/usr/bin/expect -f
+# Prompt form of: sysadminctl -secureTokenOff USER -password - -adminUser ADMIN -adminPassword -
+# The two answers come from the environment (STD_PW, ADMIN_PW), never from this file or the log.
+# Run as: expect -f secure_token_off.exp, with STD_USER, STD_PW, ADMIN_USER, ADMIN_PW set.
+
+log_user 1
+set timeout 180
+set answers [list $env(STD_PW) $env(ADMIN_PW)]
+set count 0
+
+spawn sudo sysadminctl -secureTokenOff $env(STD_USER) -password - -adminUser $env(ADMIN_USER) -adminPassword -
+
+expect {
+    -re {[Pp]assword[^\r\n]*:[ ]*} {
+        if {$count < [llength $answers]} {
+            send -- "[lindex $answers $count]\r"
+        } else {
+            send -- "\r"
+        }
+        incr count
+        exp_continue
+    }
+    timeout {
+        puts "EXPECT: timed out waiting for a prompt"
+        exit 124
+    }
+    eof
+}
+
+set result [wait]
+set code [lindex $result 3]
+puts "EXPECT: prompts answered=$count exit=$code"
+exit $code

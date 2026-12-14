@@ -1,0 +1,27 @@
+name: DO NOT MERGE macOS Secure Token off probe
+
+# Throwaway probe, on a one-use GitHub-hosted macOS VM, of which command takes a Secure Token away from a
+# standard account: (a) sudo fdesetup remove, (b) sysadminctl -secureTokenOff in prompt form under expect.
+# It creates invented accounts (testadmin, teststd, teststd2) with generated, masked passwords, and prints
+# only statuses, exit codes and login results. Runs only on pushes to agent/4874-token-off-probe.
+# This branch is never merged.
+
+on:
+  push:
+    branches: [agent/4874-token-off-probe]
+
+permissions:
+  contents: read
+
+jobs:
+  token-off-probe:
+    runs-on: macos-14
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Probe the Secure Token removal commands
+        run: python3 -B tools/token_probe/probe.py
