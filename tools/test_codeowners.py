@@ -110,6 +110,7 @@ SAMPLES: tuple[Sample, ...] = (
     _owned("tools/ledger_checks.py", "barrier: the ledger, which judges the delivery route"),
     _owned("tools/ledger_http.py", "barrier: the ledger, which judges the delivery route"),
     _owned("tools/ledger_model.py", "barrier: the ledger, which judges the delivery route"),
+    _owned("tools/ledger_owners.py", "barrier: the ledger, which judges the delivery route"),
     _owned("tools/ledger_read.py", "barrier: the ledger, which judges the delivery route"),
     _owned("tools/ledger_rules.py", "barrier: the ledger, which judges the delivery route"),
     _released("tools/docs-lint.test.sh", "released: gate test"),

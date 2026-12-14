@@ -114,7 +114,8 @@ class FakeApi:
                 if isinstance(found, ApiError):
                     raise found
                 return found
-        raise NotFoundError(f"GET {path} answered HTTP 404")
+        missing = f"GET {path} answered HTTP 404"
+        raise NotFoundError(missing)
 
     def get(self, path: str) -> object:
         return self._answer(path)
@@ -1310,6 +1311,7 @@ class RequiredChecks(unittest.TestCase):
         world.require([self.GATE], merge_queue=True)
         world.api.answers[f"/repos/{REPO}/pulls/6"] = {
             "number": 6,
+            "base": {"sha": BASE_SHA},
             "head": {"sha": "b" * 40},
             "merged_at": MERGED_AT,
             "merged_by": AGENT,
@@ -1841,6 +1843,7 @@ class Unreadable(unittest.TestCase):
         world.api.answers[f"/repos/{REPO}/pulls/3"] = {
             "number": 3,
             "html_url": "u",
+            "base": {"sha": BASE_SHA},
             "head": {"sha": "b" * 40},
             "merged_at": MERGED_AT,
             "merged_by": AGENT,
@@ -1852,6 +1855,7 @@ class Unreadable(unittest.TestCase):
             "check_runs": [check_run()]
         }
         world.api.answers[f"/repos/{REPO}/commits/{'b' * 40}/statuses"] = []
+        world.api.answers[f"/repos/{REPO}/pulls/3/files?per_page=100"] = []
         (found,) = world.audit().exceptions
         self.assertEqual(found.kind, Kind.UNREADABLE)
         self.assertIn("feed", found.description)
@@ -2219,8 +2223,26 @@ class OwnerPaths(unittest.TestCase):
             owner_world(codeowners=text, touched=[file_json(".github/workflows/docs/a.md")])
         )
         self.assertEqual(kinds(cleared), [])
-        still = self.judge(owner_world(codeowners=text, touched=[file_json(".github/workflows/ci.yml")]))
+        still = self.judge(
+            owner_world(codeowners=text, touched=[file_json(".github/workflows/ci.yml")])
+        )
         self.assertEqual(kinds(still), [Kind.OWNER_PATH])
+
+    def test_each_owned_path_is_counted_in_the_description(self) -> None:
+        touched = [file_json(".github/workflows/a.yml"), file_json(".github/workflows/b.yml")]
+        report = self.judge(owner_world(touched=touched))
+        self.assertIn("2 owned paths", report.exceptions[0].description)
+
+    def test_a_codeowners_file_at_the_root_is_found_when_none_is_under_github(self) -> None:
+        world = owner_world(codeowners=None)
+        world.api.answers[f"/repos/{REPO}/contents/CODEOWNERS?ref={BASE_SHA}"] = codeowners_blob(
+            CODEOWNERS_TEXT
+        )
+        self.assertEqual(kinds(self.judge(world)), [Kind.OWNER_PATH])
+
+    def test_a_pull_request_at_the_files_cap_is_unreadable_not_partly_judged(self) -> None:
+        world = owner_world(touched=[file_json(f"docs/{n}.md") for n in range(3000)])
+        self.assertEqual(kinds(self.judge(world)), [Kind.UNREADABLE])
 
     def test_an_owner_approval_of_an_earlier_head_does_not_count(self) -> None:
         reviews = [review_json(OWNER, "APPROVED", OLD_HEAD)]
@@ -2246,7 +2268,9 @@ class OwnerPaths(unittest.TestCase):
         self.assertNotIn("A change", text)
 
     def test_a_codeowners_line_that_cannot_be_read_is_unreadable_not_clean(self) -> None:
-        report = self.judge(owner_world(codeowners="/.github/workflows/ [ci] @example-org/owners\n"))
+        report = self.judge(
+            owner_world(codeowners="/.github/workflows/ [ci] @example-org/owners\n")
+        )
         self.assertEqual(kinds(report), [Kind.UNREADABLE])
         self.assertIn("could not be judged", report.exceptions[0].description)
         self.assertNotIn("[ci]", report.exceptions[0].description)
@@ -2264,6 +2288,12 @@ class OwnerPaths(unittest.TestCase):
             "GET contents answered HTTP 500"
         )
         self.assertIn(Kind.UNREADABLE, kinds(self.judge(world)))
+
+    def test_a_codeowners_file_too_large_to_inline_is_unreadable_not_empty(self) -> None:
+        world = owner_world(codeowners=None)
+        too_large = {"type": "file", "encoding": "none", "size": 2000000, "content": ""}
+        world.api.answers[f"/repos/{REPO}/contents/.github/CODEOWNERS?ref={BASE_SHA}"] = too_large
+        self.assertEqual(kinds(self.judge(world)), [Kind.UNREADABLE])
 
     def test_a_repository_whose_privacy_is_unknown_is_unreadable_for_an_agent_merge(self) -> None:
         world = owner_world()

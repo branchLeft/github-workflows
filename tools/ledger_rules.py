@@ -16,6 +16,7 @@ from ledger_model import (
     Exc,
     Fetched,
     Kind,
+    OwnerRead,
     PullData,
     RepoReport,
     RunData,
@@ -28,6 +29,7 @@ from ledger_model import (
     moment,
     unreadable,
 )
+from ledger_owners import codeowners_problem, owned_count
 
 DECISIVE_REVIEWS = frozenset({"APPROVED", "CHANGES_REQUESTED", "DISMISSED"})
 MERGE_ACTIVITY = frozenset({"pr_merge", "merge_queue_merge"})
@@ -95,16 +97,29 @@ def approver_allowed(who: Actor | None, cfg: Config) -> bool:
     return (who is not None and is_reviewer_bot(who, cfg)) or merger_allowed(who, cfg)
 
 
-def has_approval(reviews: list[object], head: str, merged: datetime, cfg: Config) -> bool:
-    """A qualifying reviewer (the reviewer bot, or an owner) has, as their latest decisive review
-    given no later than the merge, an approval of exactly the final head. A later change request
-    or dismissal withdraws an approval, an approval of an earlier head is not one of this head,
-    and an approval after the merge approves nothing that was merged."""
+def agent_merge(who: Actor | None, cfg: Config) -> bool:
+    """A merge by an agent App: an account on the allowed-mergers list, by login, type and id.
+    The owners are not on that list, so an owner's merge is never one of these."""
+    return identity_allowed(who, cfg.allowed_mergers, cfg.merger_ids)
+
+
+def latest_decisive(reviews: list[object], merged: datetime) -> list[tuple[str, str | None, Actor]]:
+    """Each reviewer's latest decisive review given no later than the merge: its state, the head
+    it was given on, and the reviewer. A later change request or dismissal replaces an approval,
+    and a review after the merge is not counted at all."""
     latest: dict[int, tuple[str, str | None, Actor]] = {}
     for r in reviews:
         who, state, sent = actor(r, "user"), at(r, "state", str), moment(r, "submitted_at")
         if who is not None and state in DECISIVE_REVIEWS and sent is not None and sent <= merged:
             latest[who.id] = (state, maybe(r, "commit_id", str), who)
+    return list(latest.values())
+
+
+def has_approval(reviews: list[object], head: str, merged: datetime, cfg: Config) -> bool:
+    """A qualifying reviewer (the reviewer bot, or an owner) has, as their latest decisive review
+    given no later than the merge, an approval of exactly the final head. A later change request
+    or dismissal withdraws an approval, an approval of an earlier head is not one of this head,
+    and an approval after the merge approves nothing that was merged."""
     return any(
         state == "APPROVED"
         and commit == head
@@ -113,7 +128,16 @@ def has_approval(reviews: list[object], head: str, merged: datetime, cfg: Config
             if who.login.endswith("[bot]")
             else identity_allowed(who, cfg.owners, cfg.owner_ids)
         )
-        for state, commit, who in latest.values()
+        for state, commit, who in latest_decisive(reviews, merged)
+    )
+
+
+def owner_approved(reviews: list[object], head: str, merged: datetime, cfg: Config) -> bool:
+    """An owner has, as their latest decisive review given before the merge, approved exactly the
+    final head. The same rule as `has_approval`, for the owner alone."""
+    return any(
+        state == "APPROVED" and commit == head and identity_allowed(who, cfg.owners, cfg.owner_ids)
+        for state, commit, who in latest_decisive(reviews, merged)
     )
 
 
@@ -301,6 +325,8 @@ class Judge:
                 self.owner_note(self.merge_note(p, pd.reviews, merger, n, head, merged))
             else:
                 self.record(Kind.UNAPPROVED, text)
+        if (owned := self.f.owners.get(n)) is not None:
+            self.owned_paths(n, head, merged, pd, owned)
         if red:
             more = f" and {len(red) - SHOWN} more" if len(red) > SHOWN else ""
             shown = ", ".join(clean(r, 60) for r in red[:SHOWN])
@@ -309,6 +335,29 @@ class Judge:
             )
         elif considered == 0:
             self.record(Kind.NO_CHECKS, f"{at_head} had no check run and no status at the merge.")
+
+    def owned_paths(
+        self, n: int, head: str, merged: datetime, pd: PullData, owned: OwnerRead
+    ) -> None:
+        """An agent's merge that touched a path CODEOWNERS gives to the owner needs an approval by
+        an owner at the merged head, given before the merge. No CODEOWNERS file gives no finding;
+        a file this tool cannot read is unreadable, never clean."""
+        if owned.codeowners is None:
+            return
+        problem = codeowners_problem(owned.codeowners)
+        if problem is not None:
+            text = f"the CODEOWNERS file at the base of PR #{n} could not be judged: {problem}"
+            self.lose(text, self.subject)
+            return
+        touched = owned_count(owned.codeowners, owned.files)
+        if touched and not owner_approved(pd.reviews, head, merged, self.cfg):
+            paths = f"{touched} owned path{'s' if touched != 1 else ''}"
+            merger = self.subject.who
+            text = (
+                f"PR #{n} was merged by {merger} touching {paths} of CODEOWNERS, with no "
+                f"approval by an owner at head {short(head)} given before the merge."
+            )
+            self.record(Kind.OWNER_PATH, text, pr=n)
 
     def run(self, rd: RunData) -> None:
         """Approvals and deployments of one run of a configured deploy workflow."""

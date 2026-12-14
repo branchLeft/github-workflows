@@ -6,6 +6,7 @@ absent. A rate limit that outlasts the retries ends the repository.
 
 from __future__ import annotations
 
+import base64
 import re
 import urllib.parse
 from collections.abc import Callable
@@ -18,6 +19,8 @@ from ledger_model import (
     Config,
     Entry,
     Fetched,
+    NotFoundError,
+    OwnerRead,
     PlanHasNoRulesError,
     PullData,
     RateLimitError,
@@ -31,10 +34,12 @@ from ledger_model import (
     maybe,
     unreadable,
 )
-from ledger_rules import MERGE_ACTIVITY, lost, name, short, stamp
+from ledger_owners import CODEOWNERS_PATHS
+from ledger_rules import MERGE_ACTIVITY, agent_merge, lost, name, short, stamp
 
 RUN_PATH_RE = re.compile(r"/actions/runs/(\d+)(?:/|$)")
 SHA_RE = re.compile(r"^[0-9a-f]{40}$")
+MAX_FILES = 3000  # the files endpoint lists at most this many, so a longer list is not read
 STARTED_STATES = frozenset({"in_progress", "success", "inactive"})  # the gate let the job start
 # The activity feed takes a period, not a time: the smallest one that holds the window.
 PERIODS = ((24.0, "day"), (24.0 * 7, "week"), (24.0 * 30, "month"), (24.0 * 92, "quarter"))
@@ -150,6 +155,7 @@ class Reader:
         self._commits(f)
         for number in dict.fromkeys(n for found in f.merged.values() for n, _ in found):
             self._pull(f, number)
+            self._ownership(f, number)
         for env in self._cfg.gated_environments.get(f.repo, ()):
             self._try(f, f"environment {clean(env, 60)}", partial(self._environment, f, env))
         for workflow in self._cfg.deploy_workflows.get(f.repo, ()):
@@ -273,6 +279,62 @@ class Reader:
         data = self._try(f, f"pull request #{number}", load, Subject(pr=number))
         if data is not None:
             f.pulls[number] = data
+
+    def _ownership(self, f: Fetched, number: int) -> None:
+        """The paths an agent's merge touched and the CODEOWNERS file at its base. Read only where
+        the owner-path rule can apply: a merge by an agent App, in a private repository. GitHub
+        enforces CODEOWNERS itself on a public one, so none is read there."""
+        data = f.pulls.get(number)
+        if data is None or not agent_merge(actor(data.pull, "merged_by"), self._cfg):
+            return
+        if f.private is None:
+            text = "could not tell whether the repository is private, so its owners were not judged"
+            f.lost.append(
+                lost(f.repo, f"pull request #{number}: {text}", Subject(pr=number), stamp(f.now))
+            )
+            return
+        if f.private is False:
+            return
+
+        def load() -> OwnerRead:
+            base = at(data.pull, "base.sha", str)
+            # The base commit must exist: a missing one must not read as a missing file.
+            self._get(f, f"/commits/{base}")
+            return OwnerRead(self._touched(f, number), self._codeowners(f, base))
+
+        got = self._try(f, f"the owned paths of pull request #{number}", load, Subject(pr=number))
+        if got is not None:
+            f.owners[number] = got
+
+    def _touched(self, f: Fetched, number: int) -> tuple[str, ...]:
+        """Every path the pull request changed, and the name each one had before a rename."""
+        listed = self._pages(f, f"/pulls/{number}/files?per_page=100")
+        if len(listed) >= MAX_FILES:
+            unreadable(f"pull request #{number} lists {MAX_FILES} files or more, which is the cap")
+        paths: list[str] = []
+        for item in listed:
+            paths.append(at(item, "filename", str))
+            if (old := maybe(item, "previous_filename", str)) is not None:
+                paths.append(old)
+        return tuple(dict.fromkeys(paths))
+
+    def _codeowners(self, f: Fetched, ref: str) -> tuple[str, ...] | None:
+        """The CODEOWNERS file at `ref`, where GitHub looks for it first. None when there is none
+        at any of the places; an answer that is not a file this tool can read is unreadable."""
+        for path in CODEOWNERS_PATHS:
+            try:
+                blob = self._get(f, f"/contents/{path}?ref={ref}")
+            except NotFoundError:
+                continue
+            if at(blob, "type", str) != "file" or at(blob, "encoding", str) != "base64":
+                unreadable(f"{path} at the base is not a file this tool can read")
+            try:
+                raw = base64.b64decode("".join(at(blob, "content", str).split()), validate=True)
+                text = raw.decode("utf-8")
+            except ValueError:  # binascii.Error and UnicodeDecodeError are both ValueErrors
+                unreadable(f"{path} at the base is not UTF-8 text this tool can read")
+            return tuple(text.splitlines())
+        return None
 
     # -- environments and deployments ---------------------------------------------------
 
