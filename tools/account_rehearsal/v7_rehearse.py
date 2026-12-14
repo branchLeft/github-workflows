@@ -61,7 +61,10 @@ PROBE_PATH = "/usr/local/libexec/branchleft-probes.zsh"
 PROBE_DIGEST = "ac9d93ec79429b0e"  # the digest the proof block expects of this file
 CARD_V6 = Path(__file__).resolve().parent / "cards" / "os-user-setup-cards-v6.md"
 PROOF_TIMEOUT = 1500.0
-READINGS = "/private/tmp/rehearsal-readings"
+# The proof block's walk over the program folders as the agent account: 236 s, 239 s and 257 s in the
+# passing runs of run 49193762971, and 202 s when the 180 s limit ended it. 540 s is about twice the slowest.
+WALK_TIMEOUT = 540.0
+READINGS ="/private/tmp/rehearsal-readings"
 READINGS_SRC = "/private/tmp/rehearsal-readings-src"
 OLD_CRON = "/var/db/rehearsal-cards/old-crontab"  # the card's /var/db/branchleft-cards, renamed
 CRON_LINE = "17 3 * * * /usr/bin/true"
@@ -167,7 +170,7 @@ def not_rehearsable(runner: Runner, bid: str) -> None:
     print(f"[{bid}] NOT REHEARSABLE: {reason}", flush=True)
 
 
-def exact_stop(text: str, timeout: float = 180.0) -> Spec:
+def exact_stop(text: str, timeout: float = WALK_TIMEOUT) -> Spec:
     """The block printed exactly this STOP line, the whole sentence, and ended with a failure."""
     return Spec((stopped(), has("^" + re.escape(text) + "$")), ("admin",), None, timeout)
 
@@ -666,7 +669,8 @@ def proof_case(r: Runner, label: str, spec: Spec, setup: Callable[[], object],
     r.side(f"N3.4 case: {label}: no result file", "N3", out.strip() == "ABSENT", out.strip())
 
 
-def proof_section(r: Runner) -> None:
+def proof_section(r: "V7Runner") -> None:
+    r.keep_going = True  # every case runs, so one red case does not hide the cases after it
     old, agent = r.ctx.present, r.ctx.agent
     program = "/private/tmp/rehearsal-case-program"
     agent_key = f"{home(agent)}/.config/branchleft/branchleft-agent.pem"
@@ -1003,19 +1007,24 @@ def unchanged(r: Runner, before: str) -> bool:
 class V7Runner(Runner):
     """The v6 Runner, with each block's names and maker identifiers filled for the stand-in's."""
 
+    keep_going = False  # True in the proof section: a timed-out case is a FAIL row and the next case runs
+
     def block(self, bid: str, account: str | None = None, **kwargs):  # type: ignore[override]
         if "text" not in kwargs or kwargs["text"] is None:
             kwargs["text"] = swapped(self.fixture.blocks[bid].text, self.ctx)
         outcome = super().block(bid, account, **kwargs)
         if outcome.timed_out:
-            # A block still running at its limit keeps changing the machine: end its processes and
-            # stop this section, so that no later section runs on a half-changed Mac.
+            # A block still running at its limit keeps changing the machine: end its processes. Outside the
+            # proof section the section stops here, so that no later section runs on a half-changed Mac.
+            # In the proof section the case's tear-down runs (proof_case's finally) and the next case goes on.
             ended: list[int] = []
             for term in list(self.terminals.values()):
                 ended += term.kill_tree()
             self.terminals.clear()
-            print(f"[{bid}] timed out: ended {len(ended)} process(es); the section stops here", flush=True)
-            raise SystemExit(f"timed out waiting for the next prompt in [{bid}]")
+            print(f"[{bid}] timed out: ended {len(ended)} process(es)", flush=True)
+            if not self.keep_going:
+                print("the section stops here", flush=True)
+                raise SystemExit(f"timed out waiting for the next prompt in [{bid}]")
         return outcome
 
 
