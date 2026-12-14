@@ -1,8 +1,8 @@
 """CODEOWNERS for the owner-path rule: which paths the file gives to an owner, and refusal of any
 file this tool cannot read. Pure: no I/O.
 
-The matcher is the one `test_codeowners.py` holds, which gives GitHub's last-match-wins rule and
-clears ownership on a line that names no owner. A line this tool cannot read is refused by
+The matcher is `codeowners_match.py`, which gives GitHub's last-match-wins rule and clears
+ownership on a line that names no owner. A line this tool cannot read is refused by
 `codeowners_problem`, and the rule then reports the file as unreadable, never as clean.
 """
 
@@ -11,7 +11,7 @@ from __future__ import annotations
 import re
 from collections.abc import Sequence
 
-from test_codeowners import owners_of, parse
+from codeowners_match import owners_of, parse
 
 # The places GitHub reads a CODEOWNERS file from, in its own order: the first one found is used.
 CODEOWNERS_PATHS: tuple[str, ...] = (".github/CODEOWNERS", "CODEOWNERS", "docs/CODEOWNERS")

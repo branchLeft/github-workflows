@@ -2,13 +2,14 @@
 
 A scheduled job that compares what reached each repository's default branch with what the delivery route produces, and reports every exception. It is a detective control: it reads GitHub, which the actors it checks cannot rewrite, and it records what it finds without judging whether it was legitimate. A person decides.
 
-The reusable workflow is [`.github/workflows/ledger.yml`](../.github/workflows/ledger.yml). The code is seven typed modules checked with `mypy --strict`, stdlib only apart from the CODEOWNERS matcher they share with [`test_codeowners.py`](test_codeowners.py):
+The reusable workflow is [`.github/workflows/ledger.yml`](../.github/workflows/ledger.yml). The code is eight typed modules checked with `mypy --strict`, standard library only:
 
 | Module | Holds |
 | --- | --- |
 | [`ledger_model.py`](ledger_model.py) | The record kinds, the errors and the accessors that read a field out of JSON without trusting it. No rules, no I/O. |
 | [`ledger_rules.py`](ledger_rules.py) | The rules over what was read: the feed, the approvals, the merger, the deployments, the owner paths. Pure, no network. |
 | [`ledger_owners.py`](ledger_owners.py) | Which paths a CODEOWNERS file gives to an owner, and refusal of a file it cannot read. Pure. |
+| [`codeowners_match.py`](codeowners_match.py) | The CODEOWNERS matcher: last match wins, and a line that names no owner clears ownership. Shared with `test_codeowners.py`. Pure. |
 | [`ledger_checks.py`](ledger_checks.py) | The checks as of the merge, and whether an environment is gated. Pure. |
 | [`ledger_http.py`](ledger_http.py) | The GitHub REST client: paging, rate-limit backoff, no redirects, the token sent only to the API. |
 | [`ledger_read.py`](ledger_read.py) | The reader that fetches what the rules need. A read that fails becomes an `unreadable` record. |
@@ -85,11 +86,11 @@ GitHub enforces CODEOWNERS on a public repository, but not on a private one on a
 
 - The rule applies when an agent App (an allowed merger, not an owner) merged a pull request into the default branch. An owner's own merge is not judged here; it is a note, as above.
 - The paths the pull request touched are read from its files listing, a rename counting both names. The CODEOWNERS file is read at the pull request's **base commit**, from `.github/CODEOWNERS`, then `CODEOWNERS`, then `docs/CODEOWNERS`, the first one found. None at any of them gives no finding.
-- The last matching line decides, and a line that names no owner clears ownership. The matcher is the one [`test_codeowners.py`](test_codeowners.py) holds. A line the matcher cannot read, a file GitHub will not inline, or a base commit that cannot be read is `unreadable`, never clean.
+- The last matching line decides, and a line that names no owner clears ownership. The matcher is [`codeowners_match.py`](codeowners_match.py), which the CODEOWNERS self-check also uses. A line the matcher cannot read, a file GitHub will not inline, or a base commit that cannot be read is `unreadable`, never clean.
 - A touched path that CODEOWNERS gives to an owner needs an approval by an owner account at the merged head, the latest decisive review given no later than the merge, as for the reviewer. The reviewer App's approval does not count here. The record names the repository, the pull request and how many owned paths it touched; it names neither a path nor a title.
 - Public repositories are not read for owners at all.
 
-The job already holds the scopes this reads (`contents: read` for the file, `pull-requests: read` for the listing), so it needs no new permission. It does not read team membership, which would need an organisation scope; the owner accounts in `owner-logins` and `owner-ids` stand in for the owning team. Those two inputs must therefore name the people the owning team holds.
+The job already holds the scopes this reads (`contents: read` for the file, `pull-requests: read` for the listing), so it needs no new permission. It does not read team membership, which would need an organisation scope: the owner's known logins and ids in `owner-logins` and `owner-ids` are used instead, so those two inputs must name the owner accounts.
 
 ## Deployments and gating
 

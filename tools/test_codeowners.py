@@ -13,6 +13,8 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
+from codeowners_match import Entry, owners_of, parse
+
 OWNER = "@branchLeft/branchleft-admin"
 
 SHARED_SET: tuple[str, ...] = (
@@ -26,12 +28,6 @@ SHARED_SET: tuple[str, ...] = (
 )
 
 CATCH_ALL_PATTERNS: frozenset[str] = frozenset({"*", "/*", "**", "/**", "**/*"})
-
-
-@dataclass(frozen=True)
-class Entry:
-    pattern: str
-    owners: tuple[str, ...]
 
 
 @dataclass(frozen=True)
@@ -61,17 +57,37 @@ SAMPLES: tuple[Sample, ...] = (
     _owned(".github/actions/spend-gate/spend-gate.py", "criterion 3"),
     _released("sub/.github/actions/a/b.py", "released: a nested path is no action of this repo"),
     _owned(".github/actions/spend-gate/action.yml", "barrier: composite action"),
-    _owned(".github/actions/verify-tag-signer/verify-tag-signer.py", "barrier: signature check script"),
-    _owned(".github/actions/attest-and-verify-image/verify-image-attestation.sh", "barrier: attestation check"),
-    _owned(".github/actions/attest-and-verify-image/prove-wrong-identity-rejected.sh", "barrier: run by the action"),
-    _owned(".github/actions/ssh-check-hosts/host_output_scan.py", "barrier: secret scan of host output"),
+    _owned(
+        ".github/actions/verify-tag-signer/verify-tag-signer.py", "barrier: signature check script"
+    ),
+    _owned(
+        ".github/actions/attest-and-verify-image/verify-image-attestation.sh",
+        "barrier: attestation check",
+    ),
+    _owned(
+        ".github/actions/attest-and-verify-image/prove-wrong-identity-rejected.sh",
+        "barrier: run by the action",
+    ),
+    _owned(
+        ".github/actions/ssh-check-hosts/host_output_scan.py", "barrier: secret scan of host output"
+    ),
     _owned(".github/actions/image-scan/grype-config.yaml", "barrier: scanner settings"),
     _owned(".github/actions/image-scan/syft-config.yaml", "barrier: scanner settings"),
-    _owned(".github/actions/image-scan/tool-pins.json", "barrier: scanner checksums, owner's when unsure"),
-    _released(".github/actions/spend-gate/fixtures/preview-no-changes.json", "released: gate fixture"),
-    _released(".github/actions/assert-environment-gated/fixtures/stub-gh.sh", "released: gate fixture"),
+    _owned(
+        ".github/actions/image-scan/tool-pins.json",
+        "barrier: scanner checksums, owner's when unsure",
+    ),
+    _released(
+        ".github/actions/spend-gate/fixtures/preview-no-changes.json", "released: gate fixture"
+    ),
+    _released(
+        ".github/actions/assert-environment-gated/fixtures/stub-gh.sh", "released: gate fixture"
+    ),
     _released(".github/actions/spend-gate/test_spend_gate.py", "released: gate test"),
-    _released(".github/actions/attest-and-verify-image/test-verify-image-attestation.sh", "released: gate test"),
+    _released(
+        ".github/actions/attest-and-verify-image/test-verify-image-attestation.sh",
+        "released: gate test",
+    ),
     _released(".github/actions/attest-and-verify-image/action.test.js", "released: gate test"),
     _released(".github/actions/spend-gate/spend-gate.md", "released: engineering doc"),
     _released(".github/actions/spend-gate/spend-gate.comments.md", "released: engineering doc"),
@@ -88,7 +104,9 @@ SAMPLES: tuple[Sample, ...] = (
     _owned(".github/workflows/assert-environment-gated-self.yml", "criterion 3, environment"),
     _owned(".github/workflows/ssh-check-hosts-self.yml", "criterion 3, carries an environment"),
     _owned(".github/workflows/release.yml", "criterion 3, holds a write permission"),
-    _owned(".github/workflows/release-gate-self.yml", "criterion 3, runs the release fragment gate"),
+    _owned(
+        ".github/workflows/release-gate-self.yml", "criterion 3, runs the release fragment gate"
+    ),
     _owned("CHANGELOG.md", "only a release pull request changes it, so it is an owner merge"),
     _owned(".github/workflows/image-scan-report.yml", "every workflow file is owned"),
     _released("sub/.github/workflows/a.yml", "released: a nested path is no workflow"),
@@ -111,6 +129,7 @@ SAMPLES: tuple[Sample, ...] = (
     _owned("tools/ledger_http.py", "barrier: the ledger, which judges the delivery route"),
     _owned("tools/ledger_model.py", "barrier: the ledger, which judges the delivery route"),
     _owned("tools/ledger_owners.py", "barrier: the ledger, which judges the delivery route"),
+    _owned("tools/codeowners_match.py", "barrier: the matcher the ledger's owner-path rule uses"),
     _owned("tools/ledger_read.py", "barrier: the ledger, which judges the delivery route"),
     _owned("tools/ledger_rules.py", "barrier: the ledger, which judges the delivery route"),
     _released("tools/docs-lint.test.sh", "released: gate test"),
@@ -122,7 +141,10 @@ SAMPLES: tuple[Sample, ...] = (
     _released("tools/test_ledger_sabotage.py", "released: gate test"),
     _released("tools/ledger.md", "released: engineering doc"),
     _released("tools/sabotage.py", "released: test tool"),
-    _released("tools/resolve-pinned-ref.sh", "released: reference copy of an inlined body, a test keeps it equal"),
+    _released(
+        "tools/resolve-pinned-ref.sh",
+        "released: reference copy of an inlined body, a test keeps it equal",
+    ),
     _released("tools/lint-node/package-lock.json", "released: lockfile"),
     _released("tools/lint-node/package.json", "released: version pins"),
     _released("tools/lint-requirements.txt", "released: version pins"),
@@ -174,68 +196,6 @@ SAMPLES: tuple[Sample, ...] = (
 )
 
 
-def parse(lines: Sequence[str]) -> list[Entry]:
-    entries: list[Entry] = []
-    for raw in lines:
-        text = raw.strip()
-        if not text or text.startswith("#"):
-            continue
-        tokens = text.split()
-        entries.append(Entry(tokens[0], tuple(tokens[1:])))
-    return entries
-
-
-def _glob_to_regex(glob: str) -> str:
-    out: list[str] = []
-    i = 0
-    while i < len(glob):
-        if glob.startswith("**/", i):
-            out.append("(?:.*/)?")
-            i += 3
-        elif glob.startswith("/**", i) and i + 3 == len(glob):
-            out.append("/.*")
-            i += 3
-        elif glob.startswith("**", i):
-            out.append(".*")
-            i += 2
-        elif glob[i] == "*":
-            out.append("[^/]*")
-            i += 1
-        elif glob[i] == "?":
-            out.append("[^/]")
-            i += 1
-        else:
-            out.append(re.escape(glob[i]))
-            i += 1
-    return "".join(out)
-
-
-def matches(pattern: str, path: str) -> bool:
-    dir_only = pattern.endswith("/")
-    body = pattern.rstrip("/")
-    anchored = body.startswith("/") or "/" in body
-    body = body.lstrip("/")
-    last_segment = body.rsplit("/", 1)[-1]
-    reaches_children = dir_only or not ("*" in last_segment or "?" in last_segment)
-    prefix = "" if anchored else "(?:.*/)?"
-    rx = re.compile(prefix + _glob_to_regex(body))
-    parts = path.split("/")
-    for k in range(1, len(parts) + 1):
-        is_dir = k < len(parts)
-        allowed = reaches_children if is_dir else not dir_only
-        if allowed and rx.fullmatch("/".join(parts[:k])):
-            return True
-    return False
-
-
-def owners_of(path: str, entries: Sequence[Entry]) -> tuple[str, ...]:
-    result: tuple[str, ...] = ()
-    for entry in entries:
-        if matches(entry.pattern, path):
-            result = entry.owners
-    return result
-
-
 def structural_problems(lines: Sequence[str]) -> list[str]:
     entries = parse(lines)
     problems: list[str] = []
@@ -248,7 +208,7 @@ def structural_problems(lines: Sequence[str]) -> list[str]:
             problems.append(f"shared line {entry.pattern} must name the owner team")
     if re.search(r"#\d+", "\n".join(lines)):
         problems.append("a work-item reference (#<digits>) appears in the file")
-    tail = entries[-len(SHARED_SET):]
+    tail = entries[-len(SHARED_SET) :]
     if tuple(e.pattern for e in tail) != SHARED_SET:
         problems.append("the last seven lines are not the shared set in template order")
     return problems
@@ -272,7 +232,9 @@ ROOT = Path(__file__).resolve().parent.parent
 def hold_reasons(text: str, is_action: bool) -> list[str]:
     """Why a workflow or action file stays owned, read from its own text."""
     out: list[str] = []
-    if re.search(r"^\s+workflow_call:", text, re.M) or re.search(r"^on:.*\bworkflow_call\b", text, re.M):
+    if re.search(r"^\s+workflow_call:", text, re.M) or re.search(
+        r"^on:.*\bworkflow_call\b", text, re.M
+    ):
         out.append("reusable workflow")
     if (
         re.search(r"(?<![\w-])secrets\.(?!GITHUB_TOKEN\b)[A-Za-z_]", text)
@@ -290,7 +252,7 @@ def hold_reasons(text: str, is_action: bool) -> list[str]:
         out.append("workflow_call secrets")
     if not is_action and not re.search(r"^permissions:", text, re.M):
         start = re.search(r"^jobs:\s*$", text, re.M)
-        body = text[start.end():] if start else ""
+        body = text[start.end() :] if start else ""
         pattern = r"^  (?=[A-Za-z0-9_.-]+:\s*(?:#.*)?$)"
         jobs = re.split(pattern, body, flags=re.M)[1:]
         if not jobs or any(not re.search(r"^    permissions:", job, re.M) for job in jobs):
@@ -348,8 +310,12 @@ def sabotage_cases(lines: Sequence[str]) -> list[tuple[str, list[str]]]:
             cases.append((f"delete {tokens[0]}", _without(lines, i)))
     cases.append(("append a catch-all", [*lines, f"*  {OWNER}"]))
     cases.append(("append an unowned /.github/actions/", [*lines, "/.github/actions/"]))
-    cases.append(("move the shared docs-lint.yml line to the top",
-                  _move_to_top(lines, "/.github/workflows/docs-lint.yml")))
+    cases.append(
+        (
+            "move the shared docs-lint.yml line to the top",
+            _move_to_top(lines, "/.github/workflows/docs-lint.yml"),
+        )
+    )
     return cases
 
 

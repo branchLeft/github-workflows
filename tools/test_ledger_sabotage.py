@@ -27,7 +27,7 @@ MODULES = (
     "ledger_rules.py",
 )
 # Imported unedited by ledger_owners.py: the CODEOWNERS matcher the owner-path rule judges with.
-IMPORTED = ("test_codeowners.py",)
+IMPORTED = ("codeowners_match.py",)
 TESTS = "test_ledger.py"
 TIMEOUT_SECONDS = 300
 RULES, READ, CLI = "ledger_rules.py", "ledger_read.py", "ledger.py"
