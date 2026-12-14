@@ -1,5 +1,15 @@
 # Changelog
 
+## v2.0.0
+
+### Major
+
+- The reusable pr-hygiene.yml is deleted, with its names-issue, owner-decision-label and no-inline-markers checks; a caller on a newer tag must delete its own pr-hygiene call, while a caller pinned to an older tag keeps working.
+
+### Minor
+
+- The nightly ledger reports an agent's merge in a private repository that touched a CODEOWNERS path when no owner approved the merged head before the merge (`unapproved-owner-path`).
+
 ## v1.9.0
 
 ### Minor
