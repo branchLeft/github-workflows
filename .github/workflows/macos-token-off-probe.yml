@@ -31,7 +31,8 @@ jobs:
           grep -qx 'open to other accounts after: 0' out.txt
           grep -qx 'PASS: Xcode is closed to other accounts' out.txt
       - name: Run it again on a closed folder
-        run: zsh tools/app_folder/block.zsh | grep -x 'PASS: Xcode is closed to other accounts'
+        run: |
+          zsh tools/app_folder/block.zsh | grep -x 'PASS: Xcode is closed to other accounts'
       - name: A change the system refuses must stop it
         run: |
           sudo chmod 666 /Applications/Xcode.app/Contents/open
