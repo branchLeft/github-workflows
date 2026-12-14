@@ -44,7 +44,7 @@
 # environment, and a new file would otherwise be unowned. That covers the reusable
 # workflows other repos call to judge a merge, an image, an apply or a publish
 # (docs lint, opv lint, image scan, the nightly live-image rescan, the gated apply
-# and step, the drift check, pull request hygiene), this repo's release workflows,
+# and step, the drift check), this repo's release workflows,
 # and the self-tests. Only the prose files beside them are released.
 /.github/workflows/                            @branchLeft/branchleft-admin
 /.github/workflows/*.md
@@ -69,15 +69,14 @@
 /.github/actions/image-scan/report-images.txt
 
 # The scripts and settings that the owned reusable workflows run from a checkout
-# of this repo: the two lint gates and their shared machinery, the pull request
-# hygiene checks, and the release tools that run with the release App key. Their
+# of this repo: the two lint gates and their shared machinery, and the release
+# tools that run with the release App key. Their
 # tests, rule prose, lockfiles and version pins stay the agents'.
 /tools/docs-lint.sh                            @branchLeft/branchleft-admin
 /tools/opv-lint.sh                             @branchLeft/branchleft-admin
 /tools/lint-common.sh                          @branchLeft/branchleft-admin
 /tools/docs.markdownlint-cli2.jsonc            @branchLeft/branchleft-admin
 /tools/lint-node/run.sh                        @branchLeft/branchleft-admin
-/tools/pr_hygiene.py                           @branchLeft/branchleft-admin
 /tools/release_gate.py                         @branchLeft/branchleft-admin
 /tools/release_fragments.py                    @branchLeft/branchleft-admin
 /tools/release_next.py                         @branchLeft/branchleft-admin

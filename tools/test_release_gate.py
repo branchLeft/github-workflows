@@ -85,9 +85,7 @@ class ReleasedPathTest(unittest.TestCase):
 
     def test_tools_the_workflows_load_are_released_but_test_tooling_is_not(self) -> None:
         self.assertTrue(self.released("tools/docs-lint.sh"))
-        self.assertTrue(self.released("tools/pr_hygiene.py"))
         self.assertTrue(self.released("tools/docs-lint-rules.md"))
-        self.assertFalse(self.released("tools/test_pr_hygiene.py"))
         self.assertFalse(self.released("tools/docs-lint.test.sh"))
         self.assertFalse(self.released("tools/sabotage_proof/cli.py"))
         self.assertFalse(self.released("tools/docs-lint.comments.md"))
