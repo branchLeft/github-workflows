@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from ..files import GATED_APPLY
+from ..files import GATED_APPLY, HOST_FANOUT_TESTS
 from ..model import Case, Edit
 from ..suites import HOP_WAVES
 
@@ -16,6 +16,12 @@ ONE_AT_A_TIME = "test_one_at_a_time_applies_the_hops_last_second_hop_then_first_
 UNREADABLE = "test_a_selected_host_that_cannot_be_compared_with_a_hop_refuses_before_any_host_or_key"
 
 CASES: list[Case] = [
+    Case(
+        "hop waves: a serial report walks the hosts in numeric order, so a hop after a failed plain host is reported failed",
+        [Edit(FANOUT, "    visit = list(numbers) if order is None else list(order)", "    visit = list(numbers)")],
+        ["ReportTests.test_a_serial_run_in_apply_order_marks_the_hops_not_run_when_a_plain_host_fails"],
+        HOST_FANOUT_TESTS,
+    ),
     Case(
         "hop waves: one at a time, the apply order is the list's order, so a hop is applied first",
         [Edit(FANOUT, "    return sorted(waves, key=lambda number: (waves[number], number))", "    return sorted(waves, key=lambda number: (1, number))")],

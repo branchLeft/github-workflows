@@ -41,7 +41,7 @@ CASES: list[Case] = [
     ),
     Case(
         "hosts at once: the apply does not say which hosts were not run after a failure in turn",
-        [Edit(GATED_APPLY, "report_args+=(--serial)", "true")],
+        [Edit(GATED_APPLY, 'report_args+=(--serial --order "$fanout/order.txt")', "true")],
         [HOSTS_AT_ONCE(IN_TURN)],
     ),
     Case(

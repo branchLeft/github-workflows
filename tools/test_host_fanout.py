@@ -52,9 +52,11 @@ class Results:
         if note:
             (self.dir / f"{stem}.note").write_text(note)
 
-    def report(self, numbers: list[int], serial: bool = False, ok_label: str = "ok") -> tuple[int, str, str, dict[str, object]]:
+    def report(
+        self, numbers: list[int], serial: bool = False, ok_label: str = "ok", order: list[int] | None = None
+    ) -> tuple[int, str, str, dict[str, object]]:
         out, summary = io.StringIO(), io.StringIO()
-        code: int = fanout.report(self.dir, numbers, title="Apply", summary=summary, out=out, serial=serial, ok_label=ok_label)
+        code: int = fanout.report(self.dir, numbers, title="Apply", summary=summary, out=out, serial=serial, ok_label=ok_label, order=order)
         return code, out.getvalue(), summary.getvalue(), json.loads((self.dir / "fanout.json").read_text())
 
 
@@ -176,6 +178,30 @@ class ReportTests(unittest.TestCase):
         assert isinstance(hosts, list)
         self.assertEqual({h["number"]: h["status"] for h in hosts}, {1: "ok", 2: "failed", 3: "not-run", 4: "not-run"})
         self.assertIn("not run: an earlier host failed", summary)
+
+    def test_a_serial_run_in_apply_order_marks_the_hops_not_run_when_a_plain_host_fails(self) -> None:
+        results = Results(self)
+        # Host 1 is the first hop, host 2 an ordinary host that failed, host 3 an ordinary host never started.
+        # In apply order (2, 3, then the hop 1) the hop was never touched, so it is not-run, never failed.
+        results.host(2, code=1, text=FAILED_LINE)
+        code, _, _, record = results.report([1, 2, 3], serial=True, order=[2, 3, 1])
+        self.assertEqual(code, 1)
+        hosts = record["hosts"]
+        assert isinstance(hosts, list)
+        self.assertEqual({h["number"]: h["status"] for h in hosts}, {1: "not-run", 2: "failed", 3: "not-run"})
+
+    def test_the_report_command_reads_the_apply_order_file_and_refuses_one_that_is_not_the_hosts(self) -> None:
+        results = Results(self)
+        results.host(2, code=1, text=FAILED_LINE)
+        order_file = results.dir / "order.txt"
+        order_file.write_text("2\n3\n1\n")
+        self.assertEqual(fanout.main(["report", "--dir", str(results.dir), "--numbers", "1 2 3", "--serial", "--order", str(order_file)]), 1)
+        record = json.loads((results.dir / "fanout.json").read_text())
+        self.assertEqual({h["number"]: h["status"] for h in record["hosts"]}, {1: "not-run", 2: "failed", 3: "not-run"})
+        order_file.write_text("2\n3\n")
+        self.assertEqual(fanout.main(["report", "--dir", str(results.dir), "--numbers", "1 2 3", "--serial", "--order", str(order_file)]), fanout.USAGE_ERROR)
+        order_file.write_text("2\nx\n")
+        self.assertEqual(fanout.main(["report", "--dir", str(results.dir), "--numbers", "1 2 3", "--serial", "--order", str(order_file)]), fanout.USAGE_ERROR)
 
     def test_without_serial_a_host_after_a_failure_that_left_nothing_is_failed(self) -> None:
         results = Results(self)

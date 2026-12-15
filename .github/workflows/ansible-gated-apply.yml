@@ -2039,7 +2039,7 @@ jobs:
           # script's, and the step goes red unless every host succeeded.
           report_args=(report --dir "$fanout" --numbers "$APPLY_HOSTS" --title "Apply, host by host" --summary "$GITHUB_STEP_SUMMARY")
           if [ "$CONTINUE_PAST_FAILED_APPLY" != true ]; then
-            report_args+=(--serial)
+            report_args+=(--serial --order "$fanout/order.txt")
           else
             report_args+=(--waves "$fanout/waves.txt")
           fi

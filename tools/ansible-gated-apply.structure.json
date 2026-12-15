@@ -807,7 +807,7 @@
             },
             "id": "apply",
             "name": "Apply on each host, then run it again to prove nothing is left to change",
-            "run-sha256": "39b1fd5e01f8a40adab43b3d7e5062ff91c328a6c9a55850d63cb5960f9736d8"
+            "run-sha256": "ba6eda6bffa7ae207ba508606268cec521d315ba6605664ed2055dec3dda9b54"
           }
         ],
         "timeout-minutes": "${{ inputs.apply-timeout-minutes }}"
