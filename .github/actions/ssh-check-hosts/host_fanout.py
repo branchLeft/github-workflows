@@ -381,6 +381,22 @@ def waves_command(out_file: Path, environ: Mapping[str, str], out: TextIO) -> in
     return 0
 
 
+def apply_order(waves: Mapping[int, int]) -> list[int]:
+    """The selected hosts in the order they are applied one at a time: wave by wave, and in host order within a wave."""
+    return sorted(waves, key=lambda number: (waves[number], number))
+
+
+def order_command(waves_file: Path, out_file: Path) -> int:
+    """Write the host numbers of a waves file, one a line, in apply order; a refusal prints one error line and writes nothing."""
+    try:
+        waves = read_waves(waves_file)
+    except WaveError as error:
+        print(f"::error::{error}", file=sys.stderr)
+        return USAGE_ERROR
+    out_file.write_text("".join(f"{number}\n" for number in apply_order(waves)), encoding="utf-8")
+    return 0
+
+
 def any_unhealthy(directory: Path) -> bool:
     """Whether any host's job in the directory ended with the unhealthy status, or left the mark of a reply that said red.
 
@@ -428,7 +444,7 @@ def hold_command(directory: Path, waves_file: Path, wave: int) -> int:
 
 def main(argv: Sequence[str] | None = None, environ: Mapping[str, str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Report the jobs of the hosts, after all have finished, put them in waves, or hold a wave.")
-    parser.add_argument("action", choices=["report", "waves", "unhealthy", "hold"])
+    parser.add_argument("action", choices=["report", "waves", "order", "unhealthy", "hold"])
     parser.add_argument("--wave", type=int)
     parser.add_argument("--dir", type=Path)
     parser.add_argument("--numbers")
@@ -443,6 +459,10 @@ def main(argv: Sequence[str] | None = None, environ: Mapping[str, str] | None = 
         if args.out is None:
             parser.error("waves needs --out")
         return waves_command(args.out, os.environ if environ is None else environ, sys.stdout)
+    if args.action == "order":
+        if args.waves is None or args.out is None:
+            parser.error("order needs --waves and --out")
+        return order_command(args.waves, args.out)
     if args.action == "unhealthy":
         if args.dir is None:
             parser.error("unhealthy needs --dir")

@@ -265,8 +265,11 @@ on:
           host that is the address of ssh_jump2_host is applied after the others
           have ended, and one that is the address of ssh_jump_host after that, so
           a host that other hosts are reached through is not applied while they
-          are. Leave it false when a commit can depend on an order across hosts,
-          because a host after a failed one then runs without it.
+          are. With false the hosts are applied one at a time in that same order,
+          so the jump hosts are applied last as well and every other host keeps
+          its place in the hosts list. Leave it false when a commit can depend on
+          an order across hosts, because a host after a failed one then runs
+          without it.
         type: boolean
         required: false
         default: false
@@ -1557,14 +1560,13 @@ jobs:
           fanout="$RUNNER_TEMP/ansible-apply-fanout"
           mkdir "$fanout"
           fanout_script="$GITHUB_WORKSPACE/.gw/.github/actions/ssh-check-hosts/host_fanout.py"
-          # With continue-past-failed-apply the hosts are applied in waves, so a host that is a hop for
-          # others is applied only after the hosts reached through it have ended. The waves are made
-          # here, before any key is written or host contacted, and a refusal stops the step: a hop that
-          # cannot be compared is never taken for no hop. The names stay in the environment; the log
-          # gets counts only.
-          if [ "$CONTINUE_PAST_FAILED_APPLY" = true ]; then
-            python3 "$fanout_script" waves --out "$fanout/waves.txt" || fail "The hosts could not be put in waves."
-          fi
+          # The hosts are put in waves, on both paths, so a host that is a hop for others is applied only
+          # after the hosts reached through it have ended: with continue-past-failed-apply the waves run
+          # at once, without it they are applied one at a time in the same order (see the loop below).
+          # The waves are made here, before any key is written or host contacted, and a refusal stops
+          # the step: a hop that cannot be compared is never taken for no hop. The names stay in the
+          # environment; the log gets counts only.
+          python3 "$fanout_script" waves --out "$fanout/waves.txt" || fail "The hosts could not be put in waves."
           # The key copies go on every way out of the step, a refusal included.
           trap 'rm -f "$work/id" "$work/known_hosts" "$work"/id.* "$work/host.err" "$work"/host.err.* "$work/keylines"' EXIT
           (umask 077 && printf '%s\n' "$SSH_KEY" > "$work/id" && printf '%s\n' "$KNOWN_HOSTS" > "$work/known_hosts")
@@ -1954,8 +1956,8 @@ jobs:
           # all, and a later plan will find it clean before it receives this commit.
           # With continue-past-failed-apply the listed hosts are started at once, in waves (see
           # below), and the step ends red after the last one if any failed. Without it the
-          # hosts are asked in turn and the first failure stops the hosts after it, which
-          # keeps the order.
+          # hosts are asked in turn, in the order of the waves (the hops last, see after the
+          # loop), and the first failure stops the hosts after it.
           i=0
           applied=0
           stopped=false
@@ -1979,13 +1981,22 @@ jobs:
                 ;;
             esac
             applied=$((applied + 1))
-            if [ "$CONTINUE_PAST_FAILED_APPLY" = true ]; then
-              : # started in its wave, below
-            elif [ "$stopped" = false ]; then
-              apply_job "$i" "$dest"
-              [ "$(cat "$fanout/$(printf '%05d' "$i").fanout.exit")" = 0 ] || stopped=true
-            fi
+            # Kept for the apply after the loop, which the waves order.
+            dests[$i]=$dest
           done <<< "$HOSTS"
+          # Without continue-past-failed-apply the selected hosts are asked one at a time, in the
+          # order the waves give (host_fanout.py order: wave 1 in list order, then the second hop,
+          # then the first hop), and the first failure stops the hosts after it. Its jump host
+          # is applied last, as on the true path, which runs the same waves at once.
+          if [ "$CONTINUE_PAST_FAILED_APPLY" != true ]; then
+            python3 "$fanout_script" order --waves "$fanout/waves.txt" --out "$fanout/order.txt" || fail "The hosts could not be put in order."
+            while IFS= read -r number; do
+              if [ "$stopped" = false ]; then
+                apply_job "$number" "${dests[$number]}"
+                [ "$(cat "$fanout/$(printf '%05d' "$number").fanout.exit")" = 0 ] || stopped=true
+              fi
+            done < "$fanout/order.txt"
+          fi
           # The waves: each wave is started at once and waited for to its end, whatever its hosts'
           # results, before the next begins. A host of wave 1 is no hop; wave 2 is the second hop;
           # wave 3 is the first hop. A failure never stops the next wave, with one exception: a host that answered

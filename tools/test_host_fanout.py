@@ -329,6 +329,26 @@ class WaveTests(unittest.TestCase):
             fanout.read_waves(results.dir / "missing.txt")
 
 
+class ApplyOrderTests(unittest.TestCase):
+    def test_the_hosts_are_applied_wave_by_wave_and_in_list_order_within_a_wave(self) -> None:
+        # Host 1 is the first hop (wave 3), host 2 the second hop (wave 2), hosts 3 and 4 are wave 1.
+        self.assertEqual(fanout.apply_order({1: 3, 2: 2, 3: 1, 4: 1}), [3, 4, 2, 1])
+        self.assertEqual(fanout.apply_order({1: 3, 2: 2, 3: 1}), [3, 2, 1])
+        self.assertEqual(fanout.apply_order({2: 1, 3: 1, 4: 1}), [2, 3, 4])
+
+    def test_the_order_command_writes_the_numbers_in_that_order_and_a_bad_file_writes_nothing(self) -> None:
+        results = Results(self)
+        waves_path = results.dir / "waves.txt"
+        out = results.dir / "order.txt"
+        waves_path.write_text(fanout.waves_text({1: 3, 2: 2, 3: 1, 4: 1}))
+        self.assertEqual(fanout.main(["order", "--waves", str(waves_path), "--out", str(out)]), 0)
+        self.assertEqual(out.read_text(), "3\n4\n2\n1\n")
+        waves_path.write_text("1 4\n")
+        out.unlink(missing_ok=True)
+        self.assertEqual(fanout.main(["order", "--waves", str(waves_path), "--out", str(out)]), fanout.USAGE_ERROR)
+        self.assertFalse(out.exists())
+
+
 class WaveCommandTests(unittest.TestCase):
     def environment(self, **changes: str) -> dict[str, str]:
         values = {"HOSTS": "\n".join(LISTED) + "\n", "APPLY_HOSTS": "1 2 3 4", "JUMP_HOST": FIRST, "JUMP2_HOST": SECOND}
