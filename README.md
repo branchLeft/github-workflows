@@ -444,7 +444,10 @@ true`, applies the selected hosts in waves, each wave started at once and waited
 
 By default the apply step stops at the first host whose apply fails (the call, or the
 second run that must change nothing), and the hosts after it get nothing in that run. The
-hosts are asked in turn then, so the order can hold.
+hosts are asked in turn then, so the order can hold: every host in the order of the hosts
+list, except that the jump hosts come last, the address of `ssh_jump2_host` before the
+address of `ssh_jump_host`, the same waves the true path applies at once (`host_fanout.py
+order` gives that order from the waves).
 With `continue-past-failed-apply: true` every listed host is asked at once (see "Hosts at the
 same time"), the step records each host that failed and waits for the rest:
 

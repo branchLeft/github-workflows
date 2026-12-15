@@ -41,12 +41,12 @@ CASES: list[Case] = [
     ),
     Case(
         "hosts at once: the apply does not say which hosts were not run after a failure in turn",
-        [Edit(GATED_APPLY, "report_args+=(--serial)", "true")],
+        [Edit(GATED_APPLY, 'report_args+=(--serial --order "$fanout/order.txt")', "true")],
         [HOSTS_AT_ONCE(IN_TURN)],
     ),
     Case(
         "hosts at once: without the input the apply goes on to the host after a failed one",
-        [Edit(GATED_APPLY, 'elif [ "$stopped" = false ]; then', "else")],
+        [Edit(GATED_APPLY, 'if [ "$stopped" = false ]; then\n                apply_job "$number" "${dests[$number]}"', 'if true; then\n                apply_job "$number" "${dests[$number]}"')],
         [HOSTS_AT_ONCE(IN_TURN)],
     ),
     Case(

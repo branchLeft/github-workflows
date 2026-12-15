@@ -10261,18 +10261,22 @@ class HopWaveTests(unittest.TestCase):
         self.assertEqual(result.code, 0, result.log)
         self.assertEqual([sandbox.calls(host) for host in hosts], [2, 0])
 
-    def test_without_the_input_the_hosts_stay_in_the_lists_order_with_no_wave(self) -> None:
+    def test_without_the_input_the_table_and_the_record_have_no_wave_column_though_the_hops_are_still_last(self) -> None:
         sandbox = self.sandbox(HOP_HOSTS)
         result = self.apply(sandbox, CONTINUE_PAST_FAILED_APPLY="false")
         self.assertEqual(result.code, 0, result.log)
-        events = events_of(sandbox)
-        order = [dest for kind, dest in events if kind == "begin"]
-        self.assertEqual(order, [dest for host in HOP_HOSTS for dest in (host, host)])
         self.assertEqual(len(table_row(result.summary, 1)), 6)
         self.assertNotIn("Wave", result.summary)
-        self.assertNotIn("wave", result.log)
-        self.assertFalse((sandbox.temp / "ansible-apply-fanout" / "waves.txt").exists())
+        self.assertTrue((sandbox.temp / "ansible-apply-fanout" / "waves.txt").exists())
         self.assertNotIn("wave", (sandbox.temp / "ansible-apply-fanout" / "fanout.json").read_text())
+
+    def test_one_at_a_time_applies_the_hops_last_second_hop_then_first_hop_and_every_other_host_in_its_order(self) -> None:
+        sandbox = self.sandbox(HOP_HOSTS)
+        result = self.apply(sandbox, CONTINUE_PAST_FAILED_APPLY="false")
+        self.assertEqual(result.code, 0, result.log)
+        order = [dest for kind, dest in events_of(sandbox) if kind == "begin"]
+        self.assertEqual(order, [HOST_ONE, HOST_ONE, HOST_FOUR, HOST_FOUR, HOST_TWO, HOST_TWO, HOST_THREE, HOST_THREE])
+        self.assertEqual([sandbox.calls(host) for host in HOP_HOSTS], [2, 2, 2, 2])
 
 
 if __name__ == "__main__":

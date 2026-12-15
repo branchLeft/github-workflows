@@ -116,16 +116,20 @@ def read_result(directory: Path, number: int, text: str) -> HostResult | None:
     return HostResult(number, TIMEOUT if stopped else FAILED, code, started, ended, reason)
 
 
-def collect(directory: Path, numbers: Sequence[int], *, serial: bool) -> tuple[list[HostResult], dict[int, str]]:
-    """One result for each requested host, in order, and the lines each host printed.
+def collect(
+    directory: Path, numbers: Sequence[int], *, serial: bool, order: Sequence[int] | None = None
+) -> tuple[list[HostResult], dict[int, str]]:
+    """One result for each requested host, in the order asked, and the lines each host printed.
 
     A host with no readable result is failed, except in a serial run after the first failure, where
-    the hosts that were never started are not-run.
+    the hosts that were never started are not-run. A serial run applies its hosts in `order` (the
+    apply order, the waves), so "after the first failure" is taken in that order, not in numeric order.
     """
-    results: list[HostResult] = []
+    visit = list(numbers) if order is None else list(order)
+    by_number: dict[int, HostResult] = {}
     logs: dict[int, str] = {}
     stopped = False
-    for number in numbers:
+    for number in visit:
         text = read_text(directory / f"{stem(number)}.fanout.log")
         logs[number] = text
         result = read_result(directory, number, text)
@@ -134,9 +138,9 @@ def collect(directory: Path, numbers: Sequence[int], *, serial: bool) -> tuple[l
                 result = HostResult(number, NOT_RUN, 0, 0, 0, "not run: an earlier host failed")
             else:
                 result = HostResult(number, FAILED, 1, 0, 0, "the host's job left no result")
-        results.append(result)
+        by_number[number] = result
         stopped = stopped or result.status not in (OK, NOT_RUN)
-    return results, logs
+    return [by_number[number] for number in numbers], logs
 
 
 def verdict(requested: Sequence[int], results: Sequence[HostResult]) -> list[int]:
@@ -216,9 +220,10 @@ def report(
     serial: bool = False,
     ok_label: str = OK,
     waves: Mapping[int, int] | None = None,
+    order: Sequence[int] | None = None,
 ) -> int:
     """Print every host's block, then the table; the exit status is 0 only if every host succeeded."""
-    results, logs = collect(directory, numbers, serial=serial)
+    results, logs = collect(directory, numbers, serial=serial, order=order)
     bad = verdict(numbers, results)
     out.writelines(block(result, logs[result.number], ok_label) for result in results)
     text = summary_text(title, results, bad, ok_label, waves)
@@ -381,6 +386,27 @@ def waves_command(out_file: Path, environ: Mapping[str, str], out: TextIO) -> in
     return 0
 
 
+def read_order(path: Path) -> list[int]:
+    """The host numbers an `order` run wrote, one a line, in apply order. Raises ValueError if a line is not a number."""
+    return [int(line) for line in read_text(path).split("\n") if line != ""]
+
+
+def apply_order(waves: Mapping[int, int]) -> list[int]:
+    """The selected hosts in the order they are applied one at a time: wave by wave, and in host order within a wave."""
+    return sorted(waves, key=lambda number: (waves[number], number))
+
+
+def order_command(waves_file: Path, out_file: Path) -> int:
+    """Write the host numbers of a waves file, one a line, in apply order; a refusal prints one error line and writes nothing."""
+    try:
+        waves = read_waves(waves_file)
+    except WaveError as error:
+        print(f"::error::{error}", file=sys.stderr)
+        return USAGE_ERROR
+    out_file.write_text("".join(f"{number}\n" for number in apply_order(waves)), encoding="utf-8")
+    return 0
+
+
 def any_unhealthy(directory: Path) -> bool:
     """Whether any host's job in the directory ended with the unhealthy status, or left the mark of a reply that said red.
 
@@ -428,7 +454,7 @@ def hold_command(directory: Path, waves_file: Path, wave: int) -> int:
 
 def main(argv: Sequence[str] | None = None, environ: Mapping[str, str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Report the jobs of the hosts, after all have finished, put them in waves, or hold a wave.")
-    parser.add_argument("action", choices=["report", "waves", "unhealthy", "hold"])
+    parser.add_argument("action", choices=["report", "waves", "order", "unhealthy", "hold"])
     parser.add_argument("--wave", type=int)
     parser.add_argument("--dir", type=Path)
     parser.add_argument("--numbers")
@@ -437,12 +463,17 @@ def main(argv: Sequence[str] | None = None, environ: Mapping[str, str] | None = 
     parser.add_argument("--serial", action="store_true")
     parser.add_argument("--ok-label", default=OK)
     parser.add_argument("--waves", type=Path)
+    parser.add_argument("--order", type=Path)
     parser.add_argument("--out", type=Path)
     args = parser.parse_args(argv)
     if args.action == "waves":
         if args.out is None:
             parser.error("waves needs --out")
         return waves_command(args.out, os.environ if environ is None else environ, sys.stdout)
+    if args.action == "order":
+        if args.waves is None or args.out is None:
+            parser.error("order needs --waves and --out")
+        return order_command(args.waves, args.out)
     if args.action == "unhealthy":
         if args.dir is None:
             parser.error("unhealthy needs --dir")
@@ -465,10 +496,20 @@ def main(argv: Sequence[str] | None = None, environ: Mapping[str, str] | None = 
         except WaveError as error:
             print(f"::error::{error}", file=sys.stderr)
             return USAGE_ERROR
+    order: list[int] | None = None
+    if args.order is not None:
+        try:
+            order = read_order(args.order)
+        except (OSError, ValueError):
+            print("::error::The apply order is not made of the host numbers.", file=sys.stderr)
+            return USAGE_ERROR
+        if sorted(order) != sorted(numbers):
+            print("::error::The apply order does not hold the hosts to report.", file=sys.stderr)
+            return USAGE_ERROR
     with (args.summary or Path(os.devnull)).open("a", encoding="utf-8") as summary:
         return report(
             args.dir, numbers, title=args.title, summary=summary, out=sys.stdout, serial=args.serial,
-            ok_label=clean(args.ok_label, 20), waves=waves,
+            ok_label=clean(args.ok_label, 20), waves=waves, order=order,
         )
 
 
