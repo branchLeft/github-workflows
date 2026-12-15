@@ -15,8 +15,8 @@ CASES: list[Case] = [
         [
             Edit(
                 GATED_APPLY,
-                'if [ "$CONTINUE_PAST_FAILED_APPLY" = true ]; then\n              : # started in its wave, below',
-                'if false; then\n              : # started in its wave, below',
+                'if [ "$CONTINUE_PAST_FAILED_APPLY" != true ]; then\n            python3 "$fanout_script" order',
+                'if true; then\n            python3 "$fanout_script" order',
             ),
             Edit(
                 GATED_APPLY,
@@ -84,8 +84,8 @@ CASES: list[Case] = [
         [
             Edit(
                 GATED_APPLY,
-                "because a host after a failed one then runs without it.\n        type: boolean\n        required: false\n        default: false",
-                "because a host after a failed one then runs without it.\n        type: boolean\n        required: false\n        default: true",
+                "without it.\n        type: boolean\n        required: false\n        default: false",
+                "without it.\n        type: boolean\n        required: false\n        default: true",
             ),
         ],
         [APPLY("test_the_continue_input_is_declared_boolean_and_off_by_default")],
