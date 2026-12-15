@@ -80,7 +80,7 @@ CASES: list[Case] = [
     ),
     Case(
         "hop waves: the waves file holds no host, so no host is put in any wave",
-        [Edit(GATED_APPLY, '            python3 "$fanout_script" waves --out "$fanout/waves.txt" || fail "The hosts could not be put in waves."', '            : > "$fanout/waves.txt"')],
+        [Edit(GATED_APPLY, '          python3 "$fanout_script" waves --out "$fanout/waves.txt" || fail "The hosts could not be put in waves."', '          : > "$fanout/waves.txt"')],
         [HOP_WAVES(ORDERED)],
     ),
 ]
