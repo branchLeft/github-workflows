@@ -243,7 +243,14 @@
           },
           "id": "check",
           "name": "Check every host in check mode",
-          "run-sha256": "083cbf88641d67b06e23b7cb290196dfb2bd6b04334d8c19e668e6fde0c4fe10",
+          "run-sha256": "a08e0c7da01020671e884f884d7aee0fd3dcced126b0273cd6c843070905b204",
+          "shell": "bash"
+        },
+        {
+          "id": "stop-agent",
+          "if": "always()",
+          "name": "Stop the SSH agent",
+          "run-sha256": "923268a9771f857315c3d082d537cbcbf30fc28515388399e9b58129fcee6911",
           "shell": "bash"
         },
         {
@@ -807,7 +814,12 @@
             },
             "id": "apply",
             "name": "Apply on each host, then run it again to prove nothing is left to change",
-            "run-sha256": "ba6eda6bffa7ae207ba508606268cec521d315ba6605664ed2055dec3dda9b54"
+            "run-sha256": "915de1bd944b7e5b3bb68188f01896773ab56c7983585623848e9fc63ffc6031"
+          },
+          {
+            "if": "always()",
+            "name": "Stop the SSH agent",
+            "run-sha256": "869e2c6b044bffb011fb5314cd434eb860831562747749f1975d9f7e74361764"
           }
         ],
         "timeout-minutes": "${{ inputs.apply-timeout-minutes }}"

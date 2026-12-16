@@ -34,26 +34,21 @@ def host_key_cases() -> list[Case]:
         "test_a_host_with_an_entry_gets_its_own_key_on_both_runs_and_the_other_host_the_shared_key"
     )
 
+    load_host_key = 'load_key "id.$(printf \'%02d\' "$host_key_index")" "$host_key_value"'
+    load_host_key_off_by_one = 'load_key "id.$(printf \'%02d\' "$((host_key_index + 1))")" "$host_key_value"'
+
     # The selection of a host's key.
     both(
         "the selection ignores the map, so every host gets the shared key",
-        Edit(ACTION, 'if [ -e "$plan_dir/id.$key_name" ]; then', "if false; then"),
-        Edit(GATED_APPLY, 'if [ -e "$work/id.$(printf \'%02d\' "$num")" ]; then', "if false; then"),
+        Edit(ACTION, 'if [ -e "$plan_dir/id.$key_name.pub" ]; then', "if false; then"),
+        Edit(GATED_APPLY, 'if [ -e "$work/id.$(printf \'%02d\' "$num").pub" ]; then', "if false; then"),
         [one_key_each, wrong_key_fails_one],
         [apply_one_key_each],
     )
     both(
         "the file of a host is numbered one too high (an off-by-one on the host index)",
-        Edit(
-            ACTION,
-            'host_key_file="$plan_dir/id.$(printf \'%02d\' "$host_key_index")"',
-            'host_key_file="$plan_dir/id.$(printf \'%02d\' "$((host_key_index + 1))")"',
-        ),
-        Edit(
-            GATED_APPLY,
-            'host_key_file="$work/id.$(printf \'%02d\' "$host_key_index")"',
-            'host_key_file="$work/id.$(printf \'%02d\' "$((host_key_index + 1))")"',
-        ),
+        Edit(ACTION, load_host_key, load_host_key_off_by_one),
+        Edit(GATED_APPLY, load_host_key, load_host_key_off_by_one),
         [one_key_each, wrong_key_fails_one],
         [apply_one_key_each],
     )
@@ -111,12 +106,11 @@ def host_key_cases() -> list[Case]:
         [refusal_before_anything],
         [apply_refusal_before_anything],
     )
-    full_write = r'[$dest] | gsub("\r"; "") | sub("\\A\\s+"; "") | sub("\\s+\\z"; "")'
-    old_write = r'[$dest] | sub("\\s+\\z"; "")'
+    strip_cr = "key=${key//$'\\r'/}\n"
     both(
-        "a key is written with its CR and leading whitespace",
-        Edit(ACTION, full_write, old_write),
-        Edit(GATED_APPLY, full_write, old_write),
+        "a key is loaded with its CR",
+        Edit(ACTION, strip_cr, ""),
+        Edit(GATED_APPLY, strip_cr, ""),
         [PER_HOST_KEY("test_a_key_with_crlf_line_ends_and_leading_whitespace_is_written_as_plain_lines")],
         [APPLY_HOST_KEY("test_a_key_with_crlf_line_ends_and_leading_whitespace_is_written_as_plain_lines")],
     )
@@ -163,7 +157,7 @@ def host_key_cases() -> list[Case]:
     )
 
     # Removal, privacy, masking and silence.
-    mask = 'echo "::add-mask::$host_key_line"'
+    mask = 'mask_key "$host_key_value"'
     never_printed_each_line_masked = "test_a_key_is_never_printed_but_each_of_its_lines_is_masked"
     both(
         "the lines of a key are not masked",
@@ -172,100 +166,46 @@ def host_key_cases() -> list[Case]:
         [PER_HOST_KEY(never_printed_each_line_masked)],
         [APPLY_HOST_KEY(never_printed_each_line_masked)],
     )
-    key_written = "printf '\\n' >> \"$host_key_file\"\n"
-    key_printed = key_written + indented('cat "$host_key_file"\n', 20)
+    key_printed = mask + '; echo "$host_key_value"'
     both(
-        "the step prints the key it has written",
-        Edit(ACTION, key_written, key_printed),
-        Edit(GATED_APPLY, key_written, key_printed),
+        "the step prints the key it has loaded",
+        Edit(ACTION, mask, key_printed),
+        Edit(GATED_APPLY, mask, key_printed),
         [PER_HOST_KEY(never_printed_each_line_masked)],
         [APPLY_HOST_KEY(never_printed_each_line_masked)],
     )
-    private_write = "umask 077\n" + indented("jq -n -j", 20)
+    private_write = "(umask 077 && printf '%s\\n' \"$added\""
     private_while_ssh_runs = "test_the_key_files_are_private_while_ssh_runs_and_removed_on_every_way_out"
     both(
-        "a host key file is written with the runner umask",
-        Edit(ACTION, private_write, "jq -n -j"),
-        Edit(GATED_APPLY, private_write, "jq -n -j"),
+        "a public key file is written with the runner umask",
+        Edit(ACTION, private_write, private_write.replace("077", "022")),
+        Edit(GATED_APPLY, private_write, private_write.replace("077", "022")),
         [PER_HOST_KEY(private_while_ssh_runs)],
         [APPLY_HOST_KEY(private_while_ssh_runs)],
     )
-    trailing_newline_trimmed = '| sub("\\\\s+\\\\z"; "")\' > "$host_key_file"'
-    trailing_newline_kept = '\' > "$host_key_file"'
+    one_newline = "printf '%s\\n' \"$key\" | ssh-add -"
+    two_newlines = "printf '%s\\n\\n' \"$key\" | ssh-add -"
     exactly_one_newline = "test_a_key_pasted_with_trailing_newlines_is_written_with_exactly_one"
     both(
-        "the newline a key file ends with is written through",
-        Edit(ACTION, trailing_newline_trimmed, trailing_newline_kept),
-        Edit(GATED_APPLY, trailing_newline_trimmed, trailing_newline_kept),
+        "a key is loaded with a second newline after it",
+        Edit(ACTION, one_newline, two_newlines),
+        Edit(GATED_APPLY, one_newline, two_newlines),
         [PER_HOST_KEY(exactly_one_newline)],
         [APPLY_HOST_KEY(exactly_one_newline)],
     )
 
-    # The traps that remove the shared key remove the host key files too: each is taken out of one trap in turn.
-    plan_trap = 'trap \'rm -f "$plan_dir/id" "$plan_dir/known_hosts" "$plan_dir"/id.*'
-    plan_trap_without = 'trap \'rm -f "$plan_dir/id" "$plan_dir/known_hosts"'
-    apply_trap = 'trap \'rm -f "$work/id" "$work/known_hosts" "$work"/id.* "$work/host.err" "$work"/host.err.* "$work/keylines"'
-    apply_trap_without = 'trap \'rm -f "$work/id" "$work/known_hosts" "$work/host.err" "$work"/host.err.* "$work/keylines"'
-    removed_after_hops = "test_the_key_files_are_removed_after_a_jump_and_after_a_second_hop"
-    traps = (
-        (
-            "the first trap leaves the host key files behind",
-            indented(plan_trap + "' EXIT\n", 8),
-            indented(plan_trap_without + "' EXIT\n", 8),
-            ACTION,
-            PER_HOST_KEY,
-            private_while_ssh_runs,
-        ),
-        (
-            "the jump trap leaves the host key files behind",
-            plan_trap + ' "$plan_dir/jump_id" "$plan_dir/jump_config"\' EXIT\n',
-            plan_trap_without + ' "$plan_dir/jump_id" "$plan_dir/jump_config"\' EXIT\n',
-            ACTION,
-            PER_HOST_KEY,
-            removed_after_hops,
-        ),
-        (
-            "the second hop trap leaves the host key files behind",
-            plan_trap + ' "$plan_dir/jump_id" "$plan_dir/jump_config" "$plan_dir/jump2_id"\' EXIT\n',
-            plan_trap_without + ' "$plan_dir/jump_id" "$plan_dir/jump_config" "$plan_dir/jump2_id"\' EXIT\n',
-            ACTION,
-            PER_HOST_KEY,
-            removed_after_hops,
-        ),
-        (
-            "the first trap leaves the host key files behind",
-            indented(apply_trap + "' EXIT\n", 10),
-            indented(apply_trap_without + "' EXIT\n", 10),
-            GATED_APPLY,
-            APPLY_HOST_KEY,
-            private_while_ssh_runs,
-        ),
-        (
-            "the jump trap leaves the host key files behind",
-            apply_trap + ' "$work/jump_id" "$work/jump_config"\' EXIT\n',
-            apply_trap_without + ' "$work/jump_id" "$work/jump_config"\' EXIT\n',
-            GATED_APPLY,
-            APPLY_HOST_KEY,
-            removed_after_hops,
-        ),
-        (
-            "the second hop trap leaves the host key files behind",
-            apply_trap + ' "$work/jump_id" "$work/jump_config" "$work/jump2_id"\' EXIT\n',
-            apply_trap_without + ' "$work/jump_id" "$work/jump_config" "$work/jump2_id"\' EXIT\n',
-            GATED_APPLY,
-            APPLY_HOST_KEY,
-            removed_after_hops,
-        ),
-    )
-    for name, old, new, path, suite, test in traps:
-        side = "plan side" if path == ACTION else "apply side"
+    # The one trap removes the public key files: each side has it taken out in turn.
+    plan_glob = ' "$plan_dir"/*.pub'
+    apply_glob = ' "$work"/*.pub'
+    for path, glob, suite, side in ((ACTION, plan_glob, PER_HOST_KEY, "plan side"), (GATED_APPLY, apply_glob, APPLY_HOST_KEY, "apply side")):
         cases.append(
             Case(
-                f"host keys, {side}: {name}",
-                [Edit(path, old, new)],
+                f"host keys, {side}: the trap leaves the public key files behind",
+                [Edit(path, glob, "")],
                 [
-                    suite(test),
-                    HOST_KEYS_PARITY("test_every_trap_that_removes_the_shared_key_removes_the_per_host_key_files_too"),
+                    suite(private_while_ssh_runs),
+                    suite("test_the_key_files_are_removed_after_a_jump_and_after_a_second_hop"),
+                    HOST_KEYS_PARITY("test_the_one_trap_stops_the_agent_and_removes_every_public_file_and_the_config"),
                 ],
             )
         )
@@ -378,8 +318,8 @@ def host_key_cases() -> list[Case]:
             [
                 Edit(
                     GATED_APPLY,
-                    "awk 'length($0) >= 16 && $0 !~ /^-----/' \"$host_key_file\"",
-                    "awk 'length($0) >= 20 && $0 !~ /^-----/' \"$host_key_file\"",
+                    "host_key_value=$(jq -n -j --arg dest",
+                    "host_key_value=$(jq -n -r --arg dest",
                 )
             ],
             [
