@@ -314,8 +314,18 @@ class Sandbox(SandboxBase):
         super().__init__(
             test,
             "gated-apply-test-",
-            (("ssh", SSH_STUB), ("timeout", TIMEOUT_STUB), ("gh", gh_stub), ("yq", YQ_STUB)),
+            (
+                ("ssh", SSH_STUB),
+                ("ssh-agent", SSH_AGENT_STUB),
+                ("ssh-add", SSH_ADD_STUB),
+                ("timeout", TIMEOUT_STUB),
+                ("gh", gh_stub),
+                ("yq", YQ_STUB),
+            ),
         )
+        # The file a step appends to for the steps after it, as the runner provides one.
+        self.github_env = self.dir / "github-env"
+        self.github_env.write_text("")
 
     def host(self, dest: str, code: int, out: str, err: str = "", second: tuple[int, str, str] | None = None) -> None:
         self.stubs.joinpath(f"{dest}.rc").write_text(f"{code}\n")
@@ -383,6 +393,7 @@ class Sandbox(SandboxBase):
             "RUNNER_TEMP": str(self.temp),
             "GITHUB_OUTPUT": str(self.output),
             "GITHUB_STEP_SUMMARY": str(self.summary),
+            "GITHUB_ENV": str(self.github_env),
             "GITHUB_WORKSPACE": str(REPO),
             # Where the runner puts the action's own files, the scan script among them.
             "GITHUB_ACTION_PATH": str(ACTION.parent),
@@ -6373,6 +6384,48 @@ class AgentStandInTests(unittest.TestCase):
         )
         self.assertNotEqual(result.code, 0, result.log)
         self.assertFalse((sandbox.stubs / "agent").exists())
+
+
+class SandboxStandInTests(unittest.TestCase):
+    """A step run in a Sandbox has the agent stand-ins on PATH and a GITHUB_ENV file to read back."""
+
+    KEY = "SANDBOX-STAND-IN-KEY-0123456789"
+    HOST = "host.example"
+
+    def step(self, body: str) -> dict[str, Any]:
+        # The runner runs steps under `set -u`, so the step is run the same way here.
+        return {"run": "set -u\n" + body, "env": {}}
+
+    def test_a_step_in_the_sandbox_loads_a_key_and_ssh_accepts_its_public_file(self) -> None:
+        sandbox = Sandbox(self)
+        sandbox.host(self.HOST, 0, "")
+        (sandbox.stubs / "mine.pub").write_text(stand_in_public_line(self.KEY) + "\n")
+        result = sandbox.run(
+            self.step(
+                f"eval \"$(ssh-agent -s)\"\n"
+                f"printf '%s\\n' '{self.KEY}' | ssh-add -\n"
+                f'ssh -T -i "$STUB_DIR/mine.pub" -- {self.HOST} sha\n'
+            ),
+            {},
+        )
+        self.assertEqual(result.code, 0, result.log)
+        self.assertEqual((sandbox.stubs / f"{self.HOST}.offered").read_text(), self.KEY + "\n")
+
+    def test_a_step_in_the_sandbox_writes_github_env_and_a_test_reads_it_back(self) -> None:
+        sandbox = Sandbox(self)
+        result = sandbox.run(self.step('echo "FROM_AGENT=loaded" >> "$GITHUB_ENV"\n'), {})
+        self.assertEqual(result.code, 0, result.log)
+        self.assertEqual(sandbox.github_env.read_text(), "FROM_AGENT=loaded\n")
+
+    def test_the_sandbox_puts_the_agent_stand_ins_on_path_beside_ssh(self) -> None:
+        sandbox = Sandbox(self)
+        result = sandbox.run(self.step("command -v ssh ssh-agent ssh-add\n"), {})
+        self.assertEqual(result.code, 0, result.log)
+        found = result.proc.stdout.splitlines()
+        self.assertEqual(
+            found,
+            [str(sandbox.bin / name) for name in ("ssh", "ssh-agent", "ssh-add")],
+        )
 
 
 def readers_of(secret: str) -> list[tuple[str, str, str]]:
