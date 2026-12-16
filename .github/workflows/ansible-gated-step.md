@@ -112,8 +112,9 @@ None of this is done by this workflow or by an agent. The host half is in the
 1. Make the step key pair. The private half is the environment secret
    `ssh_step_key`; the public half goes in the step account's `authorized_keys`
    with the `--mode step` line of that README.
-2. Add the step account, its sudoers line and the known-hosts entry on the host,
-   and store the entry as the environment secret `ssh_known_hosts`.
+2. Add the known-hosts entry on the host and store it as the environment secret
+   `ssh_known_hosts`. The `ci_step_login` role writes the step account and its
+   sudoers line, so the owner does not write the sudoers line.
 3. Create the environment `control-plane-step` with the owner as its only required
    reviewer and deployment limited to the default branch, and store
    `ssh_step_host` in it.
