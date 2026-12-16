@@ -5,6 +5,7 @@ from __future__ import annotations
 from ..model import Case
 from . import (
     action_report,
+    agent_keys,
     apply_gate,
     apply_task,
     changed_tasks,
@@ -50,6 +51,7 @@ CASES: list[Case] = [
         skip_failed_hosts,
         continue_apply,
         host_keys,
+        agent_keys,
         hosts_at_once,
         hop_waves,
         release_trigger,

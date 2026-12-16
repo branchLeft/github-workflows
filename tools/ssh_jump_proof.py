@@ -51,7 +51,8 @@ FORCED_COMMAND = NO_SHELL
 
 STEP_IDS = ("validate", "check", "report")
 DISPLAY_STEP_ID = "timing"
-LOCKED_PLAN_FILES = ("id", "known_hosts", "jump_id", "jump_config", "jump2_id")
+STOP_STEP_ID = "stop-agent"
+LOCKED_PLAN_FILES = ("id.pub", "known_hosts", "jump_id.pub", "jump_config", "jump2_id.pub")
 REFUSAL = "administratively prohibited"
 
 TARGET_COMMAND = (
@@ -323,6 +324,9 @@ def load_action(path: Path) -> tuple[dict[str, str], list[ActionStep]]:
         if step.get("id") == DISPLAY_STEP_ID:
             # The step that only shows the times in the job summary has nothing to prove.
             continue
+        if step.get("id") == STOP_STEP_ID:
+            # The check step stops its own agent; this step only catches a cancelled run.
+            continue
         environment = {key: str(value) for key, value in _mapping(step.get("env", {}), "env").items()}
         steps.append(ActionStep(str(step.get("id")), str(step.get("run")), environment))
     if [step.step_id for step in steps] != list(STEP_IDS):
@@ -575,6 +579,8 @@ def run_action(
     summary_file = runner_temp / "github_summary"
     output_file.write_text("")
     summary_file.write_text("")
+    env_file = runner_temp / "github_env"
+    env_file.write_text("")
     inputs = {
         **defaults,
         "hosts": hosts if hosts is not None else f"{DEPLOY_USER}@{TARGET_ADDRESS}",
@@ -595,6 +601,7 @@ def run_action(
         "LANG": "C.UTF-8",
         "RUNNER_TEMP": str(runner_temp),
         "GITHUB_OUTPUT": str(output_file),
+        "GITHUB_ENV": str(env_file),
         "GITHUB_STEP_SUMMARY": str(summary_file),
         "GITHUB_WORKSPACE": str(REPO),
         # Where the runner puts the action's own files: the report step reads its scan script from here.

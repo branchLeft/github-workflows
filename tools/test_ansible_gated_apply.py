@@ -135,10 +135,21 @@ case "${1:-}" in
     done
     ;;
   -)
-    key=$(cat)
+    cat > "$STUB_DIR/ssh-add.input"
+    key=$(cat "$STUB_DIR/ssh-add.input")
     [ -n "$key" ] || exit 1
     hex=$(printf '%s' "$key" | od -An -tx1 | tr -d ' \\n')
-    printf 'ssh-stub-ed25519 %s\\n%s\\n' "$hex" "$key" > "$STUB_DIR/agent/$hex"
+    # Each distinct key has a number, its line in the index; the agent file and the input copy carry it.
+    touch "$STUB_DIR/ssh-add.index"
+    number=$(grep -nxF -- "$hex" "$STUB_DIR/ssh-add.index" | head -n 1 | cut -d: -f1)
+    if [ -z "$number" ]; then
+      echo "$hex" >> "$STUB_DIR/ssh-add.index"
+      number=$(wc -l < "$STUB_DIR/ssh-add.index" | tr -d ' ')
+    fi
+    printf 'ssh-stub-ed25519 %s\\n%s\\n' "$hex" "$key" > "$STUB_DIR/agent/$number"
+    echo "$hex" >> "$STUB_DIR/ssh-add.log"
+    # The bytes the key arrived as, kept after the agent is stopped.
+    mv "$STUB_DIR/ssh-add.input" "$STUB_DIR/ssh-add.input.$number"
     ;;
   *)
     echo "ssh-add stand-in: unsupported arguments" >&2
@@ -156,7 +167,7 @@ case "${1:-}" in
     printf 'SSH_AGENT_PID=4242; export SSH_AGENT_PID;\\n'
     ;;
   -k)
-    rm -rf "$STUB_DIR/agent"
+    /bin/rm -rf "$STUB_DIR/agent"
     printf 'unset SSH_AUTH_SOCK;\\n'
     ;;
   *)
@@ -1011,6 +1022,7 @@ class StructureTests(unittest.TestCase):
                 "Check out the shared actions at that commit",
                 "Verify the checkout is that commit",
                 "Apply on each host, then run it again to prove nothing is left to change",
+                "Stop the SSH agent",
             ],
         )
         # The one conditional step is the checkout for a push, and it is conditional
@@ -1022,6 +1034,8 @@ class StructureTests(unittest.TestCase):
                 self.assertNotIn("if", step)
             elif step.get("uses"):
                 self.assertEqual(step["if"], "steps.guard.outputs.push == 'true'")
+            elif step.get("name") == "Stop the SSH agent":
+                self.assertEqual(step["if"], "always()")
             else:
                 self.assertNotIn("if", step, step.get("name"))
         # The host is the authority on order. A head check here would stop an approved
@@ -2069,7 +2083,8 @@ class PlanTests(unittest.TestCase):
             self.assertIn(option, first)
         self.assertTrue(first.endswith(f"-- {HOST_ONE} {SHA}"), first)
         self.assertEqual(len(sandbox.ssh_log()), 2)
-        self.assertFalse((sandbox.temp / "ansible-plan" / "id").exists())
+        self.assertFalse((sandbox.temp / "ansible-plan" / "id.pub").exists())
+        self.assertFalse((sandbox.stubs / "agent").exists(), "the agent was stopped, so its keys are gone")
 
     def test_a_host_that_fails_fails_the_job_and_asks_for_no_approval(self) -> None:
         sandbox = Sandbox(self)
@@ -2702,9 +2717,9 @@ class PlanTests(unittest.TestCase):
                 result = sandbox.run(action_step("check"), check_env())
                 self.assertEqual(result.code, code, result.log)
                 log = sandbox.removals()
-                self.assertEqual(sorted(line.split("/")[-1] for line in log), ["id", "known_hosts"], log)
+                self.assertEqual(sorted(line.split("/")[-1] for line in log), ["id.pub", "known_hosts"], log)
                 self.assertTrue(all(line.startswith("-rw-------") for line in log), log)
-                for leftover in ("id", "known_hosts"):
+                for leftover in ("id.pub", "known_hosts"):
                     self.assertFalse((sandbox.temp / "ansible-plan" / leftover).exists(), name)
 
 
@@ -3425,7 +3440,8 @@ class ApplyTests(unittest.TestCase):
         self.assertEqual(sandbox.calls(HOST_TWO), 2)
         self.assertNotIn("playbook output", result.log + result.summary)
         self.assertNotIn(HOST_ONE, result.log + result.summary)
-        self.assertFalse((sandbox.temp / "ansible-apply" / "id").exists())
+        self.assertFalse((sandbox.temp / "ansible-apply" / "id.pub").exists())
+        self.assertFalse((sandbox.stubs / "agent").exists(), "the agent was stopped, so its keys are gone")
 
     def test_every_planned_host_is_applied_and_checked_again_when_the_call_reads_its_standard_input(self) -> None:
         hosts = [HOST_ONE, HOST_TWO, "deploy@host-three"]
@@ -3625,7 +3641,8 @@ class ApplyTests(unittest.TestCase):
         self.assertNotIn("leak", result.log + result.summary)
         self.assertNotIn("playbook output", result.log + result.summary)
         self.assertNotIn("FAKE_PRIVATE_KEY_BODY_LINE_ONE", result.log + result.summary)
-        self.assertFalse((sandbox.temp / "ansible-apply" / "id").exists())
+        self.assertFalse((sandbox.temp / "ansible-apply" / "id.pub").exists())
+        self.assertFalse((sandbox.stubs / "agent").exists(), "the agent was stopped, so its keys are gone")
 
     def test_an_answer_for_another_mode_or_commit_is_refused(self) -> None:
         for answer in (summary_line("applied", 10, "check", "@SHA@", 2), summary_line("applied", 10, "apply", OTHER_SHA, 2), "nothing\n"):
@@ -3759,9 +3776,9 @@ class ApplyTests(unittest.TestCase):
                 result = self.apply(sandbox)
                 self.assertEqual(result.code, code, result.log)
                 log = sandbox.removals()
-                self.assertEqual(sorted(line.split("/")[-1] for line in log), ["host.err", "id", "keylines", "known_hosts"], log)
+                self.assertEqual(sorted(line.split("/")[-1] for line in log), ["host.err", "id.pub", "keylines", "known_hosts"], log)
                 self.assertTrue(all(line.startswith("-rw-------") for line in log), log)
-                for leftover in ("id", "known_hosts", "host.err", "keylines"):
+                for leftover in ("id.pub", "known_hosts", "host.err", "keylines"):
                     self.assertFalse((sandbox.temp / "ansible-apply" / leftover).exists(), name)
 
 
@@ -4378,39 +4395,78 @@ class SshOptionTests(unittest.TestCase):
             dest = call.split(" ")[-2]
             self.assertIn(dest, (HOST_ONE, HOST_TWO))
             tokens = call.split(" ")
-            self.assertTrue(tokens[tokens.index("-i") + 1].endswith("/id"), call)
+            self.assertTrue(tokens[tokens.index("-i") + 1].endswith("/id.pub"), call)
             known_hosts = [token for token in tokens if token.startswith("UserKnownHostsFile=")]
             self.assertEqual(len(known_hosts), 1, call)
             self.assertTrue(known_hosts[0].endswith("/known_hosts"), call)
             self.assertEqual(ssh_call_with_paths_named(call), expected_ssh_call(dest, SHA))
 
 
-# Records, at the moment of each call, the mode and content of every file the
-# step has made in the plan directory and the config the call was told to read,
-# so a test sees what ssh would have seen. The rest is the ordinary stand-in.
+# The stand-in for ssh that knows the agent. At each call it records what a reader of the disk
+# and of the agent would see: the mode of each key-related file in the plan directory
+# (files.log), every file there that holds private key text (leaks.log), the key the agent
+# offers to the target for its -i public file (<dest>.key.N) and, for each hop of a ProxyJump
+# chain, the key the agent offers for the IdentityFile of the hop's stanza in the -F config
+# (<alias>.key). A public file the agent does not hold is an authentication failure (255).
 JUMP_SSH_STUB = """#!/usr/bin/env bash
 set -eu
 cat > /dev/null
+@AGENT_LOOKUP@
 dest="${@: -2:1}"
 sha="${@: -1}"
 echo "$*" >> "$STUB_DIR/ssh.log"
 arguments=("$@")
-plan=""
+identity=""
+identities=0
+config=""
+chain=""
 for index in "${!arguments[@]}"; do
   case "${arguments[$index]}" in
-    -i) plan=$(dirname "${arguments[$((index + 1))]}") ;;
-    -F) cp "${arguments[$((index + 1))]}" "$STUB_DIR/config.copy" ;;
+    -i) identity="${arguments[$((index + 1))]}"; identities=$((identities + 1)) ;;
+    -F) config="${arguments[$((index + 1))]}"; cp "$config" "$STUB_DIR/config.copy" ;;
+    ProxyJump=*) chain="${arguments[$index]#ProxyJump=}" ;;
   esac
 done
-for name in id known_hosts jump_id jump_config jump2_id; do
-  if [ -e "$plan/$name" ]; then
-    echo "$(ls -ld "$plan/$name" | cut -c1-10) $name" >> "$STUB_DIR/files.log"
-    cp "$plan/$name" "$STUB_DIR/$name.copy"
+plan=$(dirname "$identity")
+echo "$identities" >> "$STUB_DIR/identities.log"
+for file in "$plan"/*.pub "$plan"/known_hosts "$plan"/jump_config; do
+  if [ -e "$file" ]; then
+    echo "$(ls -ld "$file" | cut -c1-10) ${file##*/}" >> "$STUB_DIR/files.log"
   fi
 done
+for file in "$plan"/*; do
+  [ -f "$file" ] || continue
+  case "${file##*/}" in *.out | *.err | *.rc | *.dest | *.route | *.bundle | keylines | host.err*) continue ;; esac
+  if grep -q 'PRIVATE KEY' "$file"; then
+    echo "${file##*/}" >> "$STUB_DIR/leaks.log"
+  fi
+  for key_file in "$STUB_DIR"/agent/*; do
+    [ -f "$key_file" ] || continue
+    while IFS= read -r line; do
+      if [ "${#line}" -ge 16 ] && [ "${line#-----}" = "$line" ] && grep -qF -- "$line" "$file"; then
+        echo "${file##*/}" >> "$STUB_DIR/leaks.log"
+      fi
+    done < <(tail -n +2 "$key_file")
+  done
+done
+if [ -n "$chain" ]; then
+  IFS=, read -r -a hops <<< "$chain"
+  for hop in "${hops[@]}"; do
+    hop_identity=$(awk -v hop="$hop" '$1 == "Host" { on = ($2 == hop) } on && $1 == "IdentityFile" { print $2 }' "$config")
+    hop_offered=$(agent_key_for_pub "$hop_identity") || { echo "ssh: Permission denied (publickey) at $hop." >&2; exit 255; }
+    printf '%s\\n' "$hop_offered" > "$STUB_DIR/$hop.key"
+  done
+fi
+offered=$(agent_key_for_pub "$identity") || { echo "ssh: Permission denied (publickey)." >&2; exit 255; }
 count_file="$STUB_DIR/$dest.count"
 n=$(( $(cat "$count_file" 2> /dev/null || echo 0) + 1 ))
 echo "$n" > "$count_file"
+printf '%s\\n' "$offered" > "$STUB_DIR/$dest.key.$n"
+printf '%s\\n' "${identity##*/}" > "$STUB_DIR/$dest.identity.$n"
+if [ -f "$STUB_DIR/$dest.authorised" ] && [ "$offered" != "$(cat "$STUB_DIR/$dest.authorised")" ]; then
+  echo "ssh: Permission denied (publickey)." >&2
+  exit 255
+fi
 base="$STUB_DIR/$dest"
 if [ -f "$base.$n.rc" ]; then
   base="$base.$n"
@@ -4419,6 +4475,7 @@ sed "s/@SHA@/$sha/g" "$base.out"
 sed "s/@SHA@/$sha/g" "$base.err" >&2
 exit "$(cat "$base.rc")"
 """
+JUMP_SSH_STUB = JUMP_SSH_STUB.replace("@AGENT_LOOKUP@", AGENT_LOOKUP)
 
 JUMP_HOST = "hop@gateway.example"
 JUMP_KEY = "FAKE_JUMP_KEY_BODY_LINE_ONE_9876543210"
@@ -4432,7 +4489,7 @@ def jump_config(plan: Path, extra: str = "") -> str:
         f"Host {JUMP_ALIAS}\n"
         "  HostName gateway.example\n"
         "  User hop\n"
-        f"  IdentityFile {plan}/jump_id\n"
+        f"  IdentityFile {plan}/jump_id.pub\n"
         "  IdentitiesOnly yes\n"
         "  BatchMode yes\n"
         "  StrictHostKeyChecking yes\n"
@@ -4502,7 +4559,7 @@ class SshJumpTests(unittest.TestCase):
             "ServerAliveInterval 30",
             "ForwardAgent no",
             "ClearAllForwardings yes",
-            f"IdentityFile {plan}/jump_id",
+            f"IdentityFile {plan}/jump_id.pub",
         ):
             with self.subTest(option=option):
                 self.assertIn(option, lines, f"the hop stanza lacks {option!r}")
@@ -4513,18 +4570,20 @@ class SshJumpTests(unittest.TestCase):
         plan = sandbox.temp / "ansible-plan"
         config = self.seen(sandbox, "config.copy")
         identities = re.findall(r"(?m)^\s*IdentityFile (\S+)$", config)
-        self.assertEqual(identities, [f"{plan}/jump_id"], "the hop names the jump key file and no other")
-        self.assertNotIn(f"{plan}/id\n", config)
+        self.assertEqual(identities, [f"{plan}/jump_id.pub"], "the hop names the jump key file and no other")
+        self.assertNotIn(f"{plan}/id.pub\n", config)
         self.assertNotIn(CHECK_KEY, config)
-        self.assertEqual(self.seen(sandbox, "jump_id.copy"), JUMP_KEY + "\n")
-        self.assertEqual(self.seen(sandbox, "id.copy"), CHECK_KEY + "\n")
+        self.assertEqual(self.seen(sandbox, f"{JUMP_ALIAS}.key"), JUMP_KEY + "\n", "the agent offered the jump key to the hop")
+        for dest in (HOST_ONE, HOST_TWO):
+            self.assertEqual(offered(sandbox, dest), CHECK_KEY + "\n", "the agent offered the check key to the target")
         for call in sandbox.ssh_log():
             tokens = call.split(" ")
             self.assertEqual(tokens.count("-i"), 1, call)
-            self.assertEqual(tokens[tokens.index("-i") + 1], f"{plan}/id", call)
+            self.assertEqual(tokens[tokens.index("-i") + 1], f"{plan}/id.pub", call)
             self.assertNotIn("jump_id", call)
             self.assertNotIn(JUMP_KEY, call)
-        self.assertNotIn(CHECK_KEY, self.seen(sandbox, "jump_id.copy"))
+        self.assertNotIn(CHECK_KEY, self.seen(sandbox, f"{JUMP_ALIAS}.key"))
+        self.assertEqual(logged(sandbox, "leaks.log"), [])
 
     def test_only_one_of_the_two_inputs_fails_the_validate_step_and_names_the_missing_one(self) -> None:
         only_host = self.validate(JUMP_KEY="")
@@ -4640,11 +4699,12 @@ class SshJumpTests(unittest.TestCase):
             self.assertEqual(ssh_call_with_paths_named(call), expected_ssh_call(dest, SHA))
             self.assertNotIn("-F", call.split(" "))
             self.assertNotIn("ProxyJump", call)
-        self.assertEqual(set(self.seen(sandbox, "files.log").splitlines()), {"-rw------- id", "-rw------- known_hosts"})
+        self.assertEqual(set(self.seen(sandbox, "files.log").splitlines()), {"-rw------- id.pub", "-rw------- known_hosts"})
         self.assertFalse((sandbox.stubs / "config.copy").exists())
-        self.assertFalse((sandbox.stubs / "jump_id.copy").exists())
-        self.assertEqual(sorted(line.split("/")[-1] for line in sandbox.removals()), ["id", "known_hosts"])
+        self.assertFalse((sandbox.stubs / f"{JUMP_ALIAS}.key").exists())
+        self.assertEqual(sorted(line.split("/")[-1] for line in sandbox.removals()), ["id.pub", "known_hosts"])
         self.assertEqual(sorted(path.name for path in (sandbox.temp / "ansible-plan").iterdir() if not path.suffix), [])
+        self.assertEqual(logged(sandbox, "leaks.log"), [])
 
     def test_the_key_and_the_config_are_private_while_ssh_runs_and_removed_after_every_way_out(self) -> None:
         def broken_date(sandbox: Sandbox) -> None:
@@ -4670,13 +4730,15 @@ class SshJumpTests(unittest.TestCase):
                     modes = set(self.seen(sandbox, "files.log").splitlines())
                     self.assertEqual(
                         modes,
-                        {f"-rw------- {name}" for name in ("id", "known_hosts", "jump_id", "jump_config")},
+                        {f"-rw------- {name}" for name in ("id.pub", "known_hosts", "jump_id.pub", "jump_config")},
                     )
+                    self.assertEqual(logged(sandbox, "leaks.log"), [])
                 removed = sandbox.removals()
-                self.assertEqual(sorted(line.split("/")[-1] for line in removed), ["id", "jump_config", "jump_id", "known_hosts"], removed)
+                self.assertEqual(sorted(line.split("/")[-1] for line in removed), ["id.pub", "jump_config", "jump_id.pub", "known_hosts"], removed)
                 self.assertTrue(all(line.startswith("-rw-------") for line in removed), removed)
-                for leftover in ("id", "known_hosts", "jump_id", "jump_config"):
+                for leftover in ("id.pub", "known_hosts", "jump_id.pub", "jump_config"):
                     self.assertFalse((sandbox.temp / "ansible-plan" / leftover).exists(), leftover)
+                self.assertFalse((sandbox.stubs / "agent").exists(), "the agent was stopped, so its keys are gone")
 
     def test_a_dry_run_with_a_jump_writes_no_key_and_no_config_and_never_calls_ssh(self) -> None:
         sandbox = self.sandbox()
@@ -4740,7 +4802,7 @@ class SshJumpTests(unittest.TestCase):
 
 
 APPLY_KEY = "FAKE_APPLY_KEY_BODY_LINE_ONE_5555555555"
-JUMP_FILES = ("id", "known_hosts", "jump_id", "jump_config")
+JUMP_FILES = ("id.pub", "known_hosts", "jump_id.pub", "jump_config")
 
 
 class ApplyJumpTests(unittest.TestCase):
@@ -4811,7 +4873,7 @@ class ApplyJumpTests(unittest.TestCase):
             "ServerAliveInterval 30",
             "ForwardAgent no",
             "ClearAllForwardings yes",
-            f"IdentityFile {work}/jump_id",
+            f"IdentityFile {work}/jump_id.pub",
         ):
             with self.subTest(option=option):
                 self.assertIn(option, lines, f"the hop stanza lacks {option!r}")
@@ -4822,17 +4884,19 @@ class ApplyJumpTests(unittest.TestCase):
         work = sandbox.temp / "ansible-apply"
         config = self.seen(sandbox, "config.copy")
         identities = re.findall(r"(?m)^\s*IdentityFile (\S+)$", config)
-        self.assertEqual(identities, [f"{work}/jump_id"], "the hop names the jump key file and no other")
-        self.assertNotIn(f"{work}/id\n", config)
+        self.assertEqual(identities, [f"{work}/jump_id.pub"], "the hop names the jump key file and no other")
+        self.assertNotIn(f"{work}/id.pub\n", config)
         self.assertNotIn(APPLY_KEY, config)
-        self.assertEqual(self.seen(sandbox, "jump_id.copy"), JUMP_KEY + "\n")
-        self.assertEqual(self.seen(sandbox, "id.copy"), APPLY_KEY + "\n")
-        self.assertNotIn(APPLY_KEY, self.seen(sandbox, "jump_id.copy"))
-        self.assertNotIn(JUMP_KEY, self.seen(sandbox, "id.copy"))
+        self.assertEqual(self.seen(sandbox, f"{JUMP_ALIAS}.key"), JUMP_KEY + "\n", "the agent offered the jump key to the hop")
+        for dest in (HOST_ONE, HOST_TWO):
+            self.assertEqual(offered(sandbox, dest), APPLY_KEY + "\n", "the agent offered the apply key to the target")
+        self.assertNotIn(APPLY_KEY, self.seen(sandbox, f"{JUMP_ALIAS}.key"))
+        self.assertNotIn(JUMP_KEY, offered(sandbox, HOST_ONE))
+        self.assertEqual(logged(sandbox, "leaks.log"), [])
         for call in sandbox.ssh_log():
             tokens = call.split(" ")
             self.assertEqual(tokens.count("-i"), 1, call)
-            self.assertEqual(tokens[tokens.index("-i") + 1], f"{work}/id", call)
+            self.assertEqual(tokens[tokens.index("-i") + 1], f"{work}/id.pub", call)
             self.assertNotIn("jump_id", call)
             self.assertNotIn(JUMP_KEY, call)
 
@@ -4855,10 +4919,12 @@ class ApplyJumpTests(unittest.TestCase):
                 modes = set(self.seen(sandbox, "files.log").splitlines())
                 self.assertEqual(modes, {f"-rw------- {file}" for file in JUMP_FILES})
                 removed = sandbox.removals()
-                self.assertEqual(sorted(line.split("/")[-1] for line in removed), ["host.err", "id", "jump_config", "jump_id", "keylines", "known_hosts"], removed)
+                self.assertEqual(sorted(line.split("/")[-1] for line in removed), ["host.err", "id.pub", "jump_config", "jump_id.pub", "keylines", "known_hosts"], removed)
                 self.assertTrue(all(line.startswith("-rw-------") for line in removed), removed)
                 for leftover in JUMP_FILES:
                     self.assertFalse((sandbox.temp / "ansible-apply" / leftover).exists(), f"{name}: {leftover}")
+                self.assertEqual(logged(sandbox, "leaks.log"), [])
+                self.assertFalse((sandbox.stubs / "agent").exists(), "the agent was stopped, so its keys are gone")
 
     def test_only_one_of_the_two_secrets_fails_before_any_file_or_host_and_names_the_missing_one(self) -> None:
         cases = (
@@ -4917,10 +4983,11 @@ class ApplyJumpTests(unittest.TestCase):
             self.assertEqual(ssh_call_with_paths_named(call), expected_ssh_call(call.split(" ")[-2], SHA))
             self.assertNotIn("-F", call.split(" "))
             self.assertNotIn("ProxyJump", call)
-        self.assertEqual(set(self.seen(sandbox, "files.log").splitlines()), {"-rw------- id", "-rw------- known_hosts"})
+        self.assertEqual(set(self.seen(sandbox, "files.log").splitlines()), {"-rw------- id.pub", "-rw------- known_hosts"})
         self.assertFalse((sandbox.stubs / "config.copy").exists())
-        self.assertFalse((sandbox.stubs / "jump_id.copy").exists())
-        self.assertEqual(sorted(line.split("/")[-1] for line in sandbox.removals()), ["host.err", "id", "keylines", "known_hosts"])
+        self.assertFalse((sandbox.stubs / f"{JUMP_ALIAS}.key").exists())
+        self.assertEqual(sorted(line.split("/")[-1] for line in sandbox.removals()), ["host.err", "id.pub", "keylines", "known_hosts"])
+        self.assertEqual(logged(sandbox, "leaks.log"), [])
         self.assertEqual(sorted(path.name for path in (sandbox.temp / "ansible-apply").iterdir()), [])
 
     def assert_silent(self, *texts: str) -> None:
@@ -4973,9 +5040,9 @@ class ApplyJumpTests(unittest.TestCase):
 
         plan_config = named(planned, "ansible-plan", self.seen(planned, "config.copy"))
         apply_config = named(applied, "ansible-apply", self.seen(applied, "config.copy"))
-        self.assertIn("IdentityFile @DIR@/jump_id\n", plan_config, "the directory name was normalised")
+        self.assertIn("IdentityFile @DIR@/jump_id.pub\n", plan_config, "the directory name was normalised")
         self.assertEqual(plan_config, apply_config)
-        self.assertEqual(self.seen(planned, "jump_id.copy"), self.seen(applied, "jump_id.copy"))
+        self.assertEqual(self.seen(planned, f"{JUMP_ALIAS}.key"), self.seen(applied, f"{JUMP_ALIAS}.key"))
 
         def tail(box: Sandbox, directory: str) -> list[str]:
             tokens = named(box, directory, box.ssh_log()[0]).split(" ")
@@ -5014,7 +5081,7 @@ class ApplyJumpTests(unittest.TestCase):
             return [normal(line.strip()) for line in text.splitlines() if fragment in line]
 
         # The trap that adds the jump files and the option that selects the hop.
-        for fragment in ("jump_config\"' EXIT", "-o ProxyJump=jump_hop", "jump2_id\"' EXIT", "=ProxyJump=jump_hop,jump_hop2", "ssh_args_two=("):
+        for fragment in ("trap 'stop_agent; rm -f", "-o ProxyJump=jump_hop", "load_key jump_id ", "load_key jump2_id ", "=ProxyJump=jump_hop,jump_hop2", "ssh_args_two=("):
             with self.subTest(line=fragment):
                 in_action = lines_with(action_text, fragment)
                 self.assertGreaterEqual(len(in_action), 1, fragment)
@@ -5026,7 +5093,7 @@ JUMP2_KEY = "FAKE_JUMP2_KEY_BODY_LINE_ONE_1357913579"
 JUMP2_ALIAS = "jump_hop2"
 HOST_THREE = "deploy@host-three"
 TWO_HOP_CHAIN = f"{JUMP_ALIAS},{JUMP2_ALIAS}"
-JUMP2_FILES = ("id", "known_hosts", "jump_id", "jump_config", "jump2_id")
+JUMP2_FILES = ("id.pub", "known_hosts", "jump_id.pub", "jump_config", "jump2_id.pub")
 
 # The stand-in for ssh that knows the network. A host behind the second gateway
 # (host-three) is reached only by the chain of both hops. See
@@ -5068,7 +5135,7 @@ def jump2_config(plan: Path) -> str:
         f"Host {JUMP2_ALIAS}\n"
         "  HostName edge-t.example\n"
         "  User relay\n"
-        f"  IdentityFile {plan}/jump2_id\n"
+        f"  IdentityFile {plan}/jump2_id.pub\n"
         "  IdentitiesOnly yes\n"
         "  BatchMode yes\n"
         "  StrictHostKeyChecking yes\n"
@@ -5235,24 +5302,26 @@ class SshJump2Tests(unittest.TestCase):
             "ServerAliveInterval 30",
             "ForwardAgent no",
             "ClearAllForwardings yes",
-            f"IdentityFile {plan}/jump2_id",
+            f"IdentityFile {plan}/jump2_id.pub",
         ):
             with self.subTest(option=option):
                 self.assertIn(option, lines, f"the second hop stanza lacks {option!r}")
-        self.assertEqual(re.findall(r"(?m)^\s*IdentityFile (\S+)$", second), [f"{plan}/jump2_id"])
-        self.assertEqual(re.findall(r"(?m)^\s*IdentityFile (\S+)$", config), [f"{plan}/jump_id", f"{plan}/jump2_id"])
+        self.assertEqual(re.findall(r"(?m)^\s*IdentityFile (\S+)$", second), [f"{plan}/jump2_id.pub"])
+        self.assertEqual(re.findall(r"(?m)^\s*IdentityFile (\S+)$", config), [f"{plan}/jump_id.pub", f"{plan}/jump2_id.pub"])
 
     def test_each_key_is_offered_to_its_own_hop_only_and_none_reaches_an_argv(self) -> None:
         sandbox = self.sandbox()
         self.assertEqual(self.check(sandbox).code, 0)
-        self.assertEqual(self.seen(sandbox, "jump2_id.copy"), JUMP2_KEY + "\n")
-        self.assertEqual(self.seen(sandbox, "jump_id.copy"), JUMP_KEY + "\n")
-        self.assertEqual(self.seen(sandbox, "id.copy"), CHECK_KEY + "\n")
-        for other in ("id.copy", "jump_id.copy", "config.copy"):
-            self.assertNotIn(JUMP2_KEY, self.seen(sandbox, other), other)
-        for other in ("id.copy", "jump2_id.copy"):
-            self.assertNotIn(JUMP_KEY, self.seen(sandbox, other), other)
-        self.assertNotIn(CHECK_KEY, self.seen(sandbox, "jump2_id.copy"))
+        self.assertEqual(self.seen(sandbox, f"{JUMP2_ALIAS}.key"), JUMP2_KEY + "\n")
+        self.assertEqual(self.seen(sandbox, f"{JUMP_ALIAS}.key"), JUMP_KEY + "\n")
+        for dest in (HOST_ONE, HOST_TWO, HOST_THREE):
+            self.assertEqual(offered(sandbox, dest), CHECK_KEY + "\n", dest)
+        for other in (offered(sandbox, HOST_ONE), self.seen(sandbox, f"{JUMP_ALIAS}.key"), self.seen(sandbox, "config.copy")):
+            self.assertNotIn(JUMP2_KEY, other)
+        for other in (offered(sandbox, HOST_ONE), self.seen(sandbox, f"{JUMP2_ALIAS}.key")):
+            self.assertNotIn(JUMP_KEY, other)
+        self.assertNotIn(CHECK_KEY, self.seen(sandbox, f"{JUMP2_ALIAS}.key"))
+        self.assertEqual(logged(sandbox, "leaks.log"), [])
         for call in sandbox.ssh_log():
             tokens = call.split(" ")
             self.assertEqual(tokens.count("-i"), 1, call)
@@ -5282,11 +5351,13 @@ class SshJump2Tests(unittest.TestCase):
                 self.assertEqual(result.code, code, result.log)
                 if asked:
                     self.assertEqual(set(self.seen(sandbox, "files.log").splitlines()), {f"-rw------- {file}" for file in JUMP2_FILES})
+                    self.assertEqual(logged(sandbox, "leaks.log"), [])
                 removed = sandbox.removals()
                 self.assertEqual(sorted(line.split("/")[-1] for line in removed), sorted(JUMP2_FILES), removed)
                 self.assertTrue(all(line.startswith("-rw-------") for line in removed), removed)
                 for leftover in JUMP2_FILES:
                     self.assertFalse((sandbox.temp / "ansible-plan" / leftover).exists(), leftover)
+                self.assertFalse((sandbox.stubs / "agent").exists(), "the agent was stopped, so its keys are gone")
 
     def test_a_dry_run_with_a_second_hop_writes_no_key_and_no_config_and_never_calls_ssh(self) -> None:
         sandbox = self.sandbox()
@@ -5318,8 +5389,8 @@ class SshJump2Tests(unittest.TestCase):
         self.assertEqual(result.code, 0, result.log)
         plan = sandbox.temp / "ansible-plan"
         self.assertEqual(self.seen(sandbox, "config.copy"), jump_config(plan))
-        self.assertFalse((sandbox.stubs / "jump2_id.copy").exists())
-        self.assertEqual(sorted(line.split("/")[-1] for line in sandbox.removals()), ["id", "jump_config", "jump_id", "known_hosts"])
+        self.assertFalse((sandbox.stubs / f"{JUMP2_ALIAS}.key").exists())
+        self.assertEqual(sorted(line.split("/")[-1] for line in sandbox.removals()), ["id.pub", "jump_config", "jump_id.pub", "known_hosts"])
         self.assertEqual(gateway2_calls(sandbox), [])
 
     def test_the_second_hops_name_is_replaced_in_a_host_text_that_reaches_the_summary(self) -> None:
@@ -5452,14 +5523,17 @@ class ApplyJump2Tests(unittest.TestCase):
         self.assertEqual(self.apply(sandbox).code, 0)
         work = sandbox.temp / "ansible-apply"
         config = self.seen(sandbox, "config.copy")
-        self.assertEqual(re.findall(r"(?m)^\s*IdentityFile (\S+)$", config), [f"{work}/jump_id", f"{work}/jump2_id"])
-        self.assertEqual(self.seen(sandbox, "jump2_id.copy"), JUMP2_KEY + "\n")
-        self.assertEqual(self.seen(sandbox, "id.copy"), APPLY_KEY + "\n")
-        for other in ("id.copy", "jump_id.copy", "config.copy"):
-            self.assertNotIn(JUMP2_KEY, self.seen(sandbox, other), other)
-        for other in ("id.copy", "jump2_id.copy"):
-            self.assertNotIn(JUMP_KEY, self.seen(sandbox, other), other)
-        self.assertNotIn(APPLY_KEY, self.seen(sandbox, "jump2_id.copy"))
+        self.assertEqual(re.findall(r"(?m)^\s*IdentityFile (\S+)$", config), [f"{work}/jump_id.pub", f"{work}/jump2_id.pub"])
+        self.assertEqual(self.seen(sandbox, f"{JUMP2_ALIAS}.key"), JUMP2_KEY + "\n")
+        self.assertEqual(self.seen(sandbox, f"{JUMP_ALIAS}.key"), JUMP_KEY + "\n")
+        for dest in (HOST_ONE, HOST_TWO, HOST_THREE):
+            self.assertEqual(offered(sandbox, dest), APPLY_KEY + "\n", dest)
+        for other in (offered(sandbox, HOST_ONE), self.seen(sandbox, f"{JUMP_ALIAS}.key"), config):
+            self.assertNotIn(JUMP2_KEY, other)
+        for other in (offered(sandbox, HOST_ONE), self.seen(sandbox, f"{JUMP2_ALIAS}.key")):
+            self.assertNotIn(JUMP_KEY, other)
+        self.assertNotIn(APPLY_KEY, self.seen(sandbox, f"{JUMP2_ALIAS}.key"))
+        self.assertEqual(logged(sandbox, "leaks.log"), [])
         for call in sandbox.ssh_log():
             self.assertNotIn("jump2_id", call)
             for key in (JUMP2_KEY, JUMP_KEY, APPLY_KEY):
@@ -5485,6 +5559,8 @@ class ApplyJump2Tests(unittest.TestCase):
                 self.assertTrue(all(line.startswith("-rw-------") for line in removed), removed)
                 for leftover in JUMP2_FILES:
                     self.assertFalse((sandbox.temp / "ansible-apply" / leftover).exists(), f"{name}: {leftover}")
+                self.assertEqual(logged(sandbox, "leaks.log"), [])
+                self.assertFalse((sandbox.stubs / "agent").exists(), "the agent was stopped, so its keys are gone")
 
     def test_each_refusal_of_the_second_hop_comes_before_any_file_or_host_and_echoes_no_value(self) -> None:
         for name, (changes, message) in SECOND_HOP_REFUSALS.items():
@@ -5529,8 +5605,8 @@ class ApplyJump2Tests(unittest.TestCase):
         self.assertEqual(result.code, 0, result.log)
         work = sandbox.temp / "ansible-apply"
         self.assertEqual(self.seen(sandbox, "config.copy"), jump_config(work))
-        self.assertFalse((sandbox.stubs / "jump2_id.copy").exists())
-        self.assertEqual(sorted(line.split("/")[-1] for line in sandbox.removals()), ["host.err", "id", "jump_config", "jump_id", "keylines", "known_hosts"])
+        self.assertFalse((sandbox.stubs / f"{JUMP2_ALIAS}.key").exists())
+        self.assertEqual(sorted(line.split("/")[-1] for line in sandbox.removals()), ["host.err", "id.pub", "jump_config", "jump_id.pub", "keylines", "known_hosts"])
         self.assertEqual(gateway2_calls(sandbox), [])
 
     def test_the_keys_and_the_second_hop_reach_neither_the_log_nor_the_summary_of_a_successful_apply(self) -> None:
@@ -5561,7 +5637,7 @@ class ApplyJump2Tests(unittest.TestCase):
             named(planned, "ansible-plan", self.seen(planned, "config.copy")),
             named(applied, "ansible-apply", self.seen(applied, "config.copy")),
         )
-        self.assertEqual(self.seen(planned, "jump2_id.copy"), self.seen(applied, "jump2_id.copy"))
+        self.assertEqual(self.seen(planned, f"{JUMP2_ALIAS}.key"), self.seen(applied, f"{JUMP2_ALIAS}.key"))
         expected = {HOST_ONE: JUMP_ALIAS, HOST_TWO: JUMP_ALIAS, HOST_THREE: TWO_HOP_CHAIN}
         self.assertEqual({call.split(" ")[-2]: chain_of(call) for call in planned.ssh_log()}, expected)
         self.assertEqual({call.split(" ")[-2]: chain_of(call) for call in applied.ssh_log()}, expected)
@@ -5662,55 +5738,7 @@ WRONG_KEY = "-----BEGIN FAKE KEY-----\nFAKE_WRONG_KEY_BODY_LINE_ONE_9999999999\n
 # The stand-in for ssh that knows which key each host trusts: a call whose identity
 # file holds another key than the host's `<dest>.authorised` exits 255, as ssh does
 # when a host refuses the key. See test_ansible_gated_apply.comments.md, block 12.
-HOSTKEY_SSH_STUB = """#!/usr/bin/env bash
-set -eu
-cat > /dev/null
-@AGENT_LOOKUP@
-dest="${@: -2:1}"
-sha="${@: -1}"
-echo "$*" >> "$STUB_DIR/ssh.log"
-arguments=("$@")
-identity=""
-identities=0
-for index in "${!arguments[@]}"; do
-  case "${arguments[$index]}" in
-    -i) identity="${arguments[$((index + 1))]}"; identities=$((identities + 1)) ;;
-    -F) cp "${arguments[$((index + 1))]}" "$STUB_DIR/config.copy" ;;
-  esac
-done
-plan=$(dirname "$identity")
-echo "$identities" >> "$STUB_DIR/identities.log"
-for file in "$plan"/id "$plan"/id.* "$plan"/known_hosts "$plan"/jump_id "$plan"/jump_config; do
-  if [ -e "$file" ]; then
-    echo "$(ls -ld "$file" | cut -c1-10) ${file##*/}" >> "$STUB_DIR/files.log"
-  fi
-done
-if [ -n "${SSH_AUTH_SOCK:-}" ] && [ "${identity%.pub}" != "$identity" ]; then
-  offered=$(agent_key_for_pub "$identity") || { echo "ssh: Permission denied (publickey)." >&2; exit 255; }
-else
-  offered=$(cat "$identity")
-fi
-count_file="$STUB_DIR/$dest.count"
-n=$(( $(cat "$count_file" 2> /dev/null || echo 0) + 1 ))
-echo "$n" > "$count_file"
-printf '%s\\n' "$offered" > "$STUB_DIR/$dest.key.$n"
-cp "$identity" "$STUB_DIR/$dest.raw.$n"
-printf '%s\\n' "${identity##*/}" > "$STUB_DIR/$dest.identity.$n"
-if [ -f "$STUB_DIR/$dest.authorised" ] && [ "$offered" != "$(cat "$STUB_DIR/$dest.authorised")" ]; then
-  echo "ssh: Permission denied (publickey)." >&2
-  exit 255
-fi
-base="$STUB_DIR/$dest"
-if [ -f "$base.$n.rc" ]; then
-  base="$base.$n"
-fi
-sed "s/@SHA@/$sha/g" "$base.out"
-sed "s/@SHA@/$sha/g" "$base.err" >&2
-exit "$(cat "$base.rc")"
-"""
-
-
-HOSTKEY_SSH_STUB = HOSTKEY_SSH_STUB.replace("@AGENT_LOOKUP@", AGENT_LOOKUP)
+HOSTKEY_SSH_STUB = JUMP_SSH_STUB
 
 
 def keymap(entries: dict[str, str]) -> str:
@@ -5753,8 +5781,10 @@ def offered(sandbox: Sandbox, dest: str, n: int = 1) -> str:
 
 
 def raw_key_file(sandbox: Sandbox, dest: str, n: int = 1) -> str:
-    """The identity file exactly as the call saw it, trailing newlines included."""
-    return (sandbox.stubs / f"{dest}.raw.{n}").read_text()
+    """The bytes the key the call was offered was loaded into the agent as, trailing newlines included."""
+    hex_of_key = offered(sandbox, dest, n).rstrip("\n").encode().hex()
+    number = (sandbox.stubs / "ssh-add.index").read_text().splitlines().index(hex_of_key) + 1
+    return (sandbox.stubs / f"ssh-add.input.{number}").read_text()
 
 
 def identity_name(sandbox: Sandbox, dest: str, n: int = 1) -> str:
@@ -5780,9 +5810,9 @@ class PerHostKeyTests(unittest.TestCase):
 
     def test_a_host_with_an_entry_gets_exactly_its_own_key_and_the_other_host_the_shared_key(self) -> None:
         cases = {
-            "the second host has an entry": ({HOST_TWO: HOST_TWO_KEY}, {HOST_ONE: ("id", CHECK_KEY), HOST_TWO: ("id.02", HOST_TWO_KEY)}),
-            "the first host has an entry": ({HOST_ONE: HOST_ONE_KEY}, {HOST_ONE: ("id.01", HOST_ONE_KEY), HOST_TWO: ("id", CHECK_KEY)}),
-            "both hosts have an entry": ({HOST_ONE: HOST_ONE_KEY, HOST_TWO: HOST_TWO_KEY}, {HOST_ONE: ("id.01", HOST_ONE_KEY), HOST_TWO: ("id.02", HOST_TWO_KEY)}),
+            "the second host has an entry": ({HOST_TWO: HOST_TWO_KEY}, {HOST_ONE: ("id.pub", CHECK_KEY), HOST_TWO: ("id.02.pub", HOST_TWO_KEY)}),
+            "the first host has an entry": ({HOST_ONE: HOST_ONE_KEY}, {HOST_ONE: ("id.01.pub", HOST_ONE_KEY), HOST_TWO: ("id.pub", CHECK_KEY)}),
+            "both hosts have an entry": ({HOST_ONE: HOST_ONE_KEY, HOST_TWO: HOST_TWO_KEY}, {HOST_ONE: ("id.01.pub", HOST_ONE_KEY), HOST_TWO: ("id.02.pub", HOST_TWO_KEY)}),
         }
         for name, (entries, expected) in cases.items():
             with self.subTest(case=name):
@@ -5805,7 +5835,7 @@ class PerHostKeyTests(unittest.TestCase):
         self.assertEqual(len(calls), 2)
         self.assertEqual(logged(sandbox, "identities.log"), ["1", "1"])
         plan = sandbox.temp / "ansible-plan"
-        for call, dest, file in zip(calls, (HOST_ONE, HOST_TWO), ("id", "id.02")):
+        for call, dest, file in zip(calls, (HOST_ONE, HOST_TWO), ("id.pub", "id.02.pub")):
             tokens = call.split(" ")
             self.assertEqual(tokens[tokens.index("-i") + 1], f"{plan}/{file}", call)
             self.assertEqual(ssh_call_with_paths_named(call), expected_ssh_call(dest, SHA), call)
@@ -5844,10 +5874,10 @@ class PerHostKeyTests(unittest.TestCase):
         self.assertEqual(result.code, 0, result.log)
         for call, dest in zip(sandbox.ssh_log(), (HOST_ONE, HOST_TWO)):
             self.assertEqual(ssh_call_with_paths_named(call), expected_ssh_call(dest, SHA))
-            self.assertEqual(call.split(" ")[call.split(" ").index("-i") + 1], f"{sandbox.temp}/ansible-plan/id")
-        self.assertEqual(set(logged(sandbox, "files.log")), {"-rw------- id", "-rw------- known_hosts"})
+            self.assertEqual(call.split(" ")[call.split(" ").index("-i") + 1], f"{sandbox.temp}/ansible-plan/id.pub")
+        self.assertEqual(set(logged(sandbox, "files.log")), {"-rw------- id.pub", "-rw------- known_hosts"})
         self.assertEqual(logged(sandbox, "identities.log"), ["1", "1"])
-        self.assertEqual(sorted(line.split("/")[-1] for line in sandbox.removals()), ["id", "known_hosts"])
+        self.assertEqual(sorted(line.split("/")[-1] for line in sandbox.removals()), ["id.pub", "known_hosts"])
         self.assertEqual(masked(result.log), [])
         for dest in (HOST_ONE, HOST_TWO):
             self.assertEqual(offered(sandbox, dest), CHECK_KEY + "\n")
@@ -5874,9 +5904,9 @@ class PerHostKeyTests(unittest.TestCase):
                 result = sandbox.run(action_step("check"), check_env(HOST_KEYS=keymap({HOST_TWO: HOST_TWO_KEY})))
                 self.assertEqual(result.code, code, result.log)
                 if asked:
-                    self.assertEqual(set(logged(sandbox, "files.log")), {"-rw------- id", "-rw------- id.02", "-rw------- known_hosts"})
+                    self.assertEqual(set(logged(sandbox, "files.log")), {"-rw------- id.pub", "-rw------- id.02.pub", "-rw------- known_hosts"})
                 removed = sandbox.removals()
-                self.assertEqual(sorted(line.split("/")[-1] for line in removed), ["id", "id.02", "known_hosts"], removed)
+                self.assertEqual(sorted(line.split("/")[-1] for line in removed), ["id.02.pub", "id.pub", "known_hosts"], removed)
                 self.assertTrue(all(line.startswith("-rw-------") for line in removed), removed)
                 self.assertEqual([path.name for path in (sandbox.temp / "ansible-plan").iterdir() if path.name.startswith("id")], [])
 
@@ -5884,8 +5914,8 @@ class PerHostKeyTests(unittest.TestCase):
         one_hop = {"JUMP_HOST": JUMP_HOST, "JUMP_KEY": JUMP_KEY}
         two_hops = {**one_hop, "JUMP2_HOST": JUMP2_HOST, "JUMP2_KEY": JUMP2_KEY, "JUMP2_HOSTS": f"{HOST_TWO}\n"}
         cases = {
-            "one hop": (one_hop, ["id", "id.02", "jump_config", "jump_id", "known_hosts"]),
-            "two hops": (two_hops, ["id", "id.02", "jump2_id", "jump_config", "jump_id", "known_hosts"]),
+            "one hop": (one_hop, ["id.02.pub", "id.pub", "jump_config", "jump_id.pub", "known_hosts"]),
+            "two hops": (two_hops, ["id.02.pub", "id.pub", "jump2_id.pub", "jump_config", "jump_id.pub", "known_hosts"]),
         }
         for name, (changes, removed) in cases.items():
             with self.subTest(case=name):
@@ -5943,8 +5973,8 @@ class PerHostKeyTests(unittest.TestCase):
         checked, reported = self.plan(sandbox, keymap({HOST_ONE: HOST_ONE_KEY, HOST_TWO: HOST_TWO_KEY}), SSH_KEY="")
         self.assertEqual(checked.code, 0, checked.log)
         self.assertEqual(reported.code, 0, reported.log)
-        self.assertEqual(identity_name(sandbox, HOST_ONE), "id.01")
-        self.assertEqual(identity_name(sandbox, HOST_TWO), "id.02")
+        self.assertEqual(identity_name(sandbox, HOST_ONE), "id.01.pub")
+        self.assertEqual(identity_name(sandbox, HOST_TWO), "id.02.pub")
 
     def test_a_jump_host_and_a_per_host_key_give_the_unchanged_hop_argv_and_config(self) -> None:
         sandbox = self.sandbox()
@@ -6101,9 +6131,9 @@ class ApplyHostKeyTests(unittest.TestCase):
 
     def test_a_host_with_an_entry_gets_its_own_key_on_both_runs_and_the_other_host_the_shared_key(self) -> None:
         cases = {
-            "the second host has an entry": ({HOST_TWO: HOST_TWO_KEY}, {HOST_ONE: ("id", APPLY_KEY), HOST_TWO: ("id.02", HOST_TWO_KEY)}),
-            "the first host has an entry": ({HOST_ONE: HOST_ONE_KEY}, {HOST_ONE: ("id.01", HOST_ONE_KEY), HOST_TWO: ("id", APPLY_KEY)}),
-            "both hosts have an entry": ({HOST_ONE: HOST_ONE_KEY, HOST_TWO: HOST_TWO_KEY}, {HOST_ONE: ("id.01", HOST_ONE_KEY), HOST_TWO: ("id.02", HOST_TWO_KEY)}),
+            "the second host has an entry": ({HOST_TWO: HOST_TWO_KEY}, {HOST_ONE: ("id.pub", APPLY_KEY), HOST_TWO: ("id.02.pub", HOST_TWO_KEY)}),
+            "the first host has an entry": ({HOST_ONE: HOST_ONE_KEY}, {HOST_ONE: ("id.01.pub", HOST_ONE_KEY), HOST_TWO: ("id.pub", APPLY_KEY)}),
+            "both hosts have an entry": ({HOST_ONE: HOST_ONE_KEY, HOST_TWO: HOST_TWO_KEY}, {HOST_ONE: ("id.01.pub", HOST_ONE_KEY), HOST_TWO: ("id.02.pub", HOST_TWO_KEY)}),
         }
         for name, (entries, expected) in cases.items():
             with self.subTest(case=name):
@@ -6128,7 +6158,7 @@ class ApplyHostKeyTests(unittest.TestCase):
         self.assertEqual(sandbox.calls(HOST_ONE), 0)
         self.assertEqual(sandbox.calls(HOST_TWO), 2)
         for n in (1, 2):
-            self.assertEqual(identity_name(sandbox, HOST_TWO, n), "id.02")
+            self.assertEqual(identity_name(sandbox, HOST_TWO, n), "id.02.pub")
             self.assertEqual(offered(sandbox, HOST_TWO, n), HOST_TWO_KEY + "\n")
 
     def test_a_wrong_key_for_a_host_fails_the_apply_at_that_host_alone_and_prints_no_key(self) -> None:
@@ -6152,9 +6182,9 @@ class ApplyHostKeyTests(unittest.TestCase):
         self.assertEqual(result.code, 0, result.log)
         for call, dest in zip(sandbox.ssh_log(), (HOST_ONE, HOST_ONE, HOST_TWO, HOST_TWO)):
             self.assertEqual(ssh_call_with_paths_named(call), expected_ssh_call(dest, SHA))
-            self.assertEqual(call.split(" ")[call.split(" ").index("-i") + 1], f"{sandbox.temp}/ansible-apply/id")
-        self.assertEqual(set(logged(sandbox, "files.log")), {"-rw------- id", "-rw------- known_hosts"})
-        self.assertEqual(sorted(line.split("/")[-1] for line in sandbox.removals()), ["host.err", "id", "keylines", "known_hosts"])
+            self.assertEqual(call.split(" ")[call.split(" ").index("-i") + 1], f"{sandbox.temp}/ansible-apply/id.pub")
+        self.assertEqual(set(logged(sandbox, "files.log")), {"-rw------- id.pub", "-rw------- known_hosts"})
+        self.assertEqual(sorted(line.split("/")[-1] for line in sandbox.removals()), ["host.err", "id.pub", "keylines", "known_hosts"])
         self.assertEqual(masked(result.log), [])
 
     def test_the_key_files_are_private_while_ssh_runs_and_removed_on_every_way_out(self) -> None:
@@ -6171,9 +6201,9 @@ class ApplyHostKeyTests(unittest.TestCase):
                     sandbox.host(change[0], change[1], change[2])
                 result = self.apply(sandbox, HOST_KEYS=keymap({HOST_TWO: HOST_TWO_KEY}))
                 self.assertEqual(result.code, code, result.log)
-                self.assertEqual(set(logged(sandbox, "files.log")), {"-rw------- id", "-rw------- id.02", "-rw------- known_hosts"})
+                self.assertEqual(set(logged(sandbox, "files.log")), {"-rw------- id.pub", "-rw------- id.02.pub", "-rw------- known_hosts"})
                 removed = sandbox.removals()
-                self.assertEqual(sorted(line.split("/")[-1] for line in removed), ["host.err", "id", "id.02", "keylines", "known_hosts"], removed)
+                self.assertEqual(sorted(line.split("/")[-1] for line in removed), ["host.err", "id.02.pub", "id.pub", "keylines", "known_hosts"], removed)
                 self.assertTrue(all(line.startswith("-rw-------") for line in removed), removed)
                 self.assertEqual([path.name for path in (sandbox.temp / "ansible-apply").iterdir() if path.name.startswith("id")], [])
 
@@ -6181,8 +6211,8 @@ class ApplyHostKeyTests(unittest.TestCase):
         one_hop = {"JUMP_HOST": JUMP_HOST, "JUMP_KEY": JUMP_KEY}
         two_hops = {**one_hop, "JUMP2_HOST": JUMP2_HOST, "JUMP2_KEY": JUMP2_KEY, "JUMP2_HOSTS": f"{HOST_TWO}\n"}
         cases = {
-            "one hop": (one_hop, ["host.err", "id", "id.02", "jump_config", "jump_id", "keylines", "known_hosts"]),
-            "two hops": (two_hops, ["host.err", "id", "id.02", "jump2_id", "jump_config", "jump_id", "keylines", "known_hosts"]),
+            "one hop": (one_hop, ["host.err", "id.02.pub", "id.pub", "jump_config", "jump_id.pub", "keylines", "known_hosts"]),
+            "two hops": (two_hops, ["host.err", "id.02.pub", "id.pub", "jump2_id.pub", "jump_config", "jump_id.pub", "keylines", "known_hosts"]),
         }
         for name, (changes, removed) in cases.items():
             with self.subTest(case=name):
@@ -6237,8 +6267,8 @@ class ApplyHostKeyTests(unittest.TestCase):
         sandbox = self.sandbox({HOST_ONE: HOST_ONE_KEY, HOST_TWO: HOST_TWO_KEY})
         result = self.apply(sandbox, SSH_KEY="", HOST_KEYS=keymap({HOST_ONE: HOST_ONE_KEY, HOST_TWO: HOST_TWO_KEY}))
         self.assertEqual(result.code, 0, result.log)
-        self.assertEqual(identity_name(sandbox, HOST_ONE), "id.01")
-        self.assertEqual(identity_name(sandbox, HOST_TWO, 2), "id.02")
+        self.assertEqual(identity_name(sandbox, HOST_ONE), "id.01.pub")
+        self.assertEqual(identity_name(sandbox, HOST_TWO, 2), "id.02.pub")
 
     def test_each_refusal_comes_before_any_file_or_host_and_echoes_no_value(self) -> None:
         for name, (changes, message) in HOST_KEY_REFUSALS.items():
@@ -6284,7 +6314,7 @@ class HostKeysParityTests(unittest.TestCase):
 
     def test_the_write_block_is_the_same_text_in_the_action_and_in_the_apply_step_the_directory_aside(self) -> None:
         in_action, in_apply = (snippet(text, "# --- hostkeys-write begin", "# --- hostkeys-write end") for text in self.texts())
-        self.assertIn("::add-mask::", in_action)
+        self.assertIn('mask_key "$host_key_value"', in_action)
         self.assertEqual(in_action.replace("$plan_dir", "$DIR"), in_apply.replace("$work", "$DIR"))
 
     def test_the_two_blocks_are_each_in_one_step_only(self) -> None:
@@ -6293,19 +6323,190 @@ class HostKeysParityTests(unittest.TestCase):
         for step in (action_step("validate"), action_step("check"), action_step("report"), find_step_named("apply", "Apply on each host")):
             self.assertIn("HOST_KEYS", step["env"], step.get("name"))
 
-    def test_every_trap_that_removes_the_shared_key_removes_the_per_host_key_files_too(self) -> None:
+    def test_the_one_trap_stops_the_agent_and_removes_every_public_file_and_the_config(self) -> None:
         action, apply = self.texts()
         for text, directory in ((action, "plan_dir"), (apply, "work")):
-            traps = [line.strip() for line in text.splitlines() if line.strip().startswith(f"trap 'rm -f \"${directory}/id\"")]
-            self.assertEqual(len(traps), 3, traps)
-            for line in traps:
-                self.assertIn(f'"${directory}"/id.*', line)
+            traps = [line.strip() for line in text.splitlines() if line.strip().startswith("trap ")]
+            self.assertEqual(len(traps), 1, traps)
+            self.assertTrue(traps[0].startswith("trap 'stop_agent; rm -f "), traps)
+            for name in ("known_hosts", "jump_config"):
+                self.assertIn(f'"${directory}/{name}"', traps[0])
+            self.assertIn(f'"${directory}"/*.pub', traps[0])
+
+    def test_the_agent_block_is_the_same_text_in_the_action_and_in_the_apply_step(self) -> None:
+        in_action, in_apply = (snippet(text, "# --- agent-keys begin", "# --- agent-keys end") for text in self.texts())
+        self.assertIn("ssh-add -", in_action)
+        self.assertEqual(in_action, in_apply)
+
+    def test_each_step_starts_the_agent_once_loads_its_keys_into_it_and_is_followed_by_a_stop_that_always_runs(self) -> None:
+        action_steps = ACTION_STEPS
+        names = [step.get("name", "") for step in action_steps]
+        check = next(i for i, name in enumerate(names) if name.startswith("Check every host"))
+        self.assertEqual(names[check + 1], "Stop the SSH agent")
+        self.assertEqual(action_steps[check + 1].get("if"), "always()")
+        steps = JOBS["apply"]["steps"]
+        apply = next(i for i, step in enumerate(steps) if step.get("id") == "apply")
+        self.assertEqual(steps[apply + 1].get("name"), "Stop the SSH agent")
+        self.assertEqual(steps[apply + 1].get("if"), "always()")
+        for text in (*self.texts(), steps[apply + 1]["run"], action_steps[check + 1]["run"]):
+            self.assertNotIn("kill ", text)
+        for text in self.texts():
+            self.assertEqual(len(re.findall(r"(?m)^\s*start_agent$", text)), 1)
+            self.assertIn('load_key id "$SSH_KEY"', text)
+
+    def test_no_step_writes_a_private_key_to_a_file(self) -> None:
+        # A write of one of the key variables with a redirect, or a file named for a key that is written.
+        for text in (*self.texts(), action_step("report")["run"]):
+            for line in text.splitlines():
+                if "keylines" in line:
+                    continue
+                self.assertNotRegex(line, r'(printf|echo|cat)\b[^\n]*"\$\{?(SSH_KEY|JUMP_KEY|JUMP2_KEY|host_key_value|key)\}?"[^\n]*>\s*"?\$', line)
+                self.assertNotRegex(line, r'jq [^\n]*\)\[\$dest\][^\n]*>', line)
 
     def test_a_key_is_read_from_the_environment_inside_jq_and_never_given_to_a_command(self) -> None:
         for text in (action_step("validate")["run"], action_step("check")["run"], action_step("report")["run"], find_step_named("apply", "Apply on each host")["run"]):
             self.assertNotRegex(text, r'--arg\w* \w+ "\$(HOST_KEYS|SSH_KEY|JUMP_KEY|JUMP2_KEY)"')
             self.assertNotRegex(text, r'jq [^\n]*"\$HOST_KEYS"')
             self.assertNotRegex(text, r'echo "?\$HOST_KEYS')
+
+
+def pem(body: str) -> str:
+    """A key in the shape of a real one: a PRIVATE KEY header and footer around a body line."""
+    return "-----BEGIN OPENSSH PRIVATE " "KEY-----\n" + body + "\n-----END OPENSSH PRIVATE " "KEY-----"
+
+
+PEM_CHECK = pem("PEMCHECKKEYLINEONE0123456789abcdef")
+PEM_HOST_TWO = pem("PEMHOSTTWOKEYLINE0123456789abcdef")
+PEM_JUMP = pem("PEMJUMPKEYLINEONE0123456789abcdef")
+PEM_JUMP2 = pem("PEMJUMP2KEYLINEONE123456789abcdef")
+
+
+def files_with_a_private_key_line(root: Path) -> list[str]:
+    """Every file under root that holds a PRIVATE KEY line."""
+    return sorted(
+        str(path.relative_to(root))
+        for path in root.rglob("*")
+        if path.is_file() and "PRIVATE " "KEY" in path.read_text(errors="replace")
+    )
+
+
+def action_step_named(fragment: str) -> dict[str, Any]:
+    for step in ACTION_STEPS:
+        if fragment in step.get("name", ""):
+            return step
+    raise KeyError(f"action/{fragment}")
+
+
+class AgentKeysTests(unittest.TestCase):
+    """The keys of the check and apply steps live in an agent: no private key is on disk, each key is loaded once, and the agent is stopped."""
+
+    HOST_KEYS = keymap({HOST_TWO: PEM_HOST_TWO})
+    PEMS = {"SSH_KEY": PEM_CHECK, "JUMP_KEY": PEM_JUMP, "JUMP2_KEY": PEM_JUMP2}
+
+    def sandbox(self, status: str) -> Sandbox:
+        sandbox = Sandbox(self)
+        sandbox.stub("ssh", JUMP2_SSH_STUB)
+        for dest in (HOST_ONE, HOST_TWO, HOST_THREE):
+            if status == "check":
+                sandbox.host(dest, 0, CLEAN)
+            else:
+                sandbox.host(dest, 10, APPLIED, second=(0, UNCHANGED, ""))
+        return sandbox
+
+    def run_step(self, sandbox: Sandbox, status: str, **changes: str) -> Result:
+        values = two_hop_values()
+        values.update(self.PEMS)
+        values["HOST_KEYS"] = self.HOST_KEYS
+        values.update(changes)
+        if status == "check":
+            return sandbox.run(action_step("check"), check_env(**values))
+        return sandbox.run(find_step_named("apply", "Apply on each host"), apply_env(**values))
+
+    def test_no_file_holds_a_private_key_line_while_ssh_runs_or_after_the_step(self) -> None:
+        for status in ("check", "apply"):
+            with self.subTest(step=status):
+                sandbox = self.sandbox(status)
+                result = self.run_step(sandbox, status)
+                self.assertEqual(result.code, 0, result.log)
+                self.assertGreaterEqual(len(sandbox.ssh_log()), 3)
+                self.assertEqual(logged(sandbox, "leaks.log"), [], "a file under the work directory held key text while ssh ran")
+                self.assertEqual(files_with_a_private_key_line(sandbox.temp), [])
+                self.assertNotIn("PRIVATE " "KEY", sandbox.github_env.read_text())
+                self.assertFalse((sandbox.stubs / "agent").exists(), "the agent was stopped, so its keys are gone")
+
+    def test_each_target_and_each_hop_is_offered_exactly_its_own_key(self) -> None:
+        for status in ("check", "apply"):
+            with self.subTest(step=status):
+                sandbox = self.sandbox(status)
+                self.assertEqual(self.run_step(sandbox, status).code, 0)
+                self.assertEqual(offered(sandbox, HOST_ONE), PEM_CHECK + "\n")
+                self.assertEqual(offered(sandbox, HOST_TWO), PEM_HOST_TWO + "\n")
+                self.assertEqual(offered(sandbox, HOST_THREE), PEM_CHECK + "\n")
+                self.assertEqual((sandbox.stubs / f"{JUMP_ALIAS}.key").read_text(), PEM_JUMP + "\n")
+                self.assertEqual((sandbox.stubs / f"{JUMP2_ALIAS}.key").read_text(), PEM_JUMP2 + "\n")
+                self.assertEqual(identity_name(sandbox, HOST_TWO), "id.02.pub")
+                self.assertEqual(logged(sandbox, "identities.log"), ["1"] * len(logged(sandbox, "identities.log")))
+
+    def test_a_key_shared_by_the_shared_slot_and_a_hop_is_loaded_once_and_both_still_work(self) -> None:
+        for status in ("check", "apply"):
+            with self.subTest(step=status):
+                sandbox = self.sandbox(status)
+                result = self.run_step(sandbox, status, JUMP_KEY=PEM_CHECK)
+                self.assertEqual(result.code, 0, result.log)
+                loaded = logged(sandbox, "ssh-add.log")
+                self.assertEqual(len(loaded), len(set(loaded)), "a key was loaded twice")
+                self.assertEqual(len(loaded), 3, "the check key, the second host's key and the second hop's key, once each")
+                self.assertEqual({line.split(" ")[0] for line in logged(sandbox, "files.log")}, {"-rw-------"}, "every public file is private")
+                self.assertEqual((sandbox.stubs / f"{JUMP_ALIAS}.key").read_text(), PEM_CHECK + "\n")
+                self.assertEqual(offered(sandbox, HOST_ONE), PEM_CHECK + "\n")
+                self.assertEqual(offered(sandbox, HOST_TWO), PEM_HOST_TWO + "\n")
+                self.assertEqual(logged(sandbox, "leaks.log"), [])
+
+    def test_a_key_the_agent_refuses_fails_the_step_before_any_host_and_prints_no_key(self) -> None:
+        for status in ("check", "apply"):
+            with self.subTest(step=status):
+                sandbox = self.sandbox(status)
+                sandbox.stub("ssh-add", "#!/usr/bin/env bash\ncat > /dev/null\nexit 1\n")
+                result = self.run_step(sandbox, status)
+                self.assertNotEqual(result.code, 0, result.log)
+                self.assertIn("could not be loaded into the agent", result.log)
+                self.assertEqual(sandbox.ssh_log(), [])
+                self.assertNotIn("PEMCHECKKEYLINE", unmasked(result.log))
+                self.assertFalse((sandbox.stubs / "agent").exists())
+
+    def test_an_agent_that_gives_no_socket_fails_the_step_before_any_host(self) -> None:
+        sandbox = self.sandbox("check")
+        sandbox.stub("ssh-agent", "#!/usr/bin/env bash\necho nothing\n")
+        result = self.run_step(sandbox, "check")
+        self.assertNotEqual(result.code, 0, result.log)
+        self.assertIn("The SSH agent did not report its socket and pid.", result.log)
+        self.assertEqual(sandbox.ssh_log(), [])
+
+    def test_the_socket_and_the_pid_reach_the_later_steps_through_the_environment_file_and_nothing_else(self) -> None:
+        for status in ("check", "apply"):
+            with self.subTest(step=status):
+                sandbox = self.sandbox(status)
+                self.assertEqual(self.run_step(sandbox, status).code, 0)
+                names = sorted(line.split("=")[0] for line in sandbox.github_env.read_text().splitlines())
+                self.assertEqual(names, ["SSH_AGENT_PID", "SSH_AUTH_SOCK"])
+
+    def test_the_stop_step_ends_the_agent_whose_pid_it_is_given_and_does_nothing_without_one(self) -> None:
+        steps = {
+            "check": action_step_named("Stop the SSH agent"),
+            "apply": find_step_named("apply", "Stop the SSH agent"),
+        }
+        for status, step in steps.items():
+            with self.subTest(step=status):
+                sandbox = Sandbox(self)
+                (sandbox.stubs / "agent").mkdir()
+                (sandbox.stubs / "agent" / "key").write_text("held\n")
+                self.assertEqual(sandbox.run(step, {}).code, 0)
+                self.assertTrue((sandbox.stubs / "agent" / "key").exists(), "no pid, so nothing is stopped")
+                self.assertEqual(sandbox.run(step, {}, {"SSH_AGENT_PID": "4242"}).code, 0)
+                self.assertFalse((sandbox.stubs / "agent").exists())
+                (sandbox.stubs / "agent").mkdir()
+                self.assertEqual(sandbox.run(step, {}, {"SSH_AGENT_PID": "4242; touch x"}).code, 0)
+                self.assertTrue((sandbox.stubs / "agent").exists(), "a pid that is not digits is never acted on")
 
 
 def stand_in_public_line(key: str) -> str:
@@ -6598,7 +6799,7 @@ class SshJumpProofFixtureTests(unittest.TestCase):
     def test_the_proof_loads_the_run_text_of_the_action_unchanged(self) -> None:
         defaults, steps = ssh_jump_proof.load_action(ACTION)
         self.assertEqual([step.step_id for step in steps], ["validate", "check", "report"])
-        self.assertEqual([step.script for step in steps], [step["run"] for step in ACTION_STEPS if "run" in step and step.get("id") != "timing"])
+        self.assertEqual([step.script for step in steps], [step["run"] for step in ACTION_STEPS if "run" in step and step.get("id") not in ("timing", "stop-agent")])
         self.assertEqual((defaults["jump-host"], defaults["jump-key"]), ("", ""))
 
     def test_the_stand_in_target_prints_a_summary_line_the_report_step_reads_as_clean(self) -> None:
@@ -9697,7 +9898,7 @@ class PushOffTests(unittest.TestCase):
                         added |= {"Name the hosts this run settled"}
                     if label == "gated" and name == "apply":
                         # The shared actions, checked out for the script that names a failed task.
-                        added |= {"Take the commit of the shared actions the plan resolved", "Check out the shared actions at that commit", "Verify the checkout is that commit"}
+                        added |= {"Take the commit of the shared actions the plan resolved", "Check out the shared actions at that commit", "Verify the checkout is that commit", "Stop the SSH agent"}
                     self.assertEqual([s for s in steps if s not in added], FROZEN_STEP_NAMES[(label, name)])
 
     def test_every_step_the_push_route_adds_is_conditional_on_the_push_decision_or_only_makes_it(self) -> None:
@@ -10473,7 +10674,8 @@ class HopWaveTests(unittest.TestCase):
         self.assertIn("Host 2 is not of the form user@host, so it cannot be compared with the hops.", result.log)
         self.assertIn("The hosts could not be put in waves.", result.log)
         self.assertEqual(sandbox.ssh_log(), [])
-        self.assertFalse((sandbox.temp / "ansible-apply" / "id").exists())
+        self.assertFalse((sandbox.temp / "ansible-apply" / "id.pub").exists())
+        self.assertFalse((sandbox.stubs / "agent").exists(), "the agent was stopped, so its keys are gone")
         self.assertNotIn("bad host", result.log + result.summary)
 
     def test_a_host_that_is_not_selected_is_not_compared(self) -> None:
