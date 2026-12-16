@@ -840,10 +840,10 @@ secret scan and the withholding of a diff are the same code for both routes.
     with:
       push-playbook: ansible/playbooks/pushed.yml
     secrets:
-      ssh_hosts: ${{ secrets.ANSIBLE_HOSTS }}
-      ssh_push_hosts: ${{ secrets.ANSIBLE_PUSH_HOSTS }}
-      ssh_jump_host: ${{ secrets.ANSIBLE_JUMP_HOST }}
-      ssh_jump_key: ${{ secrets.ANSIBLE_JUMP_KEY }}
+      ssh_hosts: ${{ secrets.SSH_HOSTS }}
+      ssh_push_hosts: ${{ secrets.SSH_PUSH_HOSTS }}
+      ssh_jump_host: ${{ secrets.SSH_JUMP_HOST }}
+      ssh_jump_key: ${{ secrets.SSH_JUMP_KEY }}
 ```
 
 Named limits of the push route:
