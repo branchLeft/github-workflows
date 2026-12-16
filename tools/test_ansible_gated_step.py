@@ -222,6 +222,34 @@ APPLIED = host_line("applied", 10, changed=3)
 UNCHANGED = host_line("unchanged", 0, changed=0)
 
 
+# The agent: ssh-agent prints the socket and pid lines it prints on a runner; ssh-add keeps each
+# identity it reads on standard input as one public line, and lists them with -L. It refuses to
+# run without the socket, so a send step that forgets to export it fails the test.
+SSH_AGENT_STUB = """#!/usr/bin/env bash
+set -u
+printf 'SSH_AUTH_SOCK=%s; export SSH_AUTH_SOCK;\\nSSH_AGENT_PID=4242; export SSH_AGENT_PID;\\necho Agent pid 4242;\\n' "$STUB_DIR/agent.sock"
+"""
+
+SSH_ADD_STUB = """#!/usr/bin/env bash
+set -u
+keys="$STUB_DIR/agent.keys"
+[ -n "${SSH_AUTH_SOCK:-}" ] || exit 2
+case "${1:-}" in
+  -L)
+    [ -s "$keys" ] || exit 1
+    cat "$keys"
+    ;;
+  -)
+    key=$(cat)
+    [ -n "$key" ] || exit 1
+    digest=$(printf '%s' "$key" | cksum | cut -d ' ' -f 1)
+    echo "ssh-ed25519 AAAAAGENT$digest agent-test" >> "$keys"
+    ;;
+  *) exit 2 ;;
+esac
+"""
+
+
 class Sandbox(SandboxBase):
     """A scratch directory with stubs on PATH and the files the runner provides."""
 
@@ -229,7 +257,14 @@ class Sandbox(SandboxBase):
         super().__init__(
             test,
             "gated-step-test-",
-            (("ssh", SSH_STUB), ("timeout", TIMEOUT_STUB), ("yq", YQ_STUB), ("curl", CURL_STUB)),
+            (
+                ("ssh", SSH_STUB),
+                ("ssh-agent", SSH_AGENT_STUB),
+                ("ssh-add", SSH_ADD_STUB),
+                ("timeout", TIMEOUT_STUB),
+                ("yq", YQ_STUB),
+                ("curl", CURL_STUB),
+            ),
         )
         self.workspace = self.dir / "workspace"
         self.workspace.mkdir()
@@ -270,6 +305,7 @@ class Sandbox(SandboxBase):
             "HOME": str(self.dir),
             "RUNNER_TEMP": str(self.temp),
             "GITHUB_OUTPUT": str(self.output),
+            "GITHUB_ENV": str(self.dir / "github-env"),
             "GITHUB_STEP_SUMMARY": str(self.summary),
             "GITHUB_WORKSPACE": str(self.workspace),
             "STUB_DIR": str(self.stubs),
@@ -282,18 +318,23 @@ class Sandbox(SandboxBase):
 
 
 class StructureTests(unittest.TestCase):
-    def test_the_agent_loads_the_keys_before_the_send_and_is_stopped_always(self) -> None:
+    def test_the_agent_is_started_and_loaded_in_the_send_and_is_stopped_always(self) -> None:
         steps = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))["jobs"]["send"]["steps"]
         names = [step.get("name", "") for step in steps]
-        load = names.index("Load the step's keys into an SSH agent")
         send = next(i for i, name in enumerate(names) if name.startswith("Send the step"))
         stop = names.index("Stop the SSH agent")
-        self.assertLess(load, send)
         self.assertGreater(stop, send)
         self.assertEqual(steps[stop].get("if"), "always()")
-        self.assertIn(
-            "--key id=SSH_KEY --key jump_id=JUMP_KEY --key jump2_id=JUMP2_KEY", steps[load]["run"]
-        )
+        run = steps[send]["run"]
+        self.assertIn("ssh-agent -s", run)
+        self.assertIn("ssh-add - ", run)
+        self.assertIn("load_key id \"$SSH_KEY\"", run)
+        self.assertIn("load_key jump2_id \"$JUMP2_KEY\"", run)
+
+    def test_the_send_job_has_no_permission_of_its_own(self) -> None:
+        job = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))["jobs"]["send"]
+        self.assertNotIn("permissions", job)
+        self.assertNotIn("actions: read", WORKFLOW.read_text(encoding="utf-8"))
 
     def test_the_workflow_is_called_never_started_by_an_event_of_its_own(self) -> None:
         self.assertEqual(set(TRIGGERS), {"workflow_call"})
@@ -828,8 +869,10 @@ class SendTests(unittest.TestCase):
         self.assertEqual(result.code, 0)
         self.assertNotIn("STEPKEYLINE", "\n".join(sandbox.ssh_calls()))
         self.assertIn("-i ", sandbox.ssh_calls()[0])
-        self.assertRegex(sandbox.ssh_calls()[0], r"-i \S*/ssh-agent-keys/id\.pub ")
-        self.assertFalse((self.key_dir(sandbox) / "id").exists())
+        self.assertRegex(sandbox.ssh_calls()[0], r"-i \S*/ansible-step/id\.pub ")
+        listing = sandbox.stub_file("ssh.workdir.1")
+        self.assertRegex(listing, r" id\.pub\n")
+        self.assertNotRegex(listing, r" id\n")
         visible = result.visible_log() + result.summary
         self.assertNotIn("STEPKEYLINE", visible)
         self.assertNotIn("BEGIN OPENSSH", visible)
@@ -1003,7 +1046,7 @@ class SendTests(unittest.TestCase):
             "ForwardAgent no",
         ):
             self.assertIn(line, config)
-        self.assertRegex(config, r"IdentityFile .*/ssh-agent-keys/jump_id\.pub\n")
+        self.assertRegex(config, r"IdentityFile .*/ansible-step/jump_id\.pub\n")
         self.assertNotRegex(sandbox.stub_file("ssh.workdir.1"), r" jump_id\n")
         self.assertNotIn(
             "JUMPKEYLINE", result.visible_log() + "\n".join(sandbox.ssh_calls()) + config
@@ -1022,7 +1065,7 @@ class SendTests(unittest.TestCase):
         self.assertIn("ProxyJump=jump_hop,jump_hop2", sandbox.ssh_calls()[0])
         config = sandbox.stub_file("ssh.config.1")
         self.assertLess(config.index("Host jump_hop\n"), config.index("Host jump_hop2\n"))
-        self.assertRegex(config, r"IdentityFile .*/ssh-agent-keys/jump2_id\.pub\n")
+        self.assertRegex(config, r"IdentityFile .*/ansible-step/jump2_id\.pub\n")
         self.assertNotIn("JUMP2KEYLINE", result.visible_log())
 
     def test_a_half_configured_or_reused_hop_is_refused_before_any_call(self) -> None:

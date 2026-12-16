@@ -51,7 +51,7 @@ UN = "ApplyWorkflowUntouchedTests"
 
 KEY_TEST = f"{SE}.test_the_key_is_an_agent_identity_named_by_its_public_file_never_a_file"
 NO_KEY_FILE = f"{SE}.test_no_step_of_the_workflow_writes_a_private_key_to_a_file"
-STOP_ALWAYS = f"{STRUCT}.test_the_agent_loads_the_keys_before_the_send_and_is_stopped_always"
+STOP_ALWAYS = f"{STRUCT}.test_the_agent_is_started_and_loaded_in_the_send_and_is_stopped_always"
 HALF_HOP = f"{SE}.test_a_half_configured_or_reused_hop_is_refused_before_any_call"
 
 
@@ -488,14 +488,20 @@ def build_cases() -> list[Case]:
             count=1,
         ),
         step(
-            '          keys="$RUNNER_TEMP/ssh-agent-keys"\n',
-            '          keys="$RUNNER_TEMP/ssh-agent-keys"\n          printf \'%s\\n\' "$SSH_KEY" > "$work/id"\n',
+            '          load_key id "$SSH_KEY"\n',
+            '          printf \'%s\\n\' "$SSH_KEY" > "$work/id"\n          load_key id "$SSH_KEY"\n',
             [NO_KEY_FILE],
             "the step key is written to a file",
         ),
         step(
-            '        if: always()\n        run: |\n          set -euo pipefail\n          python3 "$GITHUB_WORKSPACE/.gw/tools/agent_keys.py" stop',
-            '        run: |\n          set -euo pipefail\n          python3 "$GITHUB_WORKSPACE/.gw/tools/agent_keys.py" stop',
+            '                echo "::add-mask::$line"\n',
+            '                echo "$line"\n',
+            [KEY_TEST],
+            "the key lines are printed, not masked",
+        ),
+        step(
+            "      - name: Stop the SSH agent\n        if: always()\n",
+            "      - name: Stop the SSH agent\n",
             [STOP_ALWAYS],
             "the agent is not stopped when the send fails",
         ),

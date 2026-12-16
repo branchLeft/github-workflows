@@ -272,9 +272,6 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: ${{ inputs.send-timeout-minutes }}
     environment: ${{ inputs.environment }}
-    permissions:
-      actions: read
-      contents: read
     concurrency:
       group: ansible-step-${{ github.repository }}-${{ inputs.environment }}
       cancel-in-progress: false
@@ -329,87 +326,6 @@ jobs:
           confirm_re='^[A-Z0-9-]{4,32}$'
           [[ "$CONFIRM" =~ $confirm_re ]] || fail "The confirm word must be 4 to 32 capital letters, digits and dashes."
           echo "Sending step $STEP at commit $SHA after the approval of the environment."
-
-      - name: Resolve the commit this workflow was called at
-        id: pin
-        env:
-          GH_TOKEN: ${{ github.token }}
-          REPO: ${{ github.repository }}
-          RUN_ID: ${{ github.run_id }}
-          CALLED_WORKFLOW: branchLeft/github-workflows/.github/workflows/ansible-gated-step.yml
-        run: |
-          set -euo pipefail
-          fail() {
-            echo "::error::$1"
-            exit 1
-          }
-          run_re='^[0-9]+$'
-          sha_re='^[0-9a-f]{40}$'
-          [[ "$RUN_ID" =~ $run_re ]] || fail "The run id is not a number."
-          record=$(gh api "repos/$REPO/actions/runs/$RUN_ID") \
-            || fail "The run record could not be read, so the commit this workflow was called at is unknown. The caller must grant actions: read. Refusing to fall back to the default branch."
-          # The jq filter is single-quoted on purpose: its $prefix is a jq variable, not a shell one.
-          # shellcheck disable=SC2016
-          called_select='(.referenced_workflows // [])[] | select(.path | startswith($prefix))'
-          called=$(printf '%s' "$record" | jq -r --arg prefix "$CALLED_WORKFLOW@" "$called_select"' | "\(.sha) \(.path)"' | sort -u)
-          tag_ref=$(printf '%s' "$record" | jq -r --arg prefix "$CALLED_WORKFLOW@" "$called_select"' | (.ref // empty | strings) | select(test("(^|\n)refs/tags/"))' | tr -cd 'A-Za-z0-9._/\n-' | sort -u)
-          count=$(printf '%s' "$called" | grep -c . || true)
-          [ "$count" -eq 1 ] || fail "The run record names $count commits for $CALLED_WORKFLOW, not exactly one. Refusing to fall back to the default branch."
-          pinned="${called%% *}"
-          [[ "$pinned" =~ $sha_re ]] || fail "The commit the run record names is not 40 lowercase hex digits. Refusing to fall back to the default branch."
-          if [ -e "$GITHUB_WORKSPACE/.gw" ] || [ -L "$GITHUB_WORKSPACE/.gw" ]; then
-            fail "The path .gw already exists in the workspace, so the shared actions cannot be checked out into a clean directory."
-          fi
-          commit="$pinned"
-          shared=branchLeft/github-workflows
-          err_file=$(mktemp)
-          trap 'rm -f "$err_file"' EXIT
-          first_line() { head -n 1 "$err_file" | tr -cd 'A-Za-z0-9 ().:_/-' | cut -c1-80; }
-          if tag_json=$(gh api "repos/$shared/git/tags/$pinned" 2> "$err_file"); then
-            fields=$(printf '%s' "$tag_json" | jq -r '
-              def shown: if type == "string" and length > 0 then gsub("[^A-Za-z0-9._-]"; "?") | .[0:41] else "missing" end;
-              [(.object.type | shown), (.object.sha | shown), (.verification.verified | if . == true then "true" elif . == false then "false" else "missing" end)] | @tsv') \
-              || fail "The answer for the tag object $pinned could not be read. Refusing to fall back to the default branch."
-            IFS=$'\t' read -r object_type peeled verified <<< "$fields"
-            [ "$object_type" = commit ] || fail "The run record names the tag object $pinned, which points at an object of type $object_type, not a commit. Refusing to fall back to the default branch."
-            [[ "$peeled" =~ $sha_re ]] || fail "The tag object $pinned points at a commit whose id is not 40 lowercase hex digits (found $peeled). Refusing to fall back to the default branch."
-            [ "$verified" = true ] || fail "The tag object $pinned is not a verified tag (verified: $verified). Refusing to fall back to the default branch."
-            commit="$peeled"
-          elif grep -qxF 'gh: Not Found (HTTP 404)' "$err_file"; then
-            tag_name=$(printf '%s\n' "$tag_ref" | head -n 1 | cut -c1-80)
-            [ -z "$tag_ref" ] || fail "The run record names $pinned for the tag $tag_name, and that id is no tag object, so the tag is lightweight and carries no signature. Refusing to fall back to the default branch."
-            plain=$(gh api "repos/$shared/git/commits/$pinned" --jq .sha 2> "$err_file") \
-              || fail "The id $pinned is neither a tag object nor a commit of $shared (the commit read answered: $(first_line)). Refusing to fall back to the default branch."
-            [ "$plain" = "$pinned" ] || fail "The commit read for $pinned answered a different id. Refusing to fall back to the default branch."
-          else
-            fail "The tag object $pinned could not be read (answered: $(first_line)). Refusing to fall back to the default branch."
-          fi
-          if [ "$commit" = "$pinned" ]; then
-            echo "The shared actions are taken from commit $pinned, the commit of ${called#* }."
-          else
-            echo "The shared actions are taken from commit $commit, the commit tag object $pinned points at (${called#* })."
-          fi
-          echo "sha=$commit" >> "$GITHUB_OUTPUT"
-
-      - name: Check out the shared helper at that commit
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          repository: branchLeft/github-workflows
-          ref: ${{ steps.pin.outputs.sha }}
-          path: .gw
-          persist-credentials: false
-
-      - name: Load the step's keys into an SSH agent
-        env:
-          SSH_KEY: ${{ secrets.ssh_step_key }}
-          JUMP_KEY: ${{ secrets.ssh_jump_key }}
-          JUMP2_KEY: ${{ secrets.ssh_jump2_key }}
-        run: |
-          set -euo pipefail
-          # The keys go from the environment into the agent, never to a file. Only the
-          # public lines are written, to the directory the send step reads.
-          python3 "$GITHUB_WORKSPACE/.gw/tools/agent_keys.py" start --dir "$RUNNER_TEMP/ssh-agent-keys" \
-            --key id=SSH_KEY --key jump_id=JUMP_KEY --key jump2_id=JUMP2_KEY
 
       - name: Send the step, then again to prove nothing is left to change
         env:
@@ -466,13 +382,43 @@ jobs:
           fi
           work="$RUNNER_TEMP/ansible-step"
           mkdir "$work"
-          # The key copies go on every way out of the step, a refusal included.
+          # The key copies (the public lines and known_hosts) go on every way out of the step, a refusal included.
           trap 'rm -rf "$work"' EXIT
-          # The keys live in the SSH agent that the job started. Each host names its public
-          # line in a file, and IdentitiesOnly makes ssh offer that key and no other.
-          keys="$RUNNER_TEMP/ssh-agent-keys"
+          # The keys go from the environment into an SSH agent on standard input, never to a file or a
+          # command line. Only each key's public line is written, into the work directory. Each host names
+          # its public line, and IdentitiesOnly makes ssh offer that key and no other.
+          mask_key() {
+            local line
+            while IFS= read -r line; do
+              line="${line%$'\r'}"
+              if [ "${#line}" -ge 16 ] && [[ "$line" != -----* ]]; then
+                echo "::add-mask::$line"
+              fi
+            done <<< "$1"
+          }
+          load_key() {
+            local name="$1" key="$2" before after added
+            [ -n "$key" ] || return 0
+            mask_key "$key"
+            before=$(ssh-add -L 2> /dev/null || true)
+            printf '%s\n' "$key" | ssh-add - > /dev/null 2>&1 || fail "The key $name could not be loaded into the agent."
+            after=$(ssh-add -L 2> /dev/null || true)
+            added=$(comm -13 <(printf '%s\n' "$before" | grep . | sort) <(printf '%s\n' "$after" | grep . | sort) || true)
+            [ "$(printf '%s\n' "$added" | grep -c .)" -eq 1 ] || fail "The key $name did not add exactly one identity to the agent."
+            printf '%s\n' "$added" > "$work/$name.pub"
+          }
+          agent=$(ssh-agent -s) || fail "The SSH agent could not be started."
+          sock=$(printf '%s\n' "$agent" | sed -n 's/^SSH_AUTH_SOCK=\([^;]*\);.*/\1/p')
+          pid=$(printf '%s\n' "$agent" | sed -n 's/^SSH_AGENT_PID=\([0-9]*\);.*/\1/p')
+          [ -n "$sock" ] && [[ "$pid" =~ ^[0-9]+$ ]] || fail "The SSH agent did not report its socket and pid."
+          # The stop step reads the pid from here, so it stops the agent even when a load below fails.
+          printf 'SSH_AUTH_SOCK=%s\nSSH_AGENT_PID=%s\n' "$sock" "$pid" >> "$GITHUB_ENV"
+          export SSH_AUTH_SOCK="$sock" SSH_AGENT_PID="$pid"
+          load_key id "$SSH_KEY"
+          load_key jump_id "$JUMP_KEY"
+          load_key jump2_id "$JUMP2_KEY"
           (umask 077 && printf '%s\n' "$KNOWN_HOSTS" > "$work/known_hosts")
-          ssh_args=(-T -i "$keys/id.pub" -o IdentitiesOnly=yes -o BatchMode=yes
+          ssh_args=(-T -i "$work/id.pub" -o IdentitiesOnly=yes -o BatchMode=yes
             -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$work/known_hosts"
             -o GlobalKnownHostsFile=/dev/null -o ConnectTimeout=30 -o ServerAliveInterval=30
             -o ForwardAgent=no -o ClearAllForwardings=yes)
@@ -500,10 +446,10 @@ jobs:
           }
           if [ -n "$JUMP_HOST" ]; then
             (umask 077 && : > "$work/jump_config")
-            hop_stanza jump_hop "$JUMP_HOST" "$keys/jump_id.pub"
+            hop_stanza jump_hop "$JUMP_HOST" "$work/jump_id.pub"
             proxy=jump_hop
             if [ -n "$JUMP2_HOST" ]; then
-              hop_stanza jump_hop2 "$JUMP2_HOST" "$keys/jump2_id.pub"
+              hop_stanza jump_hop2 "$JUMP2_HOST" "$work/jump2_id.pub"
               proxy=jump_hop,jump_hop2
             fi
             ssh_args+=(-F "$work/jump_config" -o "ProxyJump=$proxy")
@@ -570,15 +516,20 @@ jobs:
           first_health="${first_health:-$REPLY_HEALTH}"
           printf 'Step %s at commit %s: %s with %s change(s), then a second run that changed nothing.%s\n' "$STEP" "$SHA" "$first" "$first_changed" "$first_health" | tee -a "$GITHUB_STEP_SUMMARY"
 
-  # The check a caller requires. It runs even when a needed job failed or was
-  # skipped. A dispatch must have passed the guard and the send; any other event
-  # never sends. It is not a pull request check.
       - name: Stop the SSH agent
         if: always()
         run: |
           set -euo pipefail
-          python3 "$GITHUB_WORKSPACE/.gw/tools/agent_keys.py" stop --dir "$RUNNER_TEMP/ssh-agent-keys"
+          # The pid comes from GITHUB_ENV, written by the send step. Only digits are signalled; an agent
+          # that never started leaves none.
+          pid="${SSH_AGENT_PID:-}"
+          if [[ "$pid" =~ ^[0-9]+$ ]]; then
+            kill "$pid" 2> /dev/null || true
+          fi
 
+  # The check a caller requires. It runs even when a needed job failed or was
+  # skipped. A dispatch must have passed the guard and the send; any other event
+  # never sends. It is not a pull request check.
   checks:
     name: Ansible step checks passed
     needs: [guard, send]
