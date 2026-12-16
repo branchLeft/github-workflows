@@ -18,7 +18,10 @@ SCRIPT = os.environ.get("VERIFY_TAG_SIGNER_SCRIPT") or str(HERE / "verify-tag-si
 CODEOWNERS = os.environ.get("VERIFY_TAG_SIGNER_CODEOWNERS") or str(HERE.parent.parent / "CODEOWNERS")
 ALLOWED_FILE = HERE.parent.parent / "allowed_signers"
 OWNER_TEAM = "@branchLeft/branchleft-admin"
-EXPECTED_FINGERPRINT = "SHA256:x7pfNpY8E/43Jt6wQYCSp6xULw11iyvz6YH62H1mayk"
+EXPECTED_FINGERPRINTS = {
+    "SHA256:x7pfNpY8E/43Jt6wQYCSp6xULw11iyvz6YH62H1mayk",  # release-signer (old key, retired by a later PR)
+    "SHA256:niXgRg3s3ZJk5EtTwt2JNJmmubpE4mWkn4AMm109wMw",  # release-signer-admin (owner admin account)
+}
 IN_SABOTAGE = bool(os.environ.get("VERIFY_TAG_SIGNER_SCRIPT") or os.environ.get("VERIFY_TAG_SIGNER_CODEOWNERS"))
 SIG_BEGIN = "-----BEGIN SSH SIGNATURE-----"
 GIT_ENV = {
@@ -216,18 +219,21 @@ class Controls(unittest.TestCase):
 
 
 class CheckedInFile(unittest.TestCase):
-    def test_holds_exactly_the_owner_key(self):
+    def test_holds_exactly_the_expected_keys(self):
         text = ALLOWED_FILE.read_text(encoding="utf-8")
         spec = importlib.util.spec_from_file_location("vts", str(HERE / "verify-tag-signer.py"))
         loaded = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(loaded)
         entries = loaded.parse_allowed_signers(text)
-        self.assertEqual(len(entries), 1)
-        with tempfile.TemporaryDirectory() as workdir:
-            pub = Path(workdir, "key.pub")
-            pub.write_text("%s %s\n" % (entries[0][1], entries[0][2]))
-            listing = run(["ssh-keygen", "-lf", str(pub)]).stdout.decode()
-        self.assertIn(EXPECTED_FINGERPRINT, listing)
+        self.assertEqual(len(entries), len(EXPECTED_FINGERPRINTS))
+        found = set()
+        for entry_fields in entries:
+            with tempfile.TemporaryDirectory() as workdir:
+                pub = Path(workdir, "key.pub")
+                pub.write_text("%s %s\n" % (entry_fields[1], entry_fields[2]))
+                listing = run(["ssh-keygen", "-lf", str(pub)]).stdout.decode()
+            found.update(token for token in listing.split() if token.startswith("SHA256:"))
+        self.assertEqual(found, EXPECTED_FINGERPRINTS)
 
 
 def pattern_regex(pattern):
