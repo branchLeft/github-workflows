@@ -1,0 +1,105 @@
+# DO NOT MERGE: rehearsal for a Desk card, Refs branchLeft/workspace#5039.
+# Rehearses the root reset command against a synthetic ROOT and a bare
+# "origin" on the runner. Nothing reaches GitHub.
+name: rehearse-desk-root-reset
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  match:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Build synthetic origin and ROOT (local paragraph has a blank line before it)
+        run: |
+          set -euo pipefail
+          W="$RUNNER_TEMP/reset-match"
+          mkdir -p "$W" && cd "$W"
+          git init --bare --quiet -b main origin.git
+          git init --quiet -b main seed && cd seed
+          git config user.name rehearsal && git config user.email rehearsal@example.invalid
+          printf '# Auth\n\nBase paragraph.\n' > AUTHORISATIONS.md
+          git add AUTHORISATIONS.md && git commit --quiet -m base
+          git push --quiet "$W/origin.git" main
+          cd "$W"
+          git clone --quiet origin.git root
+          cd root
+          git config user.name rehearsal && git config user.email rehearsal@example.invalid
+          printf '\nOwner paragraph, committed in the web editor.\n' >> AUTHORISATIONS.md
+          git commit --quiet -am "local owner paragraph"
+          echo "LOCAL_SHA=$(git rev-parse HEAD)" >> "$GITHUB_ENV"
+          echo "ROOT=$W/root" >> "$GITHUB_ENV"
+          cd "$W/seed"
+          printf 'Owner paragraph, committed in the web editor.\n' >> AUTHORISATIONS.md
+          git commit --quiet -am "owner paragraph on origin, no blank line"
+          echo "unrelated" > other.txt && git add other.txt && git commit --quiet -m unrelated
+          git push --quiet "$W/origin.git" main
+
+      - name: Plain diff fails, blank-line-insensitive diff passes (before the command)
+        run: |
+          set -uo pipefail
+          git -C "$ROOT" fetch --quiet origin
+          if git -C "$ROOT" diff --quiet origin/main "$LOCAL_SHA" -- AUTHORISATIONS.md; then
+            echo "::error::plain diff unexpectedly passed"; exit 1
+          fi
+          git -C "$ROOT" diff --quiet --ignore-blank-lines origin/main "$LOCAL_SHA" -- AUTHORISATIONS.md \
+            || { echo "::error::blank-line-insensitive diff failed"; exit 1; }
+          echo "ok: plain diff fails, --ignore-blank-lines passes"
+
+      - name: Root reset command (match)
+        run: |
+          set +e
+          whoami; git -C "$ROOT" fetch origin && git -C "$ROOT" diff --quiet --ignore-blank-lines origin/main "$LOCAL_SHA" -- AUTHORISATIONS.md && git -C "$ROOT" reset --keep origin/main && git -C "$ROOT" status -sb | head -1
+          echo "command_exit=$?"
+
+      - name: Assert the clone is at origin/main
+        run: |
+          set -euo pipefail
+          st="$(git -C "$ROOT" status -sb | head -1)"
+          echo "status: $st"
+          [ "$st" = "## main...origin/main" ] || { echo "::error::expected clean origin/main, got: $st"; exit 1; }
+
+  mismatch:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Build synthetic origin and ROOT (local paragraph differs by one word)
+        run: |
+          set -euo pipefail
+          W="$RUNNER_TEMP/reset-mismatch"
+          mkdir -p "$W" && cd "$W"
+          git init --bare --quiet -b main origin.git
+          git init --quiet -b main seed && cd seed
+          git config user.name rehearsal && git config user.email rehearsal@example.invalid
+          printf '# Auth\n\nBase paragraph.\n' > AUTHORISATIONS.md
+          git add AUTHORISATIONS.md && git commit --quiet -m base
+          git push --quiet "$W/origin.git" main
+          cd "$W"
+          git clone --quiet origin.git root
+          cd root
+          git config user.name rehearsal && git config user.email rehearsal@example.invalid
+          printf '\nOwner paragraph, committed in the web editor.\n' >> AUTHORISATIONS.md
+          git commit --quiet -am "local owner paragraph"
+          echo "LOCAL_SHA=$(git rev-parse HEAD)" >> "$GITHUB_ENV"
+          echo "ROOT=$W/root" >> "$GITHUB_ENV"
+          cd "$W/seed"
+          printf 'Owner paragraph, committed in the web editor, edited.\n' >> AUTHORISATIONS.md
+          git commit --quiet -am "owner paragraph on origin, one word changed"
+          echo "unrelated" > other.txt && git add other.txt && git commit --quiet -m unrelated
+          git push --quiet "$W/origin.git" main
+
+      - name: Root reset command (mismatch)
+        run: |
+          set +e
+          whoami; git -C "$ROOT" fetch origin && git -C "$ROOT" diff --quiet --ignore-blank-lines origin/main "$LOCAL_SHA" -- AUTHORISATIONS.md && git -C "$ROOT" reset --keep origin/main && git -C "$ROOT" status -sb | head -1
+          echo "command_exit=$?"
+
+      - name: Assert the clone was left untouched (still ahead 1)
+        run: |
+          set -euo pipefail
+          st="$(git -C "$ROOT" status -sb | head -1)"
+          echo "status: $st"
+          [ "$(git -C "$ROOT" rev-parse HEAD)" = "$LOCAL_SHA" ] || { echo "::error::HEAD moved"; exit 1; }
+          case "$st" in *"ahead 1"*) echo "ok: still ahead 1" ;; *) echo "::error::expected ahead 1, got: $st"; exit 1 ;; esac
