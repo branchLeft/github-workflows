@@ -250,7 +250,7 @@
           "id": "stop-agent",
           "if": "always()",
           "name": "Stop the SSH agent",
-          "run-sha256": "923268a9771f857315c3d082d537cbcbf30fc28515388399e9b58129fcee6911",
+          "run-sha256": "7154b82551a2e83c47947b1dd26abc32918d576bdbdaaf4f975f35a3677cdaa4",
           "shell": "bash"
         },
         {
@@ -272,7 +272,7 @@
           },
           "id": "report",
           "name": "Judge the answers, scan the diff and write the result",
-          "run-sha256": "5fca3bef6da2f6f7ff61df872715726673ce40e7eda8ced549dd77d649d8a266",
+          "run-sha256": "bedc3a019803dd8ce2d334dfbc4412dfcbdd183d5021a3f7da338d938da63c0a",
           "shell": "bash"
         },
         {
@@ -814,12 +814,12 @@
             },
             "id": "apply",
             "name": "Apply on each host, then run it again to prove nothing is left to change",
-            "run-sha256": "915de1bd944b7e5b3bb68188f01896773ab56c7983585623848e9fc63ffc6031"
+            "run-sha256": "f9683b3af4baf0697430d766d4311e95d370ae62df8473abde94ad6ffb89140d"
           },
           {
             "if": "always()",
             "name": "Stop the SSH agent",
-            "run-sha256": "869e2c6b044bffb011fb5314cd434eb860831562747749f1975d9f7e74361764"
+            "run-sha256": "6099c2525e5455d0b4f1cf8c137e053726f02bd7069430aa25b454e1fc0a1c67"
           }
         ],
         "timeout-minutes": "${{ inputs.apply-timeout-minutes }}"

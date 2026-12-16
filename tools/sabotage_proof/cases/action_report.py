@@ -169,54 +169,6 @@ CASES: list[Case] = [
         ],
         [APPLY("test_every_planned_host_is_applied_and_checked_again_when_the_call_reads_its_standard_input")],
     ),
-    Case(
-        "key copy not removed",
-        [
-            Edit(
-                ACTION,
-                indented(
-                    r"""
-                    trap 'rm -f "$keylines"' EXIT
-                    """,
-                    8,
-                ),
-                "",
-            ),
-        ],
-        [PLAN("test_key_material_is_copied_private_and_removed_on_every_way_out")],
-    ),
-    Case(
-        "key copy removed only on the way out that succeeds",
-        [
-            Edit(
-                ACTION,
-                indented(
-                    r"""
-                    trap 'rm -f "$keylines"' EXIT
-                    """,
-                    8,
-                ),
-                "",
-            ),
-            Edit(
-                ACTION,
-                indented(
-                    r"""
-                    echo "$first"
-                    """,
-                    8,
-                ),
-                indented(
-                    r"""
-                    echo "$first"
-                    rm -f "$keylines"
-                    """,
-                    8,
-                ),
-            ),
-        ],
-        [PLAN("test_key_material_is_copied_private_and_removed_on_every_way_out")],
-    ),
     # The key copies of the check and the apply go on every way out.
     Case(
         "check key copies not removed",
@@ -273,7 +225,7 @@ CASES: list[Case] = [
                 GATED_APPLY,
                 indented(
                     r"""
-                    trap 'stop_agent; rm -f "$work/known_hosts" "$work"/*.pub "$work/jump_config" "$work/host.err" "$work"/host.err.* "$work/keylines"' EXIT
+                    trap 'stop_agent; rm -f "$work/known_hosts" "$work"/*.pub "$work/jump_config" "$work/host.err" "$work"/host.err.*' EXIT
                     """,
                     10,
                 ),
@@ -289,7 +241,7 @@ CASES: list[Case] = [
                 GATED_APPLY,
                 indented(
                     r"""
-                    trap 'stop_agent; rm -f "$work/known_hosts" "$work"/*.pub "$work/jump_config" "$work/host.err" "$work"/host.err.* "$work/keylines"' EXIT
+                    trap 'stop_agent; rm -f "$work/known_hosts" "$work"/*.pub "$work/jump_config" "$work/host.err" "$work"/host.err.*' EXIT
                     """,
                     10,
                 ),
@@ -313,11 +265,6 @@ CASES: list[Case] = [
             ),
         ],
         [APPLY("test_the_apply_key_and_known_hosts_are_removed_on_every_way_out_a_refusal_included")],
-    ),
-    Case(
-        "key copy made with the default mask",
-        [Edit(ACTION, '(umask 077 && : > "$keylines")', ': > "$keylines"')],
-        [PLAN("test_key_material_is_copied_private_and_removed_on_every_way_out")],
     ),
     Case(
         "total time not applied to a call",

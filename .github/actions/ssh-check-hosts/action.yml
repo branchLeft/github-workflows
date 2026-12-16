@@ -862,7 +862,9 @@ runs:
         set -euo pipefail
         # The pid comes from GITHUB_ENV, written by the check step. Only digits are acted on; an
         # agent that never started leaves none.
-        if [[ "${SSH_AGENT_PID:-}" =~ ^[0-9]+$ ]]; then
+        # The socket goes when the agent is stopped on the way out of the check step; a pid whose
+        # agent is gone is not signalled.
+        if [[ "${SSH_AGENT_PID:-}" =~ ^[0-9]+$ ]] && [ -S "${SSH_AUTH_SOCK:-}" ]; then
           ssh-agent -k > /dev/null 2>&1 || true
         fi
 
@@ -933,18 +935,17 @@ runs:
           'hetzner/provision/branchleft-verify-image|export GH_TOKEN=placeholder-not-a-credential'
         )
         allowance_text=$(printf '%s\n' "${allowances[@]}")
-        # Key material is copied to this file so a diff that quotes it is caught.
-        # It is created private, and removed on every way out of the step.
-        keylines="$plan_dir/keylines"
-        trap 'rm -f "$keylines"' EXIT
-        (umask 077 && : > "$keylines")
-        if [ -n "$SSH_KEY" ]; then
-          printf '%s\n' "$SSH_KEY" | awk 'length($0) >= 16 && $0 !~ /^-----/' > "$keylines"
-        fi
-        # The key of each host that has one of its own is scanned for the same way.
-        if [ -n "$HOST_KEYS" ]; then
-          jq -n -r '($ENV.HOST_KEYS | fromjson) | .[] | gsub("\r"; "") | split("\n")[]' | awk 'length($0) >= 16 && $0 !~ /^-----/' >> "$keylines"
-        fi
+        # The key lines a diff must not quote are generated from the key variables each time they
+        # are read, and given to the scan through a pipe (process substitution): no file holds them.
+        # The key of each host that has one of its own is among them.
+        key_lines() {
+          if [ -n "$SSH_KEY" ]; then
+            printf '%s\n' "$SSH_KEY" | awk 'length($0) >= 16 && $0 !~ /^-----/'
+          fi
+          if [ -n "$HOST_KEYS" ]; then
+            jq -n -r '($ENV.HOST_KEYS | fromjson) | .[] | gsub("\r"; "") | split("\n")[]' | awk 'length($0) >= 16 && $0 !~ /^-----/'
+          fi
+        }
 
         summary="$plan_dir/summary.md"
         details="$plan_dir/details.md"
@@ -1131,7 +1132,7 @@ runs:
           # are blanked in that copy; every other pattern reads the diff whole. The text shown is
           # the diff whole too. The script's own failure fails this step, so no diff is shown
           # unread.
-          scan_out=$(python3 "$GITHUB_ACTION_PATH/host_output_scan.py" "$cleaned" --keylines "$keylines" --allowances "$allowance_text")
+          scan_out=$(python3 "$GITHUB_ACTION_PATH/host_output_scan.py" "$cleaned" --keylines <(key_lines) --allowances "$allowance_text")
           hits=$(printf '%s\n' "$scan_out" | sed -n 's/^hits=//p')
           failed_task=$(printf '%s\n' "$scan_out" | sed -n 's/^task=//p')
           if [ "$hits" = none ]; then
@@ -1226,7 +1227,7 @@ runs:
           # and cleaned; it copies no other line, value, path or diff text. The text goes to the
           # log and to the job summary; plain_task() is the last defence on the log line.
           if [ "$kind" = withheld ]; then
-            breakdown=$(python3 "$GITHUB_ACTION_PATH/host_output_scan.py" "$cleaned" --keylines "$keylines" --allowances "$allowance_text" --report) || breakdown="the breakdown of this output could not be built"
+            breakdown=$(python3 "$GITHUB_ACTION_PATH/host_output_scan.py" "$cleaned" --keylines <(key_lines) --allowances "$allowance_text" --report) || breakdown="the breakdown of this output could not be built"
             while IFS= read -r breakdown_line; do
               echo "$(plain_task "$label: withheld, $breakdown_line")"
             done <<< "$breakdown"

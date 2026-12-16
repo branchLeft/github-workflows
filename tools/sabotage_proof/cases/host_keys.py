@@ -213,12 +213,11 @@ def host_key_cases() -> list[Case]:
     # The scan of a diff, the secrets each job reads, and the places the map is passed.
     scan = indented(
         r"""
-        # The key of each host that has one of its own is scanned for the same way.
         if [ -n "$HOST_KEYS" ]; then
-          jq -n -r '($ENV.HOST_KEYS | fromjson) | .[] | gsub("\r"; "") | split("\n")[]' | awk 'length($0) >= 16 && $0 !~ /^-----/' >> "$keylines"
+          jq -n -r '($ENV.HOST_KEYS | fromjson) | .[] | gsub("\r"; "") | split("\n")[]' | awk 'length($0) >= 16 && $0 !~ /^-----/'
         fi
         """,
-        8,
+        10,
     )
     cases.append(
         Case(

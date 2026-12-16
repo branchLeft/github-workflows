@@ -8,6 +8,7 @@ from ..suites import AGENT_KEYS, HOST_KEYS_PARITY, STRUCTURE
 
 NO_FILE = "test_no_file_holds_a_private_key_line_while_ssh_runs_or_after_the_step"
 ONCE = "test_a_key_shared_by_the_shared_slot_and_a_hop_is_loaded_once_and_both_still_work"
+NO_SCAN_FILE = "test_no_file_holds_key_text_when_the_scan_runs_on_a_failed_playbook"
 NO_WRITE = "test_no_step_writes_a_private_key_to_a_file"
 ALWAYS = "test_each_step_starts_the_agent_once_loads_its_keys_into_it_and_is_followed_by_a_stop_that_always_runs"
 SAME_BLOCK = "test_the_agent_block_is_the_same_text_in_the_action_and_in_the_apply_step"
@@ -34,6 +35,16 @@ def side(label: str, path: str, directory: str) -> list[Case]:
 CASES: list[Case] = [
     *side("plan side", ACTION, "$plan_dir"),
     *side("apply side", GATED_APPLY, "$work"),
+    Case(
+        "key lines, plan side: the scan's key lines are written to a file",
+        [Edit(ACTION, '--keylines <(key_lines) --allowances "$allowance_text")', '--keylines <(key_lines | tee "$plan_dir/keylines") --allowances "$allowance_text")')],
+        [AGENT_KEYS(NO_SCAN_FILE)],
+    ),
+    Case(
+        "key lines, apply side: the scan's key lines are written to a file",
+        [Edit(GATED_APPLY, '--keylines <(key_lines) 2> /dev/null)', '--keylines <(key_lines | tee "$work/keylines") 2> /dev/null)')],
+        [AGENT_KEYS(NO_SCAN_FILE)],
+    ),
     Case(
         "agent keys, plan side: the stop of the agent does not always run",
         [Edit(ACTION, "      id: stop-agent\n      if: always()\n", "      id: stop-agent\n")],

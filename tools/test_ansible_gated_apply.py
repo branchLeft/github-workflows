@@ -12,6 +12,7 @@ import json
 import os
 import re
 import shutil
+import socket
 import subprocess
 import sys
 import tempfile
@@ -2671,7 +2672,7 @@ class PlanTests(unittest.TestCase):
         self.assertEqual(sandbox.run(action_step("check"), values).code, 0)
         self.assertEqual(sandbox.timeouts(), ["60s", "60s"])
 
-    def test_key_material_is_copied_private_and_removed_on_every_way_out(self) -> None:
+    def test_key_lines_are_never_written_to_a_file_on_any_way_out(self) -> None:
         would_change = (11, WOULD_CHANGE, "+greeting = NEW\n")
         cases = {
             "every host clean, green": ({HOST_ONE: (0, CLEAN, ""), HOST_TWO: (0, CLEAN, "")}, "false", True),
@@ -2692,9 +2693,7 @@ class PlanTests(unittest.TestCase):
                 self.assertEqual(result.code == 0, green, result.log)
                 self.assertFalse((sandbox.temp / "ansible-plan" / "keylines").exists(), name)
                 removed = [line for line in (sandbox.stubs / "rm.log").read_text().splitlines() if line not in before]
-                self.assertEqual(len(removed), 1, removed)
-                self.assertTrue(removed[0].startswith("-rw-------"), removed)
-                self.assertTrue(removed[0].endswith("/keylines"), removed)
+                self.assertEqual(removed, [], removed)
 
     def test_the_check_key_and_known_hosts_are_removed_on_every_way_out_a_failure_included(self) -> None:
         def broken_date(sandbox: Sandbox) -> None:
@@ -3776,9 +3775,9 @@ class ApplyTests(unittest.TestCase):
                 result = self.apply(sandbox)
                 self.assertEqual(result.code, code, result.log)
                 log = sandbox.removals()
-                self.assertEqual(sorted(line.split("/")[-1] for line in log), ["host.err", "id.pub", "keylines", "known_hosts"], log)
+                self.assertEqual(sorted(line.split("/")[-1] for line in log), ["host.err", "id.pub", "known_hosts"], log)
                 self.assertTrue(all(line.startswith("-rw-------") for line in log), log)
-                for leftover in ("id.pub", "known_hosts", "host.err", "keylines"):
+                for leftover in ("id.pub", "known_hosts", "host.err"):
                     self.assertFalse((sandbox.temp / "ansible-apply" / leftover).exists(), name)
 
 
@@ -4436,7 +4435,7 @@ for file in "$plan"/*.pub "$plan"/known_hosts "$plan"/jump_config; do
 done
 for file in "$plan"/*; do
   [ -f "$file" ] || continue
-  case "${file##*/}" in *.out | *.err | *.rc | *.dest | *.route | *.bundle | keylines | host.err*) continue ;; esac
+  case "${file##*/}" in *.out | *.err | *.rc | *.dest | *.route | *.bundle | host.err*) continue ;; esac
   if grep -q 'PRIVATE KEY' "$file"; then
     echo "${file##*/}" >> "$STUB_DIR/leaks.log"
   fi
@@ -4919,7 +4918,7 @@ class ApplyJumpTests(unittest.TestCase):
                 modes = set(self.seen(sandbox, "files.log").splitlines())
                 self.assertEqual(modes, {f"-rw------- {file}" for file in JUMP_FILES})
                 removed = sandbox.removals()
-                self.assertEqual(sorted(line.split("/")[-1] for line in removed), ["host.err", "id.pub", "jump_config", "jump_id.pub", "keylines", "known_hosts"], removed)
+                self.assertEqual(sorted(line.split("/")[-1] for line in removed), ["host.err", "id.pub", "jump_config", "jump_id.pub", "known_hosts"], removed)
                 self.assertTrue(all(line.startswith("-rw-------") for line in removed), removed)
                 for leftover in JUMP_FILES:
                     self.assertFalse((sandbox.temp / "ansible-apply" / leftover).exists(), f"{name}: {leftover}")
@@ -4986,7 +4985,7 @@ class ApplyJumpTests(unittest.TestCase):
         self.assertEqual(set(self.seen(sandbox, "files.log").splitlines()), {"-rw------- id.pub", "-rw------- known_hosts"})
         self.assertFalse((sandbox.stubs / "config.copy").exists())
         self.assertFalse((sandbox.stubs / f"{JUMP_ALIAS}.key").exists())
-        self.assertEqual(sorted(line.split("/")[-1] for line in sandbox.removals()), ["host.err", "id.pub", "keylines", "known_hosts"])
+        self.assertEqual(sorted(line.split("/")[-1] for line in sandbox.removals()), ["host.err", "id.pub", "known_hosts"])
         self.assertEqual(logged(sandbox, "leaks.log"), [])
         self.assertEqual(sorted(path.name for path in (sandbox.temp / "ansible-apply").iterdir()), [])
 
@@ -5056,9 +5055,9 @@ class ApplyJumpTests(unittest.TestCase):
         apply_text = find_step_named("apply", "Apply on each host")["run"]
 
         def normal(text: str) -> str:
-            # The apply step's trap also removes the file the host's error output goes to and the
-            # lines of the keys; the action's plan step has neither in its trap.
-            text = text.replace(' "$work/host.err" "$work"/host.err.* "$work/keylines"', "")
+            # The apply step's trap also removes the file the host's error output goes to; the
+            # action's plan step has no such file in its trap.
+            text = text.replace(' "$work/host.err" "$work"/host.err.*', "")
             return text.replace("$plan_dir", "$DIR").replace("$work", "$DIR")
 
         def stanza(text: str) -> list[str]:
@@ -5555,7 +5554,7 @@ class ApplyJump2Tests(unittest.TestCase):
                 self.assertEqual(result.code, code, result.log)
                 self.assertEqual(set(self.seen(sandbox, "files.log").splitlines()), {f"-rw------- {file}" for file in JUMP2_FILES})
                 removed = sandbox.removals()
-                self.assertEqual(sorted(line.split("/")[-1] for line in removed), sorted([*JUMP2_FILES, "host.err", "keylines"]), removed)
+                self.assertEqual(sorted(line.split("/")[-1] for line in removed), sorted([*JUMP2_FILES, "host.err"]), removed)
                 self.assertTrue(all(line.startswith("-rw-------") for line in removed), removed)
                 for leftover in JUMP2_FILES:
                     self.assertFalse((sandbox.temp / "ansible-apply" / leftover).exists(), f"{name}: {leftover}")
@@ -5606,7 +5605,7 @@ class ApplyJump2Tests(unittest.TestCase):
         work = sandbox.temp / "ansible-apply"
         self.assertEqual(self.seen(sandbox, "config.copy"), jump_config(work))
         self.assertFalse((sandbox.stubs / f"{JUMP2_ALIAS}.key").exists())
-        self.assertEqual(sorted(line.split("/")[-1] for line in sandbox.removals()), ["host.err", "id.pub", "jump_config", "jump_id.pub", "keylines", "known_hosts"])
+        self.assertEqual(sorted(line.split("/")[-1] for line in sandbox.removals()), ["host.err", "id.pub", "jump_config", "jump_id.pub", "known_hosts"])
         self.assertEqual(gateway2_calls(sandbox), [])
 
     def test_the_keys_and_the_second_hop_reach_neither_the_log_nor_the_summary_of_a_successful_apply(self) -> None:
@@ -6184,7 +6183,7 @@ class ApplyHostKeyTests(unittest.TestCase):
             self.assertEqual(ssh_call_with_paths_named(call), expected_ssh_call(dest, SHA))
             self.assertEqual(call.split(" ")[call.split(" ").index("-i") + 1], f"{sandbox.temp}/ansible-apply/id.pub")
         self.assertEqual(set(logged(sandbox, "files.log")), {"-rw------- id.pub", "-rw------- known_hosts"})
-        self.assertEqual(sorted(line.split("/")[-1] for line in sandbox.removals()), ["host.err", "id.pub", "keylines", "known_hosts"])
+        self.assertEqual(sorted(line.split("/")[-1] for line in sandbox.removals()), ["host.err", "id.pub", "known_hosts"])
         self.assertEqual(masked(result.log), [])
 
     def test_the_key_files_are_private_while_ssh_runs_and_removed_on_every_way_out(self) -> None:
@@ -6203,7 +6202,7 @@ class ApplyHostKeyTests(unittest.TestCase):
                 self.assertEqual(result.code, code, result.log)
                 self.assertEqual(set(logged(sandbox, "files.log")), {"-rw------- id.pub", "-rw------- id.02.pub", "-rw------- known_hosts"})
                 removed = sandbox.removals()
-                self.assertEqual(sorted(line.split("/")[-1] for line in removed), ["host.err", "id.02.pub", "id.pub", "keylines", "known_hosts"], removed)
+                self.assertEqual(sorted(line.split("/")[-1] for line in removed), ["host.err", "id.02.pub", "id.pub", "known_hosts"], removed)
                 self.assertTrue(all(line.startswith("-rw-------") for line in removed), removed)
                 self.assertEqual([path.name for path in (sandbox.temp / "ansible-apply").iterdir() if path.name.startswith("id")], [])
 
@@ -6211,8 +6210,8 @@ class ApplyHostKeyTests(unittest.TestCase):
         one_hop = {"JUMP_HOST": JUMP_HOST, "JUMP_KEY": JUMP_KEY}
         two_hops = {**one_hop, "JUMP2_HOST": JUMP2_HOST, "JUMP2_KEY": JUMP2_KEY, "JUMP2_HOSTS": f"{HOST_TWO}\n"}
         cases = {
-            "one hop": (one_hop, ["host.err", "id.02.pub", "id.pub", "jump_config", "jump_id.pub", "keylines", "known_hosts"]),
-            "two hops": (two_hops, ["host.err", "id.02.pub", "id.pub", "jump2_id.pub", "jump_config", "jump_id.pub", "keylines", "known_hosts"]),
+            "one hop": (one_hop, ["host.err", "id.02.pub", "id.pub", "jump_config", "jump_id.pub", "known_hosts"]),
+            "two hops": (two_hops, ["host.err", "id.02.pub", "id.pub", "jump2_id.pub", "jump_config", "jump_id.pub", "known_hosts"]),
         }
         for name, (changes, removed) in cases.items():
             with self.subTest(case=name):
@@ -6358,8 +6357,6 @@ class HostKeysParityTests(unittest.TestCase):
         # A write of one of the key variables with a redirect, or a file named for a key that is written.
         for text in (*self.texts(), action_step("report")["run"]):
             for line in text.splitlines():
-                if "keylines" in line:
-                    continue
                 self.assertNotRegex(line, r'(printf|echo|cat)\b[^\n]*"\$\{?(SSH_KEY|JUMP_KEY|JUMP2_KEY|host_key_value|key)\}?"[^\n]*>\s*"?\$', line)
                 self.assertNotRegex(line, r'jq [^\n]*\)\[\$dest\][^\n]*>', line)
 
@@ -6387,6 +6384,15 @@ def files_with_a_private_key_line(root: Path) -> list[str]:
         str(path.relative_to(root))
         for path in root.rglob("*")
         if path.is_file() and "PRIVATE " "KEY" in path.read_text(errors="replace")
+    )
+
+
+def files_with_a_key_line(root: Path, lines: list[str]) -> list[str]:
+    """Every file under root that holds one of these key lines."""
+    return sorted(
+        str(path.relative_to(root))
+        for path in root.rglob("*")
+        if path.is_file() and any(line in path.read_text(errors="replace") for line in lines)
     )
 
 
@@ -6432,6 +6438,31 @@ class AgentKeysTests(unittest.TestCase):
                 self.assertEqual(logged(sandbox, "leaks.log"), [], "a file under the work directory held key text while ssh ran")
                 self.assertEqual(files_with_a_private_key_line(sandbox.temp), [])
                 self.assertNotIn("PRIVATE " "KEY", sandbox.github_env.read_text())
+                self.assertFalse((sandbox.stubs / "agent").exists(), "the agent was stopped, so its keys are gone")
+
+    def test_no_file_holds_key_text_when_the_scan_runs_on_a_failed_playbook(self) -> None:
+        # The output scan gets the key lines only when it runs: the report step scans a shown diff, the
+        # apply step scans the output of a failed playbook. Both run here with a failure, and a file the
+        # scan leaves in the work directory holds key lines (bodies, which have no PRIVATE KEY header).
+        body = key_lines(PEM_CHECK, PEM_HOST_TWO, PEM_JUMP, PEM_JUMP2)
+        for status in ("check", "apply"):
+            with self.subTest(step=status):
+                sandbox = self.sandbox(status)
+                if status == "check":
+                    sandbox.host(HOST_TWO, 30, summary_line("failed", 30, "check", "@SHA@", 0, "playbook-failed"), "fatal: a task failed\n")
+                    self.assertEqual(self.run_step(sandbox, status).code, 0)
+                    reported = sandbox.run(action_step("report"), report_env(SSH_KEY=PEM_CHECK, HOST_KEYS=self.HOST_KEYS))
+                    self.assertIn("playbook-failed", reported.log, reported.log)
+                    work = sandbox.temp / "ansible-plan"
+                else:
+                    sandbox.host(HOST_ONE, 30, PLAYBOOK_FAILED, FAILED_TASK_ERROR)
+                    result = self.run_step(sandbox, status)
+                    self.assertIn("playbook-failed", result.log, result.log)
+                    work = sandbox.temp / "ansible-apply"
+                self.assertTrue(work.is_dir(), work)
+                self.assertEqual(files_with_a_key_line(work, body), [], "a file in the work directory held key text")
+                self.assertEqual(logged(sandbox, "leaks.log"), [])
+                self.assertEqual(files_with_a_private_key_line(sandbox.temp), [])
                 self.assertFalse((sandbox.stubs / "agent").exists(), "the agent was stopped, so its keys are gone")
 
     def test_each_target_and_each_hop_is_offered_exactly_its_own_key(self) -> None:
@@ -6500,13 +6531,23 @@ class AgentKeysTests(unittest.TestCase):
                 sandbox = Sandbox(self)
                 (sandbox.stubs / "agent").mkdir()
                 (sandbox.stubs / "agent" / "key").write_text("held\n")
-                self.assertEqual(sandbox.run(step, {}).code, 0)
+                # The agent's socket is a real unix socket: the stop acts only while it exists.
+                sock = sandbox.temp / "agent.sock"
+                listener = socket.socket(socket.AF_UNIX)
+                self.addCleanup(listener.close)
+                listener.bind(str(sock))
+                self.assertEqual(sandbox.run(step, {}, {"SSH_AUTH_SOCK": str(sock)}).code, 0)
                 self.assertTrue((sandbox.stubs / "agent" / "key").exists(), "no pid, so nothing is stopped")
-                self.assertEqual(sandbox.run(step, {}, {"SSH_AGENT_PID": "4242"}).code, 0)
+                self.assertEqual(sandbox.run(step, {}, {"SSH_AGENT_PID": "4242", "SSH_AUTH_SOCK": str(sock)}).code, 0)
                 self.assertFalse((sandbox.stubs / "agent").exists())
                 (sandbox.stubs / "agent").mkdir()
-                self.assertEqual(sandbox.run(step, {}, {"SSH_AGENT_PID": "4242; touch x"}).code, 0)
+                self.assertEqual(sandbox.run(step, {}, {"SSH_AGENT_PID": "4242; touch x", "SSH_AUTH_SOCK": str(sock)}).code, 0)
                 self.assertTrue((sandbox.stubs / "agent").exists(), "a pid that is not digits is never acted on")
+                # The socket is gone, as after the agent was stopped on the way out: the pid is not signalled.
+                listener.close()
+                sock.unlink()
+                self.assertEqual(sandbox.run(step, {}, {"SSH_AGENT_PID": "4242", "SSH_AUTH_SOCK": str(sock)}).code, 0)
+                self.assertTrue((sandbox.stubs / "agent").exists(), "no socket, so the pid is not signalled")
 
 
 def stand_in_public_line(key: str) -> str:
