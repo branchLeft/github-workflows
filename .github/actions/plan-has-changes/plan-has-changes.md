@@ -70,6 +70,19 @@ exactly the observed keys plus the code-only ones named below.
   such as `aliases`, `replaceOnChanges` or `deleteBeforeReplace`, are still not
   allowlisted: a stack whose resources use them gets `true`, and the summary
   names the key.
+- Two more goal keys are allowlisted on the owner's decision, widening the
+  allowlist by `id` and `additionalSecretOutputs` (the review of shared-infra
+  PR 1557, which read Pulumi's source: `apitype/plan.go`, `deploy/plan.go`
+  `checkGoal`, `step_generator.go`). Neither was seen in a run; both come from the
+  source. `id` is the goal's import ID: a real import is an `import` or
+  `import-replacement` step, which the steps check counts, and otherwise the step
+  is `same`, so the ID alone is no change. It must be a non-empty string.
+  `additionalSecretOutputs` marks which outputs are stored as secret and creates
+  no step and no cloud change. It must be a list of non-empty strings. A wrong
+  shape of either is `plan-shape` (`check: goal-fields`), as the other goal keys
+  are. Without this widening a stack whose plan carries either key, such as the
+  nightly drift of shared-infra's dns and tenants stacks, answers `true` and its
+  drift check stays red.
 - No `same` step was observed. By the CLI source a `same` step has both states:
   the old one holds the `id` and `outputs`, and the new one is read before it
   copies them. Every other state key is compared, as the next section says.
@@ -384,8 +397,9 @@ unpublished verdict into no approval.
   `protect` flag changed, and this check compares each `same` step's old and new
   state, so such a step reads `true`.
 - Widening the goal allowlist further (`aliases` and the rest) is a loosening,
-  and is an owner decision. The four of the 26 Oct ruling are done; a stack
-  that carries any other key always asks for approval.
+  and is an owner decision. The four of the 26 Oct ruling are done, and the two
+  of the import-ID decision (`id`, `additionalSecretOutputs`); a stack that
+  carries any other key always asks for approval.
 
 ## Tests
 

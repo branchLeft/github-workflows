@@ -1333,6 +1333,9 @@ CODE_ONLY_PREVIEW_KEYS = frozenset({"diagnostics", "maybeCorrupt"})
 OBSERVED_STEP_KEYS = frozenset({"op", "urn", "provider", "newState", "detailedDiff"})
 CODE_ONLY_STEP_KEYS = frozenset({"oldState", "diffReasons", "replaceReasons"})
 OBSERVED_PLAN_KEYS = frozenset({"manifest", "config", "resourcePlans"})
+# Goal keys read from the engine source, never seen in a run: the import ID and the secret-output
+# names, allowlisted on the owner's decision (plan-has-changes.md, "Two more goal keys").
+CODE_ONLY_GOAL_KEYS = frozenset({"id", "additionalSecretOutputs"})
 
 
 def observed_plan():
@@ -1383,7 +1386,8 @@ class NestedKeyTests(VerdictCase):
         entry_keys = {key for entry in doc["resourcePlans"].values() for key in entry}
         goal_keys = {key for entry in doc["resourcePlans"].values() for key in entry["goal"]}
         self.assertEqual(entry_keys, set(noop.ENTRY_KEYS))
-        self.assertEqual(goal_keys, set(noop.GOAL_KEYS))
+        self.assertEqual(goal_keys, set(noop.GOAL_KEYS) - CODE_ONLY_GOAL_KEYS)
+        self.assertEqual(CODE_ONLY_GOAL_KEYS & goal_keys, set())
 
     def test_each_allowlist_is_the_observed_keys_plus_the_named_code_only_ones(self):
         # Observed: a local run of Pulumi CLI v3.255.0 (create cases only). Code
@@ -1414,7 +1418,7 @@ class NestedKeyTests(VerdictCase):
 
     def test_an_unknown_goal_key(self):
         # `dependencies`, `ignoreChanges` and `structuredAliases` are the owner's three.
-        for key in ("properties", "replaceOn", "aliases", "id", "replaceOnChanges", "deleteBeforeReplace", "retainOnDelete"):
+        for key in ("properties", "replaceOn", "aliases", "replaceOnChanges", "deleteBeforeReplace", "retainOnDelete"):
             self.assertNotIn(key, noop.GOAL_KEYS)
             for urn in (_ROOT, _SERVER):
                 with self.subTest(key=key, urn=urn):
@@ -2428,7 +2432,7 @@ class OwnerRuledGoalKeyTests(VerdictCase):
         self.assertAsks(self.verdict(preview_doc, plan_doc), "steps-changed")
 
     def test_the_other_keys_the_engine_can_write_are_still_refused(self):
-        for key in ("aliases", "replaceOnChanges", "deleteBeforeReplace", "retainOnDelete", "deletedWith", "id", "additionalSecretOutputs"):
+        for key in ("aliases", "replaceOnChanges", "deleteBeforeReplace", "retainOnDelete", "deletedWith"):
             with self.subTest(key=key):
                 preview_doc, plan_doc = self.real()
                 self.goal(plan_doc, "sub")[key] = []
@@ -2440,6 +2444,60 @@ class OwnerRuledGoalKeyTests(VerdictCase):
         preview_doc, plan_doc = self.real()
         self.goal(plan_doc, "sub")["structuredAliases"][0]["Hidden"] = "x"
         self.assertAsks(self.verdict(preview_doc, plan_doc), "plan-shape")
+
+
+class ImportIdAndSecretOutputsTests(VerdictCase):
+    """The owner's decision on the review of shared-infra PR 1557 (plan-has-changes.md, "Two more
+    goal keys"): `id` (the import ID) and `additionalSecretOutputs` (the names of secret outputs)
+    read clean when well-shaped, and any other shape stays `plan-shape`. Each key is read for its
+    shape on a resource the preview hides, and a planned change on the same resource still asks."""
+
+    def test_id_of_a_non_empty_string_is_no_change(self):
+        doc = observed_plan()
+        doc["resourcePlans"][_SERVER]["goal"]["id"] = "12345"
+        self.assertFalse(self.verdict(no_op_preview(), doc).has_changes)
+
+    def test_id_of_the_wrong_shape_is_a_plan_shape(self):
+        for value in (None, "", 12345, True, [], ["12345"], {}, {"id": "x"}):
+            for name in (_ROOT, _SERVER):
+                with self.subTest(value=value, urn=name):
+                    doc = observed_plan()
+                    doc["resourcePlans"][name]["goal"]["id"] = value
+                    verdict = self.verdict(no_op_preview(), doc)
+                    self.assertAsks(verdict, "plan-shape")
+                    self.assertEqual(verdict.detail, "check: goal-fields")
+
+    def test_id_on_a_resource_with_a_planned_import_asks(self):
+        # A real import is a step, and the steps check counts it whatever the goal's ID holds.
+        doc = observed_plan()
+        doc["resourcePlans"][_SERVER]["goal"]["id"] = "12345"
+        doc["resourcePlans"][_SERVER]["steps"] = ["import"]
+        self.assertAsks(self.verdict(no_op_preview(), doc), "steps-changed")
+
+    def test_additional_secret_outputs_of_strings_is_no_change(self):
+        for value in ([], ["password"], ["password", "token"]):
+            with self.subTest(value=value):
+                doc = observed_plan()
+                doc["resourcePlans"][_SERVER]["goal"]["additionalSecretOutputs"] = value
+                self.assertFalse(self.verdict(no_op_preview(), doc).has_changes)
+
+    def test_additional_secret_outputs_of_the_wrong_shape_is_a_plan_shape(self):
+        for value in (None, "password", {}, {"k": "v"}, [1], [None], [""], [["a"]], [True]):
+            for name in (_ROOT, _SERVER):
+                with self.subTest(value=value, urn=name):
+                    doc = observed_plan()
+                    doc["resourcePlans"][name]["goal"]["additionalSecretOutputs"] = value
+                    verdict = self.verdict(no_op_preview(), doc)
+                    self.assertAsks(verdict, "plan-shape")
+                    self.assertEqual(verdict.detail, "check: goal-fields")
+
+    def test_both_keys_on_the_real_shaped_plan_with_a_planned_change_still_ask(self):
+        preview_doc, plan_doc = OwnerRuledGoalKeyTests.real(self)
+        goal = OwnerRuledGoalKeyTests.goal(self, plan_doc, "sub")
+        goal["id"] = "12345"
+        goal["additionalSecretOutputs"] = ["password"]
+        plan_doc["resourcePlans"][_DEP_SUB]["steps"] = ["replace"]
+        self.assertAsks(self.verdict(preview_doc, plan_doc), "steps-changed")
 
 
 class StepsChangedDetailTests(VerdictCase):

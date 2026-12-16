@@ -43,6 +43,11 @@ GOAL_KEYS = frozenset(
         "dependencies",
         "ignoreChanges",
         "structuredAliases",
+        # The owner's decision (see plan-has-changes.md, "Two more goal keys"): an import ID,
+        # which a real import shows as an import step, and the names of secret outputs, which
+        # create no step. Each is read for its shape only.
+        "id",
+        "additionalSecretOutputs",
     }
 )
 # What one entry of a goal's `structuredAliases` may carry: the engine's alias fields, strings and one boolean.
@@ -551,6 +556,8 @@ def _goal_fields_are_clean(urn: Urn, goal: dict[str, object], plan_urns: dict[st
         and _dependencies_are_clean(urn, goal)
         and _ignore_changes_are_clean(goal)
         and _structured_aliases_are_clean(goal)
+        and _import_id_is_clean(goal)
+        and _additional_secret_outputs_are_clean(goal)
         and _parent_is_clean(urn, goal, plan_urns)
     )
 
@@ -601,6 +608,19 @@ def _structured_aliases_are_clean(goal: dict[str, object]) -> bool:
         if not isinstance(alias.get("NoParent", False), bool):
             return False
     return True
+
+
+def _import_id_is_clean(goal: dict[str, object]) -> bool:
+    """`id`: the import ID of the goal, a non-empty string. A real import shows as an import step,
+    which the steps check counts; otherwise the step is `same` and the ID is not a change."""
+    return "id" not in goal or (isinstance(goal["id"], str) and bool(goal["id"]))
+
+
+def _additional_secret_outputs_are_clean(goal: dict[str, object]) -> bool:
+    """`additionalSecretOutputs`: a list of non-empty output names. It marks which outputs are stored
+    as secret and creates no step."""
+    names = goal.get("additionalSecretOutputs", [])
+    return isinstance(names, list) and all(isinstance(name, str) and bool(name) for name in names)
 
 
 def _goal_agrees_with_preview(goal: dict[str, object], state: dict[str, object]) -> bool:
