@@ -6387,6 +6387,15 @@ def files_with_a_private_key_line(root: Path) -> list[str]:
     )
 
 
+def files_with_a_key_line(root: Path, lines: list[str]) -> list[str]:
+    """Every file under root that holds one of these key lines."""
+    return sorted(
+        str(path.relative_to(root))
+        for path in root.rglob("*")
+        if path.is_file() and any(line in path.read_text(errors="replace") for line in lines)
+    )
+
+
 def action_step_named(fragment: str) -> dict[str, Any]:
     for step in ACTION_STEPS:
         if fragment in step.get("name", ""):
@@ -6429,6 +6438,31 @@ class AgentKeysTests(unittest.TestCase):
                 self.assertEqual(logged(sandbox, "leaks.log"), [], "a file under the work directory held key text while ssh ran")
                 self.assertEqual(files_with_a_private_key_line(sandbox.temp), [])
                 self.assertNotIn("PRIVATE " "KEY", sandbox.github_env.read_text())
+                self.assertFalse((sandbox.stubs / "agent").exists(), "the agent was stopped, so its keys are gone")
+
+    def test_no_file_holds_key_text_when_the_scan_runs_on_a_failed_playbook(self) -> None:
+        # The output scan gets the key lines only when it runs: the report step scans a shown diff, the
+        # apply step scans the output of a failed playbook. Both run here with a failure, and a file the
+        # scan leaves in the work directory holds key lines (bodies, which have no PRIVATE KEY header).
+        body = key_lines(PEM_CHECK, PEM_HOST_TWO, PEM_JUMP, PEM_JUMP2)
+        for status in ("check", "apply"):
+            with self.subTest(step=status):
+                sandbox = self.sandbox(status)
+                if status == "check":
+                    sandbox.host(HOST_TWO, 30, summary_line("failed", 30, "check", "@SHA@", 0, "playbook-failed"), "fatal: a task failed\n")
+                    self.assertEqual(self.run_step(sandbox, status).code, 0)
+                    reported = sandbox.run(action_step("report"), report_env(SSH_KEY=PEM_CHECK, HOST_KEYS=self.HOST_KEYS))
+                    self.assertIn("playbook-failed", reported.log, reported.log)
+                    work = sandbox.temp / "ansible-plan"
+                else:
+                    sandbox.host(HOST_ONE, 30, PLAYBOOK_FAILED, FAILED_TASK_ERROR)
+                    result = self.run_step(sandbox, status)
+                    self.assertIn("playbook-failed", result.log, result.log)
+                    work = sandbox.temp / "ansible-apply"
+                self.assertTrue(work.is_dir(), work)
+                self.assertEqual(files_with_a_key_line(work, body), [], "a file in the work directory held key text")
+                self.assertEqual(logged(sandbox, "leaks.log"), [])
+                self.assertEqual(files_with_a_private_key_line(sandbox.temp), [])
                 self.assertFalse((sandbox.stubs / "agent").exists(), "the agent was stopped, so its keys are gone")
 
     def test_each_target_and_each_hop_is_offered_exactly_its_own_key(self) -> None:
