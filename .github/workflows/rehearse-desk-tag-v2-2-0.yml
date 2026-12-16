@@ -1,0 +1,51 @@
+# DO NOT MERGE: rehearsal for a Desk card, Refs branchLeft/workspace#5078.
+# Rehearses the owner's signed v2.2.0 tag command under zsh on macOS against a
+# throwaway bare "origin" on the runner. Nothing reaches GitHub.
+name: rehearse-desk-tag-v2-2-0
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: zsh {0}
+
+jobs:
+  tag:
+    runs-on: macos-latest
+    steps:
+      - name: Build throwaway SSH key, git identity, and stand-in origin
+        run: |
+          set -euo pipefail
+          W="$RUNNER_TEMP/tag-rehearsal"
+          mkdir -p "$W" && cd "$W"
+          ssh-keygen -t ed25519 -N "" -q -f "$W/id_ed25519"
+          git config --global gpg.format ssh
+          git config --global user.signingkey "$W/id_ed25519.pub"
+          git config --global user.name rehearsal
+          git config --global user.email rehearsal@example.invalid
+          git init --bare --quiet -b main origin.git
+          git init --quiet -b main seed && cd seed
+          echo "stand-in release" > README.md
+          git add README.md && git commit --quiet -m "stand-in v2.2.0 commit"
+          SHA="$(git rev-parse HEAD)"
+          git push --quiet "$W/origin.git" main
+          echo "REPO_URL=$W/origin.git" >> "$GITHUB_ENV"
+          echo "SHA=$SHA" >> "$GITHUB_ENV"
+
+      - name: Owner command (v2.2.0 signed tag)
+        run: |
+          set +e
+          whoami && git config --get gpg.format && cd "$(mktemp -d)" && git clone --quiet "$REPO_URL" . && git tag -s v2.2.0 -m v2.2.0 "$SHA" && git push origin v2.2.0 && git cat-file tag v2.2.0 | head -4
+          echo "command_exit=$?"
+
+      - name: Assert the tag exists, is SSH-signed, and points at SHA
+        run: |
+          set -euo pipefail
+          git -C "$REPO_URL" tag --list v2.2.0 | grep -qx v2.2.0 || { echo "::error::tag v2.2.0 missing in origin"; exit 1; }
+          git -C "$REPO_URL" cat-file tag v2.2.0 | grep -q -- '-----BEGIN SSH SIGNATURE-----' || { echo "::error::tag is not SSH-signed"; exit 1; }
+          [ "$(git -C "$REPO_URL" rev-parse 'v2.2.0^{commit}')" = "$SHA" ] || { echo "::error::tag does not point at SHA"; exit 1; }
+          echo "ok: v2.2.0 exists, SSH-signed, points at $SHA"
