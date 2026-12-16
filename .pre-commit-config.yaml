@@ -28,7 +28,7 @@ repos:
   # .github/workflows/lint-self.yml. The tools those steps install are the
   # hash-pinned ones in tools/lint-requirements.txt.
   - repo: https://github.com/astral-sh/ruff-pre-commit
-    rev: v0.17.6
+    rev: v0.17.7
     hooks:
       - id: ruff-check
         files: &typed-python ^(tools/sabotage_proof/(__init__|cli|files|model|suites|text)|tools/sabotage_proof/cases/.*|tools/sabotage|tools/look_results|tools/(test_)?ledger(_sabotage|_checks|_http|_model|_read|_rules)?|\.github/fixtures/ansible-gated-apply/ansible/roles/fixture_config/module_utils/fixture_util)\.py$
