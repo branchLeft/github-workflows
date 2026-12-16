@@ -887,7 +887,9 @@ runs:
         SSH_KEY: ${{ inputs.check-key }}
         HOST_KEYS: ${{ inputs.host-check-keys }}
         JUMP_HOST: ${{ inputs.jump-host }}
+        JUMP_KEY: ${{ inputs.jump-key }}
         JUMP2_HOST: ${{ inputs.jump2-host }}
+        JUMP2_KEY: ${{ inputs.jump2-key }}
         PREVIOUS_TASK_RECORD: ${{ inputs.previous-task-record }}
         GH_TOKEN: ${{ github.token }}
         REPO: ${{ github.repository }}
@@ -941,6 +943,12 @@ runs:
         key_lines() {
           if [ -n "$SSH_KEY" ]; then
             printf '%s\n' "$SSH_KEY" | awk 'length($0) >= 16 && $0 !~ /^-----/'
+          fi
+          if [ -n "$JUMP_KEY" ]; then
+            printf '%s\n' "$JUMP_KEY" | awk 'length($0) >= 16 && $0 !~ /^-----/'
+          fi
+          if [ -n "$JUMP2_KEY" ]; then
+            printf '%s\n' "$JUMP2_KEY" | awk 'length($0) >= 16 && $0 !~ /^-----/'
           fi
           if [ -n "$HOST_KEYS" ]; then
             jq -n -r '($ENV.HOST_KEYS | fromjson) | .[] | gsub("\r"; "") | split("\n")[]' | awk 'length($0) >= 16 && $0 !~ /^-----/'
