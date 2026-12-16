@@ -1,0 +1,79 @@
+# DO NOT MERGE: rehearsal for a Desk card, Refs branchLeft/workspace#5039.
+# Rehearses the root reset command against a synthetic ROOT and a bare
+# "origin" on the runner. Nothing reaches GitHub.
+name: rehearse-desk-reset
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  match:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Build synthetic origin and ROOT with a matching paragraph
+        run: |
+          set -euo pipefail
+          W="$RUNNER_TEMP/reset-match"
+          mkdir -p "$W" && cd "$W"
+          git init --bare --quiet -b main origin.git
+          git init --quiet -b main seed && cd seed
+          git config user.name rehearsal && git config user.email rehearsal@example.invalid
+          printf '# Auth\n\nBase paragraph.\n' > AUTHORISATIONS.md
+          git add AUTHORISATIONS.md && git commit --quiet -m base
+          git push --quiet "$W/origin.git" main
+          cd "$W"
+          git clone --quiet origin.git root
+          cd root
+          git config user.name rehearsal && git config user.email rehearsal@example.invalid
+          printf '\nOwner paragraph, committed in the web editor.\n' >> AUTHORISATIONS.md
+          git commit --quiet -am "local owner paragraph"
+          echo "LOCAL_SHA=$(git rev-parse HEAD)" >> "$GITHUB_ENV"
+          echo "ROOT=$W/root" >> "$GITHUB_ENV"
+          cd "$W/seed"
+          echo "unrelated" > other.txt && git add other.txt && git commit --quiet -m unrelated
+          printf '\nOwner paragraph, committed in the web editor.\n' >> AUTHORISATIONS.md
+          git commit --quiet -am "owner paragraph on origin"
+          git push --quiet "$W/origin.git" main
+
+      - name: Root reset command (match)
+        run: |
+          whoami; git -C "$ROOT" fetch origin && git -C "$ROOT" diff --quiet origin/main "$LOCAL_SHA" -- AUTHORISATIONS.md && git -C "$ROOT" reset --keep origin/main && git -C "$ROOT" status -sb | head -1
+
+  mismatch:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Build synthetic origin and ROOT with a differing paragraph
+        run: |
+          set -euo pipefail
+          W="$RUNNER_TEMP/reset-mismatch"
+          mkdir -p "$W" && cd "$W"
+          git init --bare --quiet -b main origin.git
+          git init --quiet -b main seed && cd seed
+          git config user.name rehearsal && git config user.email rehearsal@example.invalid
+          printf '# Auth\n\nBase paragraph.\n' > AUTHORISATIONS.md
+          git add AUTHORISATIONS.md && git commit --quiet -m base
+          git push --quiet "$W/origin.git" main
+          cd "$W"
+          git clone --quiet origin.git root
+          cd root
+          git config user.name rehearsal && git config user.email rehearsal@example.invalid
+          printf '\nOwner paragraph, committed in the web editor.\n' >> AUTHORISATIONS.md
+          git commit --quiet -am "local owner paragraph"
+          echo "LOCAL_SHA=$(git rev-parse HEAD)" >> "$GITHUB_ENV"
+          echo "ROOT=$W/root" >> "$GITHUB_ENV"
+          cd "$W/seed"
+          printf '\nA different paragraph on origin.\n' >> AUTHORISATIONS.md
+          git commit --quiet -am "different paragraph on origin"
+          git push --quiet "$W/origin.git" main
+
+      - name: Root reset command (mismatch)
+        continue-on-error: true
+        run: |
+          whoami; git -C "$ROOT" fetch origin && git -C "$ROOT" diff --quiet origin/main "$LOCAL_SHA" -- AUTHORISATIONS.md && git -C "$ROOT" reset --keep origin/main && git -C "$ROOT" status -sb | head -1
+
+      - name: Show that the reset did not run
+        run: |
+          echo "HEAD is local commit: $( [ "$(git -C "$ROOT" rev-parse HEAD)" = "$LOCAL_SHA" ] && echo yes || echo no )"
