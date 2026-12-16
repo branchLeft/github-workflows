@@ -382,18 +382,43 @@ jobs:
           fi
           work="$RUNNER_TEMP/ansible-step"
           mkdir "$work"
-          # The key copies go on every way out of the step, a refusal included.
+          # The key copies (the public lines and known_hosts) go on every way out of the step, a refusal included.
           trap 'rm -rf "$work"' EXIT
-          # Each line of a key is masked in the log as soon as the key is on disk.
-          mask_lines() {
-            local masked
-            while IFS= read -r masked; do
-              echo "::add-mask::$masked"
-            done < <(awk 'length($0) >= 16 && $0 !~ /^-----/' "$1")
+          # The keys go from the environment into an SSH agent on standard input, never to a file or a
+          # command line. Only each key's public line is written, into the work directory. Each host names
+          # its public line, and IdentitiesOnly makes ssh offer that key and no other.
+          mask_key() {
+            local line
+            while IFS= read -r line; do
+              line="${line%$'\r'}"
+              if [ "${#line}" -ge 16 ] && [[ "$line" != -----* ]]; then
+                echo "::add-mask::$line"
+              fi
+            done <<< "$1"
           }
-          (umask 077 && printf '%s\n' "$SSH_KEY" > "$work/id" && printf '%s\n' "$KNOWN_HOSTS" > "$work/known_hosts")
-          mask_lines "$work/id"
-          ssh_args=(-T -i "$work/id" -o IdentitiesOnly=yes -o BatchMode=yes
+          load_key() {
+            local name="$1" key="$2" before after added
+            [ -n "$key" ] || return 0
+            mask_key "$key"
+            before=$(ssh-add -L 2> /dev/null || true)
+            printf '%s\n' "$key" | ssh-add - > /dev/null 2>&1 || fail "The key $name could not be loaded into the agent."
+            after=$(ssh-add -L 2> /dev/null || true)
+            added=$(comm -13 <(printf '%s\n' "$before" | grep . | sort) <(printf '%s\n' "$after" | grep . | sort) || true)
+            [ "$(printf '%s\n' "$added" | grep -c .)" -eq 1 ] || fail "The key $name did not add exactly one identity to the agent."
+            printf '%s\n' "$added" > "$work/$name.pub"
+          }
+          agent=$(ssh-agent -s) || fail "The SSH agent could not be started."
+          sock=$(printf '%s\n' "$agent" | sed -n 's/^SSH_AUTH_SOCK=\([^;]*\);.*/\1/p')
+          pid=$(printf '%s\n' "$agent" | sed -n 's/^SSH_AGENT_PID=\([0-9]*\);.*/\1/p')
+          [ -n "$sock" ] && [[ "$pid" =~ ^[0-9]+$ ]] || fail "The SSH agent did not report its socket and pid."
+          # The stop step reads the pid from here, so it stops the agent even when a load below fails.
+          printf 'SSH_AUTH_SOCK=%s\nSSH_AGENT_PID=%s\n' "$sock" "$pid" >> "$GITHUB_ENV"
+          export SSH_AUTH_SOCK="$sock" SSH_AGENT_PID="$pid"
+          load_key id "$SSH_KEY"
+          load_key jump_id "$JUMP_KEY"
+          load_key jump2_id "$JUMP2_KEY"
+          (umask 077 && printf '%s\n' "$KNOWN_HOSTS" > "$work/known_hosts")
+          ssh_args=(-T -i "$work/id.pub" -o IdentitiesOnly=yes -o BatchMode=yes
             -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$work/known_hosts"
             -o GlobalKnownHostsFile=/dev/null -o ConnectTimeout=30 -o ServerAliveInterval=30
             -o ForwardAgent=no -o ClearAllForwardings=yes)
@@ -420,14 +445,11 @@ jobs:
             } >> "$work/jump_config"
           }
           if [ -n "$JUMP_HOST" ]; then
-            (umask 077 && printf '%s\n' "$JUMP_KEY" > "$work/jump_id" && : > "$work/jump_config")
-            mask_lines "$work/jump_id"
-            hop_stanza jump_hop "$JUMP_HOST" "$work/jump_id"
+            (umask 077 && : > "$work/jump_config")
+            hop_stanza jump_hop "$JUMP_HOST" "$work/jump_id.pub"
             proxy=jump_hop
             if [ -n "$JUMP2_HOST" ]; then
-              (umask 077 && printf '%s\n' "$JUMP2_KEY" > "$work/jump2_id")
-              mask_lines "$work/jump2_id"
-              hop_stanza jump_hop2 "$JUMP2_HOST" "$work/jump2_id"
+              hop_stanza jump_hop2 "$JUMP2_HOST" "$work/jump2_id.pub"
               proxy=jump_hop,jump_hop2
             fi
             ssh_args+=(-F "$work/jump_config" -o "ProxyJump=$proxy")
@@ -493,6 +515,17 @@ jobs:
           ask "The second run, which must change nothing" "0:unchanged"
           first_health="${first_health:-$REPLY_HEALTH}"
           printf 'Step %s at commit %s: %s with %s change(s), then a second run that changed nothing.%s\n' "$STEP" "$SHA" "$first" "$first_changed" "$first_health" | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Stop the SSH agent
+        if: always()
+        run: |
+          set -euo pipefail
+          # The pid comes from GITHUB_ENV, written by the send step. Only digits are signalled; an agent
+          # that never started leaves none.
+          pid="${SSH_AGENT_PID:-}"
+          if [[ "$pid" =~ ^[0-9]+$ ]]; then
+            kill "$pid" 2> /dev/null || true
+          fi
 
   # The check a caller requires. It runs even when a needed job failed or was
   # skipped. A dispatch must have passed the guard and the send; any other event

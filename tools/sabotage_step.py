@@ -49,7 +49,9 @@ SE = "SendTests"
 CH = "ChecksTests"
 UN = "ApplyWorkflowUntouchedTests"
 
-KEY_TEST = f"{SE}.test_the_key_is_private_on_disk_never_an_argument_and_never_echoed"
+KEY_TEST = f"{SE}.test_the_key_is_an_agent_identity_named_by_its_public_file_never_a_file"
+NO_KEY_FILE = f"{SE}.test_no_step_of_the_workflow_writes_a_private_key_to_a_file"
+STOP_ALWAYS = f"{STRUCT}.test_the_agent_is_started_and_loaded_in_the_send_and_is_stopped_always"
 HALF_HOP = f"{SE}.test_a_half_configured_or_reused_hop_is_refused_before_any_call"
 
 
@@ -486,16 +488,22 @@ def build_cases() -> list[Case]:
             count=1,
         ),
         step(
-            'echo "::add-mask::$masked"',
-            'echo "$masked"',
+            '          load_key id "$SSH_KEY"\n',
+            '          printf \'%s\\n\' "$SSH_KEY" > "$work/id"\n          load_key id "$SSH_KEY"\n',
+            [NO_KEY_FILE],
+            "the step key is written to a file",
+        ),
+        step(
+            '                echo "::add-mask::$line"\n',
+            '                echo "$line"\n',
             [KEY_TEST],
             "the key lines are printed, not masked",
         ),
         step(
-            "(umask 077 && printf '%s\\n' \"$SSH_KEY\"",
-            "(umask 022 && printf '%s\\n' \"$SSH_KEY\"",
-            [KEY_TEST],
-            "the key file is readable by others",
+            "      - name: Stop the SSH agent\n        if: always()\n",
+            "      - name: Stop the SSH agent\n",
+            [STOP_ALWAYS],
+            "the agent is not stopped when the send fails",
         ),
         step(
             "2> /dev/null) || rc=$?",
@@ -614,7 +622,9 @@ def build_cases() -> list[Case]:
                     '*) true ;; # fail "The plan job runs only for a push, a schedule or a manual run',
                 )
             ],
-            [f"{UN}.test_the_plan_and_apply_jobs_still_refuse_every_event_but_a_push_a_schedule_and_a_manual_run_on_the_default_branch"],
+            [
+                f"{UN}.test_the_plan_and_apply_jobs_still_refuse_every_event_but_a_push_a_schedule_and_a_manual_run_on_the_default_branch"
+            ],
         ),
         Case(
             "W10 the apply job runs for another event",
@@ -625,7 +635,9 @@ def build_cases() -> list[Case]:
                     '*) true ;; # fail "The apply job runs only for a push, a schedule or a manual run',
                 )
             ],
-            [f"{UN}.test_the_plan_and_apply_jobs_still_refuse_every_event_but_a_push_a_schedule_and_a_manual_run_on_the_default_branch"],
+            [
+                f"{UN}.test_the_plan_and_apply_jobs_still_refuse_every_event_but_a_push_a_schedule_and_a_manual_run_on_the_default_branch"
+            ],
         ),
         Case(
             "W10 the apply job no longer waits for a change",
@@ -640,7 +652,13 @@ def build_cases() -> list[Case]:
         ),
         Case(
             "W10 the apply workflow gets a manual trigger of its own",
-            [Edit(APPLY, "on:\n  workflow_call:\n", "on:\n  workflow_dispatch:\n  workflow_call:\n")],
+            [
+                Edit(
+                    APPLY,
+                    "on:\n  workflow_call:\n",
+                    "on:\n  workflow_dispatch:\n  workflow_call:\n",
+                )
+            ],
             [f"{UN}.test_the_apply_workflow_knows_nothing_of_a_step"],
         ),
         Case(

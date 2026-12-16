@@ -47,9 +47,21 @@ WORD = "MIGRATE-OPS1"
 DEST = "stepper@ops1.example.test"
 JUMP = "jumper@jump.example.test"
 JUMP2 = "jumper2@jump2.example.test"
-KEY = "-----BEGIN OPENSSH PRIVATE " "KEY-----\nSTEPKEYLINEONE0123456789abcdef\nSTEPKEYLINETWO0123456789abcdef\n-----END OPENSSH PRIVATE " "KEY-----"
-JUMP_KEY = "-----BEGIN OPENSSH PRIVATE " "KEY-----\nJUMPKEYLINEONE0123456789abcdef\n-----END OPENSSH PRIVATE " "KEY-----"
-JUMP2_KEY = "-----BEGIN OPENSSH PRIVATE " "KEY-----\nJUMP2KEYLINEONE123456789abcdef\n-----END OPENSSH PRIVATE " "KEY-----"
+KEY = (
+    "-----BEGIN OPENSSH PRIVATE "
+    "KEY-----\nSTEPKEYLINEONE0123456789abcdef\nSTEPKEYLINETWO0123456789abcdef\n-----END OPENSSH PRIVATE "
+    "KEY-----"
+)
+JUMP_KEY = (
+    "-----BEGIN OPENSSH PRIVATE "
+    "KEY-----\nJUMPKEYLINEONE0123456789abcdef\n-----END OPENSSH PRIVATE "
+    "KEY-----"
+)
+JUMP2_KEY = (
+    "-----BEGIN OPENSSH PRIVATE "
+    "KEY-----\nJUMP2KEYLINEONE123456789abcdef\n-----END OPENSSH PRIVATE "
+    "KEY-----"
+)
 KNOWN_HOSTS = "ops1.example.test ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIKNOWNHOSTLINE"
 INVENTORY = "ansible/owner_vars/ops1.yml"
 INVENTORY_TEXT = """---
@@ -64,6 +76,20 @@ control_plane_db_apps_image: 'registry.example.test/apps@sha256:0000000000000000
 """
 
 EXPRESSION = re.compile(r"\$\{\{\s*(.*?)\s*\}\}")
+# A write of a private key to a file: a printf or echo of one of the key variables with a redirect.
+KEY_TO_FILE = re.compile(
+    r'(printf|echo)\b[^\n]*"\$\{?(SSH_KEY|JUMP_KEY|JUMP2_KEY|STEP_KEY)\}?"[^\n]*>'
+)
+
+
+def workflow_run_bodies() -> list[tuple[str, str]]:
+    document = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
+    bodies: list[tuple[str, str]] = []
+    for job_name, job in document["jobs"].items():
+        for step in job.get("steps", []):
+            if "run" in step:
+                bodies.append((f"{job_name}/{step.get('name', '?')}", step["run"]))
+    return bodies
 
 
 def step_named(job: str, fragment: str) -> dict[str, Any]:
@@ -196,6 +222,34 @@ APPLIED = host_line("applied", 10, changed=3)
 UNCHANGED = host_line("unchanged", 0, changed=0)
 
 
+# The agent: ssh-agent prints the socket and pid lines it prints on a runner; ssh-add keeps each
+# identity it reads on standard input as one public line, and lists them with -L. It refuses to
+# run without the socket, so a send step that forgets to export it fails the test.
+SSH_AGENT_STUB = """#!/usr/bin/env bash
+set -u
+printf 'SSH_AUTH_SOCK=%s; export SSH_AUTH_SOCK;\\nSSH_AGENT_PID=4242; export SSH_AGENT_PID;\\necho Agent pid 4242;\\n' "$STUB_DIR/agent.sock"
+"""
+
+SSH_ADD_STUB = """#!/usr/bin/env bash
+set -u
+keys="$STUB_DIR/agent.keys"
+[ -n "${SSH_AUTH_SOCK:-}" ] || exit 2
+case "${1:-}" in
+  -L)
+    [ -s "$keys" ] || exit 1
+    cat "$keys"
+    ;;
+  -)
+    key=$(cat)
+    [ -n "$key" ] || exit 1
+    digest=$(printf '%s' "$key" | cksum | cut -d ' ' -f 1)
+    echo "ssh-ed25519 AAAAAGENT$digest agent-test" >> "$keys"
+    ;;
+  *) exit 2 ;;
+esac
+"""
+
+
 class Sandbox(SandboxBase):
     """A scratch directory with stubs on PATH and the files the runner provides."""
 
@@ -203,7 +257,14 @@ class Sandbox(SandboxBase):
         super().__init__(
             test,
             "gated-step-test-",
-            (("ssh", SSH_STUB), ("timeout", TIMEOUT_STUB), ("yq", YQ_STUB), ("curl", CURL_STUB)),
+            (
+                ("ssh", SSH_STUB),
+                ("ssh-agent", SSH_AGENT_STUB),
+                ("ssh-add", SSH_ADD_STUB),
+                ("timeout", TIMEOUT_STUB),
+                ("yq", YQ_STUB),
+                ("curl", CURL_STUB),
+            ),
         )
         self.workspace = self.dir / "workspace"
         self.workspace.mkdir()
@@ -244,6 +305,7 @@ class Sandbox(SandboxBase):
             "HOME": str(self.dir),
             "RUNNER_TEMP": str(self.temp),
             "GITHUB_OUTPUT": str(self.output),
+            "GITHUB_ENV": str(self.dir / "github-env"),
             "GITHUB_STEP_SUMMARY": str(self.summary),
             "GITHUB_WORKSPACE": str(self.workspace),
             "STUB_DIR": str(self.stubs),
@@ -256,6 +318,24 @@ class Sandbox(SandboxBase):
 
 
 class StructureTests(unittest.TestCase):
+    def test_the_agent_is_started_and_loaded_in_the_send_and_is_stopped_always(self) -> None:
+        steps = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))["jobs"]["send"]["steps"]
+        names = [step.get("name", "") for step in steps]
+        send = next(i for i, name in enumerate(names) if name.startswith("Send the step"))
+        stop = names.index("Stop the SSH agent")
+        self.assertGreater(stop, send)
+        self.assertEqual(steps[stop].get("if"), "always()")
+        run = steps[send]["run"]
+        self.assertIn("ssh-agent -s", run)
+        self.assertIn("ssh-add - ", run)
+        self.assertIn("load_key id \"$SSH_KEY\"", run)
+        self.assertIn("load_key jump2_id \"$JUMP2_KEY\"", run)
+
+    def test_the_send_job_has_no_permission_of_its_own(self) -> None:
+        job = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))["jobs"]["send"]
+        self.assertNotIn("permissions", job)
+        self.assertNotIn("actions: read", WORKFLOW.read_text(encoding="utf-8"))
+
     def test_the_workflow_is_called_never_started_by_an_event_of_its_own(self) -> None:
         self.assertEqual(set(TRIGGERS), {"workflow_call"})
 
@@ -784,18 +864,23 @@ class SendTests(unittest.TestCase):
             self.assertNotEqual(result.code, 0, minutes)
             self.assertEqual(sandbox.ssh_calls(), [])
 
-    def test_the_key_is_private_on_disk_never_an_argument_and_never_echoed(self) -> None:
+    def test_the_key_is_an_agent_identity_named_by_its_public_file_never_a_file(self) -> None:
         result, sandbox = self.good()
         self.assertEqual(result.code, 0)
         self.assertNotIn("STEPKEYLINE", "\n".join(sandbox.ssh_calls()))
+        self.assertIn("-i ", sandbox.ssh_calls()[0])
+        self.assertRegex(sandbox.ssh_calls()[0], r"-i \S*/ansible-step/id\.pub ")
         listing = sandbox.stub_file("ssh.workdir.1")
-        self.assertRegex(listing, r"-rw-------[@+.]? .* id\n")
-        self.assertRegex(listing, r"-rw-------[@+.]? .* known_hosts\n")
+        self.assertRegex(listing, r" id\.pub\n")
+        self.assertNotRegex(listing, r" id\n")
         visible = result.visible_log() + result.summary
         self.assertNotIn("STEPKEYLINE", visible)
         self.assertNotIn("BEGIN OPENSSH", visible)
-        self.assertIn("::add-mask::STEPKEYLINEONE0123456789abcdef", result.log)
-        self.assertIn("::add-mask::STEPKEYLINETWO0123456789abcdef", result.log)
+
+    def test_no_step_of_the_workflow_writes_a_private_key_to_a_file(self) -> None:
+        for name, body in workflow_run_bodies():
+            for number, line in enumerate(body.splitlines(), 1):
+                self.assertIsNone(KEY_TO_FILE.search(line), f"{name} line {number}")
 
     def test_the_key_is_removed_when_the_send_succeeds(self) -> None:
         result, sandbox = self.good()
@@ -808,7 +893,6 @@ class SendTests(unittest.TestCase):
         )
         self.assertNotEqual(result.code, 0)
         self.assertEqual(len(sandbox.ssh_calls()), 1)
-        self.assertFalse((self.key_dir(sandbox) / "id").exists())
         self.assertFalse((self.key_dir(sandbox) / "known_hosts").exists())
 
     def test_the_playbook_output_on_standard_error_is_not_in_the_log(self) -> None:
@@ -962,12 +1046,11 @@ class SendTests(unittest.TestCase):
             "ForwardAgent no",
         ):
             self.assertIn(line, config)
-        self.assertRegex(config, r"IdentityFile .*/jump_id\n")
-        self.assertRegex(sandbox.stub_file("ssh.workdir.1"), r"-rw-------[@+.]? .* jump_id\n")
+        self.assertRegex(config, r"IdentityFile .*/ansible-step/jump_id\.pub\n")
+        self.assertNotRegex(sandbox.stub_file("ssh.workdir.1"), r" jump_id\n")
         self.assertNotIn(
             "JUMPKEYLINE", result.visible_log() + "\n".join(sandbox.ssh_calls()) + config
         )
-        self.assertIn("::add-mask::JUMPKEYLINEONE0123456789abcdef", result.log)
         self.assertFalse(self.key_dir(sandbox).exists())
 
     def test_two_jump_hops_chain_in_order(self) -> None:
@@ -982,9 +1065,8 @@ class SendTests(unittest.TestCase):
         self.assertIn("ProxyJump=jump_hop,jump_hop2", sandbox.ssh_calls()[0])
         config = sandbox.stub_file("ssh.config.1")
         self.assertLess(config.index("Host jump_hop\n"), config.index("Host jump_hop2\n"))
-        self.assertRegex(config, r"IdentityFile .*/jump2_id\n")
+        self.assertRegex(config, r"IdentityFile .*/ansible-step/jump2_id\.pub\n")
         self.assertNotIn("JUMP2KEYLINE", result.visible_log())
-        self.assertIn("::add-mask::JUMP2KEYLINEONE123456789abcdef", result.log)
 
     def test_a_half_configured_or_reused_hop_is_refused_before_any_call(self) -> None:
         jump = {"secrets.ssh_jump_host": JUMP, "secrets.ssh_jump_key": JUMP_KEY}
@@ -1054,14 +1136,21 @@ class ApplyWorkflowUntouchedTests(unittest.TestCase):
     def test_the_apply_answer_pattern_still_pins_apply_mode(self) -> None:
         self.assertIn("mode=apply commit=([0-9a-f]{40})", self.text)
 
-    def test_the_plan_and_apply_jobs_still_refuse_every_event_but_a_push_a_schedule_and_a_manual_run_on_the_default_branch(self) -> None:
+    def test_the_plan_and_apply_jobs_still_refuse_every_event_but_a_push_a_schedule_and_a_manual_run_on_the_default_branch(
+        self,
+    ) -> None:
         for job in ("plan", "apply"):
             self.assertIn(
                 f'*) fail "The {job} job runs only for a push, a schedule or a manual run, not for $EVENT_NAME." ;;',
                 self.text,
             )
-            self.assertIn(f'[ "$REF" = "refs/heads/$DEFAULT_BRANCH" ] || fail "The {job} job runs only for the default branch."', self.text)
-            self.assertIn(f'[ "$IS_FORK" != true ] || fail "The {job} job never runs in a fork."', self.text)
+            self.assertIn(
+                f'[ "$REF" = "refs/heads/$DEFAULT_BRANCH" ] || fail "The {job} job runs only for the default branch."',
+                self.text,
+            )
+            self.assertIn(
+                f'[ "$IS_FORK" != true ] || fail "The {job} job never runs in a fork."', self.text
+            )
 
     def test_the_apply_still_waits_for_a_plan_that_found_a_change(self) -> None:
         self.assertIn("needs.plan.outputs.has_changes != 'false'", self.text)
