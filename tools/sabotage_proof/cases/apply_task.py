@@ -8,7 +8,7 @@ from ..suites import APPLY, STRUCTURE
 
 PULL_CALL = '"$SHA" < /dev/null 2> "$errfile") || rc=$?'
 HOP_NAMES = '"$JUMP2_HOST" "${JUMP2_HOST#*@}" "$JUMP_HOST" "${JUMP_HOST#*@}" "$dest" "${dest#*@}"'
-SCAN_CALL = 'scan_out=$(python3 "$scan_script" "$errfile" --keylines "$keylines" 2> /dev/null) || scan_out=""'
+SCAN_CALL = 'scan_out=$(python3 "$scan_script" "$errfile" --keylines <(key_lines) 2> /dev/null) || scan_out=""'
 TASK_READ = "scan_task=$(printf '%s\\n' \"$scan_out\" | sed -n 's/^task=//p')"
 NAMES_THE_TASK = "test_a_playbook_failed_apply_names_the_playbook_and_the_failed_task"
 WITHHOLDS = "test_a_credential_looking_line_in_the_output_withholds_the_task_and_prints_no_text"
@@ -42,7 +42,7 @@ CASES: list[Case] = [
     ),
     Case(
         "apply task: the key lines are not given to the scan",
-        [Edit(GATED_APPLY, ' "$errfile" --keylines "$keylines" 2> /dev/null)', ' "$errfile" 2> /dev/null)')],
+        [Edit(GATED_APPLY, ' "$errfile" --keylines <(key_lines) 2> /dev/null)', ' "$errfile" 2> /dev/null)')],
         [APPLY("test_a_line_that_quotes_the_apply_key_withholds_the_task")],
     ),
     Case(
@@ -50,8 +50,8 @@ CASES: list[Case] = [
         [
             Edit(
                 GATED_APPLY,
-                '"$work/host.err" "$work"/host.err.* "$work/keylines"\' EXIT',
-                '"$work/keylines"\' EXIT',
+                '"$work/host.err" "$work"/host.err.*\' EXIT',
+                '\' EXIT',
             ),
         ],
         [APPLY("test_the_raw_output_is_never_printed_uploaded_or_kept")],

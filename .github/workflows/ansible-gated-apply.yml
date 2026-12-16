@@ -1623,23 +1623,25 @@ jobs:
           # environment; the log gets counts only.
           python3 "$fanout_script" waves --out "$fanout/waves.txt" || fail "The hosts could not be put in waves."
           # The agent stops and the public lines go on every way out of the step, a refusal included.
-          trap 'stop_agent; rm -f "$work/known_hosts" "$work"/*.pub "$work/jump_config" "$work/host.err" "$work"/host.err.* "$work/keylines"' EXIT
+          trap 'stop_agent; rm -f "$work/known_hosts" "$work"/*.pub "$work/jump_config" "$work/host.err" "$work"/host.err.*' EXIT
           start_agent
           (umask 077 && printf '%s\n' "$KNOWN_HOSTS" > "$work/known_hosts")
           load_key id "$SSH_KEY"
           # What a host writes to standard error goes to this private file and nowhere else. It is
           # read only by the scan script, and only for a host whose playbook failed; it is never
-          # printed, uploaded or kept. The lines of the keys are copied beside it so that output that
-          # quotes one is caught, as in the ssh-check-hosts action. Both go on every way out.
+          # printed, uploaded or kept. The lines of the keys are not written anywhere: the scan
+          # reads them from key_lines through a pipe, so output that quotes one is caught, as in
+          # the ssh-check-hosts action. The file goes on every way out.
           errfile="$work/host.err"
-          keylines="$work/keylines"
-          (umask 077 && : > "$errfile" && : > "$keylines")
-          if [ -n "$SSH_KEY" ]; then
-            printf '%s\n' "$SSH_KEY" | awk 'length($0) >= 16 && $0 !~ /^-----/' > "$keylines"
-          fi
-          if [ -n "$HOST_KEYS" ]; then
-            jq -n -r '($ENV.HOST_KEYS | fromjson) | .[] | gsub("\r"; "") | split("\n")[]' | awk 'length($0) >= 16 && $0 !~ /^-----/' >> "$keylines"
-          fi
+          (umask 077 && : > "$errfile")
+          key_lines() {
+            if [ -n "$SSH_KEY" ]; then
+              printf '%s\n' "$SSH_KEY" | awk 'length($0) >= 16 && $0 !~ /^-----/'
+            fi
+            if [ -n "$HOST_KEYS" ]; then
+              jq -n -r '($ENV.HOST_KEYS | fromjson) | .[] | gsub("\r"; "") | split("\n")[]' | awk 'length($0) >= 16 && $0 !~ /^-----/'
+            fi
+          }
           # A host with an entry in the host keys reads its key from id.NN.pub, NN being
           # its place in the hosts list; every other host reads id.pub. The files hold
           # public lines only, the trap above removes them, and each line of a key is masked.
@@ -1910,7 +1912,7 @@ jobs:
               if [ "$f_reason" = playbook-failed ]; then
                 scan_out=""
                 if [ -s "$errfile" ]; then
-                  scan_out=$(python3 "$scan_script" "$errfile" --keylines "$keylines" 2> /dev/null) || scan_out=""
+                  scan_out=$(python3 "$scan_script" "$errfile" --keylines <(key_lines) 2> /dev/null) || scan_out=""
                 fi
                 scan_hits=$(printf '%s\n' "$scan_out" | sed -n 's/^hits=//p')
                 scan_task=$(printf '%s\n' "$scan_out" | sed -n 's/^task=//p')
@@ -2155,7 +2157,9 @@ jobs:
           set -euo pipefail
           # The pid comes from GITHUB_ENV, written by the apply step. Only digits are acted on; an
           # agent that never started leaves none.
-          if [[ "${SSH_AGENT_PID:-}" =~ ^[0-9]+$ ]]; then
+          # The socket goes when the agent is stopped on the way out of the apply step; a pid whose
+          # agent is gone is not signalled.
+          if [[ "${SSH_AGENT_PID:-}" =~ ^[0-9]+$ ]] && [ -S "${SSH_AUTH_SOCK:-}" ]; then
             ssh-agent -k > /dev/null 2>&1 || true
           fi
 

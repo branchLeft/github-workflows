@@ -35,6 +35,16 @@ CASES: list[Case] = [
     *side("plan side", ACTION, "$plan_dir"),
     *side("apply side", GATED_APPLY, "$work"),
     Case(
+        "key lines, plan side: the scan's key lines are written to a file",
+        [Edit(ACTION, '--keylines <(key_lines) --allowances "$allowance_text")', '--keylines <(key_lines | tee "$plan_dir/keylines") --allowances "$allowance_text")')],
+        [AGENT_KEYS(NO_FILE)],
+    ),
+    Case(
+        "key lines, apply side: the scan's key lines are written to a file",
+        [Edit(GATED_APPLY, '--keylines <(key_lines) 2> /dev/null)', '--keylines <(key_lines | tee "$work/keylines") 2> /dev/null)')],
+        [AGENT_KEYS(NO_FILE)],
+    ),
+    Case(
         "agent keys, plan side: the stop of the agent does not always run",
         [Edit(ACTION, "      id: stop-agent\n      if: always()\n", "      id: stop-agent\n")],
         [HOST_KEYS_PARITY(ALWAYS)],
