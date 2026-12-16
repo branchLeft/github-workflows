@@ -1,5 +1,11 @@
 # Changelog
 
+## v2.1.1
+
+### Patch
+
+- The step workflow now loads its SSH keys into a job-scoped agent instead of writing them to the runner's disk; the call and its inputs are unchanged.
+
 ## v2.1.0
 
 ### Minor
