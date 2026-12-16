@@ -98,18 +98,100 @@ def drift_step_named(job: str, fragment: str) -> dict[str, Any]:
     raise KeyError(f"drift/{job}/{fragment}")
 
 
+# The stand-in agent. A key loaded with `ssh-add -` is kept under $STUB_DIR/agent, one file
+# per key, named by the key's hex. Its first line is the public line the stand-in
+# prints, which is derived from the key text alone, so the same key always gives the same
+# line; the rest of the file is the private key text, which only the ssh stand-in reads.
+AGENT_LOOKUP = """agent_key_for_pub() {
+  local pub file
+  pub=$(cat "$1")
+  for file in "$STUB_DIR"/agent/*; do
+    [ -f "$file" ] || continue
+    if [ "$(head -n 1 "$file")" = "$pub" ]; then
+      tail -n +2 "$file"
+      return 0
+    fi
+  done
+  return 1
+}
+"""
+
+SSH_ADD_STUB = """#!/usr/bin/env bash
+set -eu
+if [ -z "${SSH_AUTH_SOCK:-}" ]; then
+  echo "Could not open a connection to your authentication agent." >&2
+  exit 2
+fi
+mkdir -p "$STUB_DIR/agent"
+case "${1:-}" in
+  -L)
+    files=("$STUB_DIR"/agent/*)
+    if [ ! -f "${files[0]}" ]; then
+      echo "The agent has no identities." >&2
+      exit 1
+    fi
+    for file in "${files[@]}"; do
+      head -n 1 "$file"
+    done
+    ;;
+  -)
+    key=$(cat)
+    [ -n "$key" ] || exit 1
+    hex=$(printf '%s' "$key" | od -An -tx1 | tr -d ' \\n')
+    printf 'ssh-stub-ed25519 %s\\n%s\\n' "$hex" "$key" > "$STUB_DIR/agent/$hex"
+    ;;
+  *)
+    echo "ssh-add stand-in: unsupported arguments" >&2
+    exit 2
+    ;;
+esac
+"""
+
+SSH_AGENT_STUB = """#!/usr/bin/env bash
+set -eu
+case "${1:-}" in
+  -s)
+    mkdir -p "$STUB_DIR/agent"
+    printf 'SSH_AUTH_SOCK=%s; export SSH_AUTH_SOCK;\\n' "$STUB_DIR/agent.sock"
+    printf 'SSH_AGENT_PID=4242; export SSH_AGENT_PID;\\n'
+    ;;
+  -k)
+    rm -rf "$STUB_DIR/agent"
+    printf 'unset SSH_AUTH_SOCK;\\n'
+    ;;
+  *)
+    exit 2
+    ;;
+esac
+"""
+
 # The stand-in for ssh reads its standard input to the end, as the real ssh does
 # when it is given none: a call inside a `while read` loop that does not take its
 # input from /dev/null swallows the rest of the host list.
+# An identity named as a .pub file, with SSH_AUTH_SOCK set, is answered from the
+# stand-in agent: the offered key is the one loaded under that public line, and a
+# public line the agent does not hold is an authentication failure.
 SSH_STUB = """#!/usr/bin/env bash
 set -eu
 cat > /dev/null
+@AGENT_LOOKUP@
 dest="${@: -2:1}"
 sha="${@: -1}"
 echo "$*" >> "$STUB_DIR/ssh.log"
+identity=""
+arguments=("$@")
+for index in "${!arguments[@]}"; do
+  if [ "${arguments[$index]}" = -i ]; then
+    identity="${arguments[$((index + 1))]}"
+  fi
+done
 count_file="$STUB_DIR/$dest.count"
 n=$(( $(cat "$count_file" 2> /dev/null || echo 0) + 1 ))
 echo "$n" > "$count_file"
+if [ -n "$identity" ] && [ "${identity%.pub}" != "$identity" ] && [ -n "${SSH_AUTH_SOCK:-}" ]; then
+  offered=$(agent_key_for_pub "$identity") || { echo "ssh: Permission denied (publickey)." >&2; exit 255; }
+  printf '%s\\n' "$offered" > "$STUB_DIR/$dest.offered"
+fi
 base="$STUB_DIR/$dest"
 if [ -f "$base.$n.rc" ]; then
   base="$base.$n"
@@ -118,6 +200,7 @@ sed "s/@SHA@/$sha/g" "$base.out"
 sed "s/@SHA@/$sha/g" "$base.err" >&2
 exit "$(cat "$base.rc")"
 """
+SSH_STUB = SSH_STUB.replace("@AGENT_LOOKUP@", AGENT_LOOKUP)
 
 TIMEOUT_STUB = """#!/usr/bin/env bash
 echo "$1" >> "$STUB_DIR/timeout.log"
@@ -5571,6 +5654,7 @@ WRONG_KEY = "-----BEGIN FAKE KEY-----\nFAKE_WRONG_KEY_BODY_LINE_ONE_9999999999\n
 HOSTKEY_SSH_STUB = """#!/usr/bin/env bash
 set -eu
 cat > /dev/null
+@AGENT_LOOKUP@
 dest="${@: -2:1}"
 sha="${@: -1}"
 echo "$*" >> "$STUB_DIR/ssh.log"
@@ -5590,7 +5674,11 @@ for file in "$plan"/id "$plan"/id.* "$plan"/known_hosts "$plan"/jump_id "$plan"/
     echo "$(ls -ld "$file" | cut -c1-10) ${file##*/}" >> "$STUB_DIR/files.log"
   fi
 done
-offered=$(cat "$identity")
+if [ -n "${SSH_AUTH_SOCK:-}" ] && [ "${identity%.pub}" != "$identity" ]; then
+  offered=$(agent_key_for_pub "$identity") || { echo "ssh: Permission denied (publickey)." >&2; exit 255; }
+else
+  offered=$(cat "$identity")
+fi
 count_file="$STUB_DIR/$dest.count"
 n=$(( $(cat "$count_file" 2> /dev/null || echo 0) + 1 ))
 echo "$n" > "$count_file"
@@ -5609,6 +5697,9 @@ sed "s/@SHA@/$sha/g" "$base.out"
 sed "s/@SHA@/$sha/g" "$base.err" >&2
 exit "$(cat "$base.rc")"
 """
+
+
+HOSTKEY_SSH_STUB = HOSTKEY_SSH_STUB.replace("@AGENT_LOOKUP@", AGENT_LOOKUP)
 
 
 def keymap(entries: dict[str, str]) -> str:
@@ -6204,6 +6295,84 @@ class HostKeysParityTests(unittest.TestCase):
             self.assertNotRegex(text, r'--arg\w* \w+ "\$(HOST_KEYS|SSH_KEY|JUMP_KEY|JUMP2_KEY)"')
             self.assertNotRegex(text, r'jq [^\n]*"\$HOST_KEYS"')
             self.assertNotRegex(text, r'echo "?\$HOST_KEYS')
+
+
+def stand_in_public_line(key: str) -> str:
+    """The public line the agent stand-in prints for a key: the same derivation as ssh-add's."""
+    return "ssh-stub-ed25519 " + key.encode().hex()
+
+
+class AgentStandInTests(unittest.TestCase):
+    """The stand-ins for ssh-agent, ssh-add and ssh: a key is named by its public line, and an ssh call names its key by a .pub file."""
+
+    FIRST = "FIRST-STAND-IN-KEY-0123456789"
+    SECOND = "SECOND-STAND-IN-KEY-0123456789"
+    THIRD = "THIRD-STAND-IN-KEY-0123456789"
+    HOST = "host.example"
+
+    def sandbox(self) -> Sandbox:
+        sandbox = Sandbox(self)
+        sandbox.stub("ssh-agent", SSH_AGENT_STUB)
+        sandbox.stub("ssh-add", SSH_ADD_STUB)
+        return sandbox
+
+    def run_with_agent(self, sandbox: Sandbox, body: str) -> Result:
+        script = 'eval "$(ssh-agent -s)"\n' + body
+        env = {"PATH": f"{sandbox.bin}{os.pathsep}{os.environ['PATH']}", "STUB_DIR": str(sandbox.stubs)}
+        return sandbox.run_script(script, env, sandbox.dir)
+
+    def test_ssh_add_loads_two_keys_and_lists_both_by_public_line(self) -> None:
+        sandbox = self.sandbox()
+        result = self.run_with_agent(
+            sandbox,
+            f"printf '%s\\n' '{self.FIRST}' | ssh-add -\nprintf '%s\\n' '{self.SECOND}' | ssh-add -\nssh-add -L\n",
+        )
+        self.assertEqual(result.code, 0, result.log)
+        self.assertEqual(
+            sorted(result.proc.stdout.splitlines()),
+            sorted([stand_in_public_line(self.FIRST), stand_in_public_line(self.SECOND)]),
+        )
+
+    def test_a_public_file_selects_the_key_it_names_and_no_other(self) -> None:
+        sandbox = self.sandbox()
+        sandbox.host(self.HOST, 0, "")
+        (sandbox.stubs / "second.pub").write_text(stand_in_public_line(self.SECOND) + "\n")
+        result = self.run_with_agent(
+            sandbox,
+            f"printf '%s\\n' '{self.FIRST}' | ssh-add -\n"
+            f"printf '%s\\n' '{self.SECOND}' | ssh-add -\n"
+            f'ssh -T -i "$STUB_DIR/second.pub" -- {self.HOST} sha\n',
+        )
+        self.assertEqual(result.code, 0, result.log)
+        self.assertEqual((sandbox.stubs / f"{self.HOST}.offered").read_text(), self.SECOND + "\n")
+
+    def test_a_public_file_the_agent_does_not_hold_is_an_authentication_failure(self) -> None:
+        sandbox = self.sandbox()
+        sandbox.host(self.HOST, 0, "")
+        (sandbox.stubs / "third.pub").write_text(stand_in_public_line(self.THIRD) + "\n")
+        result = self.run_with_agent(
+            sandbox,
+            f"printf '%s\\n' '{self.FIRST}' | ssh-add -\n"
+            f'ssh -T -i "$STUB_DIR/third.pub" -- {self.HOST} sha\n',
+        )
+        self.assertEqual(result.code, 255, result.log)
+        self.assertIn("Permission denied (publickey)", result.log)
+        self.assertFalse((sandbox.stubs / f"{self.HOST}.offered").exists())
+
+    def test_ssh_add_lists_no_identities_on_an_empty_agent(self) -> None:
+        sandbox = self.sandbox()
+        result = self.run_with_agent(sandbox, "ssh-add -L\n")
+        self.assertEqual(result.code, 1, result.log)
+        self.assertIn("no identities", result.log)
+
+    def test_ssh_agent_kill_clears_the_loaded_keys(self) -> None:
+        sandbox = self.sandbox()
+        result = self.run_with_agent(
+            sandbox,
+            f"printf '%s\\n' '{self.FIRST}' | ssh-add -\neval \"$(ssh-agent -k)\"\nssh-add -L\n",
+        )
+        self.assertNotEqual(result.code, 0, result.log)
+        self.assertFalse((sandbox.stubs / "agent").exists())
 
 
 def readers_of(secret: str) -> list[tuple[str, str, str]]:
