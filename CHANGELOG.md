@@ -1,5 +1,17 @@
 # Changelog
 
+## v2.2.0
+
+### Minor
+
+- The plan-has-changes action now reads a plan whose goal carries an `id` (a non-empty string) or an `additionalSecretOutputs` (a list of non-empty strings) as clean, instead of answering "Plan not understood"; any other shape of either still answers not understood, and the call and its inputs are unchanged.
+
+### Patch
+
+- The check action and the apply workflow now load their SSH keys into a job-scoped agent instead of writing them to the runner's disk; the call and its inputs are unchanged.
+- The lint tools CI and pre-commit install are bumped: pre-commit 4.7.0, ruff 0.17.7 and the node eslint 10.17.0. No call changes.
+- The output scan of the check action and the apply workflow reads the key lines from a pipe, so no key file is written to the runner; the SSH agent stop step acts only while its socket exists.
+
 ## v2.1.1
 
 ### Patch
