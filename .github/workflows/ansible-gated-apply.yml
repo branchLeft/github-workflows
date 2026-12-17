@@ -1638,6 +1638,12 @@ jobs:
             if [ -n "$SSH_KEY" ]; then
               printf '%s\n' "$SSH_KEY" | awk 'length($0) >= 16 && $0 !~ /^-----/'
             fi
+            if [ -n "$JUMP_KEY" ]; then
+              printf '%s\n' "$JUMP_KEY" | awk 'length($0) >= 16 && $0 !~ /^-----/'
+            fi
+            if [ -n "$JUMP2_KEY" ]; then
+              printf '%s\n' "$JUMP2_KEY" | awk 'length($0) >= 16 && $0 !~ /^-----/'
+            fi
             if [ -n "$HOST_KEYS" ]; then
               jq -n -r '($ENV.HOST_KEYS | fromjson) | .[] | gsub("\r"; "") | split("\n")[]' | awk 'length($0) >= 16 && $0 !~ /^-----/'
             fi

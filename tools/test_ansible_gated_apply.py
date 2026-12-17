@@ -1099,7 +1099,9 @@ class StructureTests(unittest.TestCase):
                 "SSH_KEY": "${{ inputs.check-key }}",
                 "HOST_KEYS": "${{ inputs.host-check-keys }}",
                 "JUMP_HOST": "${{ inputs.jump-host }}",
+                "JUMP_KEY": "${{ inputs.jump-key }}",
                 "JUMP2_HOST": "${{ inputs.jump2-host }}",
+                "JUMP2_KEY": "${{ inputs.jump2-key }}",
                 "PREVIOUS_TASK_RECORD": "${{ inputs.previous-task-record }}",
                 "GH_TOKEN": "${{ github.token }}",
                 "REPO": "${{ github.repository }}",
@@ -2032,7 +2034,9 @@ def report_env(**changes: str) -> dict[str, str]:
         "SSH_KEY": "FAKE_PRIVATE_KEY_BODY_LINE_ONE_0123456789",
         "HOST_KEYS": "",
         "JUMP_HOST": "",
+        "JUMP_KEY": "",
         "JUMP2_HOST": "",
+        "JUMP2_KEY": "",
         "PREVIOUS_TASK_RECORD": "",
         "GH_TOKEN": "fake-" "token-for-the-stub",
         "REPO": "org/repo",
@@ -6464,6 +6468,23 @@ class AgentKeysTests(unittest.TestCase):
                 self.assertEqual(logged(sandbox, "leaks.log"), [])
                 self.assertEqual(files_with_a_private_key_line(sandbox.temp), [])
                 self.assertFalse((sandbox.stubs / "agent").exists(), "the agent was stopped, so its keys are gone")
+
+    def test_a_jump_key_body_line_in_the_output_is_flagged_on_both_sides(self) -> None:
+        # A jump key is scanned like the target key: a failed playbook that prints one of its body lines
+        # is flagged by the apply step, and a diff that quotes one is withheld by the report step.
+        jump_line = key_lines(PEM_JUMP)[0]
+        sandbox = self.sandbox("apply")
+        sandbox.host(HOST_ONE, 30, PLAYBOOK_FAILED, FAILED_TASK_ERROR + jump_line + "\n")
+        result = self.run_step(sandbox, "apply")
+        self.assertIn("playbook-failed", result.log, result.log)
+        self.assertIn("scan-hits=ci-key-material", result.log, result.log)
+        self.assertNotIn(jump_line, unmasked(result.log))
+        sandbox = self.sandbox("check")
+        sandbox.host(HOST_TWO, 11, WOULD_CHANGE, f"--- before\n+++ after\n+{jump_line}\n")
+        self.assertEqual(self.run_step(sandbox, "check").code, 0)
+        reported = sandbox.run(action_step("report"), report_env(SSH_KEY=PEM_CHECK, HOST_KEYS=self.HOST_KEYS, JUMP_KEY=PEM_JUMP, JUMP2_KEY=PEM_JUMP2))
+        self.assertIn("scan-hits=ci-key-material", reported.log, reported.log)
+        self.assertNotIn(jump_line, unmasked(reported.log) + reported.summary)
 
     def test_each_target_and_each_hop_is_offered_exactly_its_own_key(self) -> None:
         for status in ("check", "apply"):
