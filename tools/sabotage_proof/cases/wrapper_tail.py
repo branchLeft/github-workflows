@@ -10,7 +10,7 @@ NAMED_BLOCK_TESTS = Suite("NamedTaskPrints")
 OTHER_TASKS = Suite("OtherTasksNeverPrint")
 CLEAN = Suite("CleanLines")
 CAP = Suite("Cap")
-SECRET_GATE = "test_a_secret_hit_anywhere_in_the_file_prints_no_wrapper_block"
+SCAN_GATE_TEST = "test_a_secret_hit_anywhere_in_the_file_prints_no_wrapper_block"
 
 CASES: list[Case] = [
     Case(
@@ -40,6 +40,6 @@ CASES: list[Case] = [
     Case(
         "wrapper tail: the secret scan no longer gates the block",
         [Edit(GATED_APPLY, 'if [ "$scan_hits" = none ] && [ -s "$errfile" ]; then', 'if [ -s "$errfile" ]; then')],
-        [APPLY(SECRET_GATE)],
+        [APPLY(SCAN_GATE_TEST)],
     ),
 ]
