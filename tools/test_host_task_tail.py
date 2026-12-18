@@ -71,14 +71,14 @@ class NamedTaskPrints(unittest.TestCase):
 class OtherTasksNeverPrint(unittest.TestCase):
     def test_another_tasks_block_with_a_secret_shaped_line_never_prints(self) -> None:
         log = fixture(
-            (f"{ROLE} : Read the environment file", ["ok: [h] => FAKE_SECRET=sk-live-0123456789abcdef"]),
+            (f"{ROLE} : Read the environment file", ["ok: [h] => msg: NOPRINT-MARKER-7731"]),
             (f"{ROLE} : {NAMED}", ["ok: [h] => msg: the wrapper's own line"]),
-            (f"{ROLE} : Write the secret file", ["changed: [h] => token=FAKE_SECRET_VALUE"]),
+            (f"{ROLE} : Write the secret file", ["changed: [h] => msg: NOPRINT-MARKER-7732"]),
         )
         code, out = run(log)
         self.assertEqual(code, 0)
         self.assertEqual(out, ["ok: [h] => msg: the wrapper's own line"])
-        self.assertFalse(any("FAKE_SECRET" in line for line in out))
+        self.assertFalse(any("NOPRINT" in line for line in out))
 
     def test_a_task_whose_name_only_contains_the_named_one_does_not_match(self) -> None:
         log = fixture((f"{ROLE} : {NAMED} and more", ["ok: [h] => msg: not this one"]))
