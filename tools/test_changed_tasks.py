@@ -140,8 +140,8 @@ class NameTests(unittest.TestCase):
         self.assertNotIn(HOSTNAME, "\n".join(out))
 
     def test_a_role_a_playbook_names_by_path_is_named_by_its_directory(self) -> None:
-        # Ansible keeps the path as written for a role given as "../roles/x" (playbooks/app1.yml does this),
-        # so the TASK header reads "../roles/host_baseline : Reload the unit".
+        # Ansible keeps the path as written for a role given as "../roles/x" (a playbook in a sibling directory
+        # does this), so the TASK header reads "../roles/host_baseline : Reload the unit".
         header = "../roles/host_baseline : Reload the unit"
         out = module.report(output((header, [CHANGED])), "host 3", source(host_baseline=MAIN_YML))
         self.assertEqual(
