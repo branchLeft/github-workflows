@@ -816,7 +816,7 @@
             },
             "id": "apply",
             "name": "Apply on each host, then run it again to prove nothing is left to change",
-            "run-sha256": "b357dd89b9c9f412aef746e3e56d242334cdf94547c4afa5883677d0b1a9b468"
+            "run-sha256": "587d77f96c379bc79baf708c57932d3c80781dfbd99cd181cb4c353944656809"
           },
           {
             "if": "always()",
@@ -1616,6 +1616,10 @@
             "run-sha256": "698dd685fc4261c68540fe0e48d1964fe189937ab0d97a8699a20bc705510359"
           },
           {
+            "name": "Run the tests of the script that prints a failed host's wrapper tail",
+            "run-sha256": "a4723fcb0ab3ec78a4a6e5fc4b92cd3631a9b563edcd31a31f9d3e5cbee5fa08"
+          },
+          {
             "name": "Run the tests of the script that keeps the failed tasks and flags a repeat",
             "run-sha256": "ce3f571e533f0ac6d9af63ada86476005261f39ef0aecda4989947bf811a1a83"
           }
@@ -1642,6 +1646,7 @@
           "tools/test_ansible_gated_step.py",
           "tools/test_host_output_scan.py",
           "tools/test_host_select.py",
+          "tools/test_host_task_tail.py",
           "tools/test_ssh_task_record.py",
           "tools/sabotage.py",
           "tools/sabotage_proof/**",
@@ -1670,6 +1675,7 @@
           "tools/test_ansible_gated_step.py",
           "tools/test_host_output_scan.py",
           "tools/test_host_select.py",
+          "tools/test_host_task_tail.py",
           "tools/test_ssh_task_record.py",
           "tools/sabotage.py",
           "tools/sabotage_proof/**",

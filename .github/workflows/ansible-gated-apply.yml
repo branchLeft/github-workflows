@@ -1615,6 +1615,7 @@ jobs:
           fanout="$RUNNER_TEMP/ansible-apply-fanout"
           mkdir "$fanout"
           fanout_script="$GITHUB_WORKSPACE/.gw/.github/actions/ssh-check-hosts/host_fanout.py"
+          tail_script="$GITHUB_WORKSPACE/.gw/.github/actions/ssh-check-hosts/host_task_tail.py"
           # The hosts are put in waves, on both paths, so a host that is a hop for others is applied only
           # after the hosts reached through it have ended: with continue-past-failed-apply the waves run
           # at once, without it they are applied one at a time in the same order (see the loop below).
@@ -2130,6 +2131,13 @@ jobs:
             host_why="${host_why#Host "$failed_number", }"
             [ -n "$host_why" ] || host_why="the apply stopped."
             printf 'Host %s: FAILED, %s\n' "$failed_number" "$host_why" >> "$GITHUB_STEP_SUMMARY"
+            # The control plane's rescue prints the deploy wrapper's last lines in one named task. The playbook output
+            # stays in this host's log, so only that task's block is read from it, at most 20 lines (host_task_tail.py).
+            echo "::group::The deploy wrapper's last lines, host $failed_number"
+            python3 "$tail_script" --log "$fanout/$(printf '%05d' "$failed_number").fanout.log" --max-lines 20 \
+              --task "Show the last lines the deploy wrapper printed, with anything secret-shaped withheld" \
+              || echo "The deploy wrapper's last lines could not be read from host $failed_number's log."
+            echo "::endgroup::"
           done
           if [ "$failed" -eq 0 ]; then
             echo "Applied commit $SHA on $applied host(s)."
