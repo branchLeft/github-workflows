@@ -1615,7 +1615,6 @@ jobs:
           fanout="$RUNNER_TEMP/ansible-apply-fanout"
           mkdir "$fanout"
           fanout_script="$GITHUB_WORKSPACE/.gw/.github/actions/ssh-check-hosts/host_fanout.py"
-          tail_script="$GITHUB_WORKSPACE/.gw/.github/actions/ssh-check-hosts/host_task_tail.py"
           # The hosts are put in waves, on both paths, so a host that is a hop for others is applied only
           # after the hosts reached through it have ended: with continue-past-failed-apply the waves run
           # at once, without it they are applied one at a time in the same order (see the loop below).
@@ -1624,7 +1623,7 @@ jobs:
           # environment; the log gets counts only.
           python3 "$fanout_script" waves --out "$fanout/waves.txt" || fail "The hosts could not be put in waves."
           # The agent stops and the public lines go on every way out of the step, a refusal included.
-          trap 'stop_agent; rm -f "$work/known_hosts" "$work"/*.pub "$work/jump_config" "$work/host.err" "$work"/host.err.*' EXIT
+          trap 'stop_agent; rm -f "$work/known_hosts" "$work"/*.pub "$work/jump_config" "$work/host.err" "$work"/host.err.* "$work"/host.tail.*' EXIT
           start_agent
           (umask 077 && printf '%s\n' "$KNOWN_HOSTS" > "$work/known_hosts")
           load_key id "$SSH_KEY"
@@ -1811,6 +1810,7 @@ jobs:
           }
 
           scan_script="$GITHUB_WORKSPACE/.gw/.github/actions/ssh-check-hosts/host_output_scan.py"
+          tail_script="$GITHUB_WORKSPACE/.gw/.github/actions/ssh-check-hosts/host_task_tail.py"
           task_script="$GITHUB_WORKSPACE/.gw/.github/actions/ssh-check-hosts/ssh_task_record.py"
           select_script="$GITHUB_WORKSPACE/.gw/.github/actions/ssh-check-hosts/host_select.py"
           # Only letters, digits, space and _ . / : ; , ( ) = - reach the log; any other
@@ -1932,6 +1932,14 @@ jobs:
                   detail=", task $(redact "$scan_task" "$JUMP2_HOST" "${JUMP2_HOST#*@}" "$JUMP_HOST" "${JUMP_HOST#*@}" "$dest" "${dest#*@}")"
                 fi
                 why="$why$(plain "$detail; playbook=$(redact "$playbook" "$JUMP2_HOST" "${JUMP2_HOST#*@}" "$JUMP_HOST" "${JUMP_HOST#*@}" "$dest" "${dest#*@}")")"
+                # The deploy wrapper's last lines, which the control plane's rescue prints in one named task. Read here,
+                # from the host's standard error, only when the secret scan above found nothing in the whole file; the
+                # block is cleaned by host_task_tail.py and kept for the failed-host summary below.
+                if [ "$scan_hits" = none ] && [ -s "$errfile" ]; then
+                  python3 "$tail_script" --log "$errfile" --max-lines 20 \
+                    --task "Show the last lines the deploy wrapper printed, with anything secret-shaped withheld" \
+                    > "$work/host.tail.$(printf '%05d' "$num")" 2> /dev/null || : > "$work/host.tail.$(printf '%05d' "$num")"
+                fi
                 : > "$errfile"
               fi
               why="$why."
@@ -2118,6 +2126,16 @@ jobs:
           if [ "$fanout_rc" -eq 0 ] && [ "$failed" -ne 0 ]; then
             fail "The report of the hosts named failed hosts but ended with exit 0."
           fi
+          # The deploy wrapper's last lines of each failed host, read by ask() when that host's playbook failed (at most 20
+          # lines each). Printed before any exit below, so a run that stops at its first failure shows them too.
+          for failed_number in $(jq -r '.failed[]' "$fanout/fanout.json"); do
+            tail_file="$work/host.tail.$(printf '%05d' "$failed_number")"
+            if [ -s "$tail_file" ]; then
+              echo "::group::The deploy wrapper's last lines, host $failed_number"
+              cat "$tail_file"
+              echo "::endgroup::"
+            fi
+          done
           if [ "$CONTINUE_PAST_FAILED_APPLY" != true ] && [ "$failed" -ne 0 ]; then
             if [ -n "$unhealthy_hosts" ]; then
               echo "::error::Host(s) $unhealthy_hosts ended applied and unhealthy, so the run is red and no later host is asked."
@@ -2131,13 +2149,6 @@ jobs:
             host_why="${host_why#Host "$failed_number", }"
             [ -n "$host_why" ] || host_why="the apply stopped."
             printf 'Host %s: FAILED, %s\n' "$failed_number" "$host_why" >> "$GITHUB_STEP_SUMMARY"
-            # The control plane's rescue prints the deploy wrapper's last lines in one named task. The playbook output
-            # stays in this host's log, so only that task's block is read from it, at most 20 lines (host_task_tail.py).
-            echo "::group::The deploy wrapper's last lines, host $failed_number"
-            python3 "$tail_script" --log "$fanout/$(printf '%05d' "$failed_number").fanout.log" --max-lines 20 \
-              --task "Show the last lines the deploy wrapper printed, with anything secret-shaped withheld" \
-              || echo "The deploy wrapper's last lines could not be read from host $failed_number's log."
-            echo "::endgroup::"
           done
           if [ "$failed" -eq 0 ]; then
             echo "Applied commit $SHA on $applied host(s)."

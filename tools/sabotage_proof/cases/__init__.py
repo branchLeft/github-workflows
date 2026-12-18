@@ -28,6 +28,7 @@ from . import (
     second_hop,
     shards_on_delivery,
     skip_failed_hosts,
+    wrapper_tail,
 )
 
 CASES: list[Case] = [
@@ -49,6 +50,7 @@ CASES: list[Case] = [
         scan,
         concurrency,
         skip_failed_hosts,
+        wrapper_tail,
         continue_apply,
         host_keys,
         agent_keys,
