@@ -139,6 +139,23 @@ class NameTests(unittest.TestCase):
         self.assertEqual(rows(out), ["host 3: changed task: unnamed task in a role not found in the source; results=1"])
         self.assertNotIn(HOSTNAME, "\n".join(out))
 
+    def test_a_role_a_playbook_names_by_path_is_named_by_its_directory(self) -> None:
+        # Ansible keeps the path as written for a role given as "../roles/x" (playbooks/app1.yml does this),
+        # so the TASK header reads "../roles/host_baseline : Reload the unit".
+        header = "../roles/host_baseline : Reload the unit"
+        out = module.report(output((header, [CHANGED])), "host 3", source(host_baseline=MAIN_YML))
+        self.assertEqual(
+            out,
+            [
+                "host 3: changed tasks: 1 task(s) with 1 changed result(s)",
+                "host 3: changed task: role=host_baseline; task=[Reload the unit]; source=ansible/roles/host_baseline/tasks/main.yml:12; results=1",
+            ],
+        )
+
+    def test_a_path_role_the_source_does_not_hold_is_still_not_named(self) -> None:
+        out = module.report(output(("../roles/missing_role : Reload the unit", [CHANGED])), "host 3", source(host_baseline=MAIN_YML))
+        self.assertEqual(rows(out), ["host 3: changed task: unnamed task in a role not found in the source; results=1"])
+
     def test_a_task_that_belongs_to_no_role_is_unnamed_and_its_name_is_not_printed(self) -> None:
         out = module.report(output((f"Refuse a run for {HOSTNAME}", [CHANGED])), "host 3", source(host_baseline=MAIN_YML))
         self.assertEqual(rows(out), ["host 3: changed task: unnamed task outside any role; results=1"])
