@@ -50,8 +50,8 @@ CASES: list[Case] = [
         [
             Edit(
                 GATED_APPLY,
-                '"$work/host.err" "$work"/host.err.*\' EXIT',
-                '\' EXIT',
+                '"$work/host.err" "$work"/host.err.* "$work"/host.tail.*\' EXIT',
+                '"$work"/host.tail.*\' EXIT',
             ),
         ],
         [APPLY("test_the_raw_output_is_never_printed_uploaded_or_kept")],
