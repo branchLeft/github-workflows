@@ -216,6 +216,7 @@ SSH_STUB = SSH_STUB.replace("@AGENT_LOOKUP@", AGENT_LOOKUP)
 
 TIMEOUT_STUB = """#!/usr/bin/env bash
 echo "$1" >> "$STUB_DIR/timeout.log"
+echo "$1 ${@: -2:1}" >> "$STUB_DIR/timeout-hosts.log"
 shift
 exec "$@"
 """
@@ -380,6 +381,18 @@ class Sandbox(SandboxBase):
         """The limit given to each call of `timeout`, in order."""
         path = self.stubs / "timeout.log"
         return path.read_text().splitlines() if path.exists() else []
+
+    def timeouts_by_host(self) -> list[tuple[str, str]]:
+        """The (destination, limit) of each call of `timeout`, in the order the calls were made.
+
+        The hosts are asked at once, so compare these as a set, not as a sequence.
+        """
+        path = self.stubs / "timeout-hosts.log"
+        pairs = []
+        for line in path.read_text().splitlines() if path.exists() else []:
+            limit, dest = line.split(" ", 1)
+            pairs.append((dest, limit))
+        return pairs
 
     def clock(self, *times: int) -> None:
         """Make `date +%s` answer these times, one per call."""
@@ -2658,7 +2671,11 @@ class PlanTests(unittest.TestCase):
         values = check_env(HOSTS="".join(f"{h}\n" for h in hosts), TOTAL_TIMEOUT_MINUTES="2")
         checked = sandbox.run(action_step("check"), values)
         self.assertEqual(checked.code, 0, checked.log)
-        self.assertEqual(sandbox.timeouts(), ["120s", "60s"])
+        # The hosts are asked at once, so the calls are compared per host, not in the order they were made.
+        self.assertEqual(
+            sorted(sandbox.timeouts_by_host()),
+            sorted([(HOST_ONE, "120s"), (HOST_TWO, "60s")]),
+        )
         self.assertEqual([call.split(" ")[-2] for call in sandbox.ssh_log()], hosts[:2])
         self.assertEqual(sandbox.calls("deploy@host-three"), 0)
         result = sandbox.run(action_step("report"), report_env(FAIL_ON_CHANGES="true"))
