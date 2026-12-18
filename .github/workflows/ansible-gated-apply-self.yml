@@ -29,6 +29,7 @@ on:
       - tools/test_ansible_gated_step.py
       - tools/test_host_output_scan.py
       - tools/test_host_select.py
+      - tools/test_host_task_tail.py
       - tools/test_ssh_task_record.py
       - tools/sabotage.py
       - tools/sabotage_proof/**
@@ -53,6 +54,7 @@ on:
       - tools/test_ansible_gated_step.py
       - tools/test_host_output_scan.py
       - tools/test_host_select.py
+      - tools/test_host_task_tail.py
       - tools/test_ssh_task_record.py
       - tools/sabotage.py
       - tools/sabotage_proof/**
@@ -97,6 +99,9 @@ jobs:
 
       - name: Run the tests of the script that chooses which hosts an apply covers
         run: python3 -m unittest discover -s tools -p 'test_host_select.py' -v
+
+      - name: Run the tests of the script that prints a failed host's wrapper tail
+        run: python3 -m unittest discover -s tools -p 'test_host_task_tail.py' -v
 
       - name: Run the tests of the script that keeps the failed tasks and flags a repeat
         run: python3 -m unittest discover -s tools -p 'test_ssh_task_record.py' -v

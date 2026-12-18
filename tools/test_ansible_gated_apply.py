@@ -3226,6 +3226,20 @@ FAILED_TASK_ERROR = (
     'fatal: [host-one]: FAILED! => {"msg": "output-that-must-not-reach-the-log"}\n'
 )
 PLAYBOOK_FAILED = summary_line("failed", 30, "apply", "@SHA@", "-", "playbook-failed")
+WRAPPER_TASK = "../roles/control_plane : Show the last lines the deploy wrapper printed, with anything secret-shaped withheld"
+WRAPPER_ERROR = (
+    "PLAY [all]\n"
+    "TASK [Gather the facts] ****\n"
+    "ok: [host-one]\n"
+    f"TASK [{WRAPPER_TASK}] ****\n"
+    "ok: [host-one] => \n"
+    "    msg:\n"
+    "    - wrapper line one\n"
+    "    - \x1b[31mwrapper line two\x1b[0m\n"
+    " ::add-mask::abc\n"
+    "TASK [Install the package] ****\n"
+    'fatal: [host-one]: FAILED! => {"msg": "output-that-must-not-reach-the-log"}\n'
+)
 
 
 class AppliedHostsOutputTests(unittest.TestCase):
@@ -3366,6 +3380,30 @@ class ApplyTests(unittest.TestCase):
         self.assertNotIn("Gather the facts", result.log + result.summary)
         self.assertNotIn("output-that-must-not-reach-the-log", result.log + result.summary)
         self.assertNotIn("fatal", result.log + result.summary)
+
+    def test_a_failed_host_prints_the_named_wrapper_block_from_its_standard_error(self) -> None:
+        sandbox = Sandbox(self)
+        sandbox.host(HOST_ONE, 30, PLAYBOOK_FAILED.replace("host.yml", "stub.yml"), WRAPPER_ERROR)
+        result = self.apply(sandbox, HOSTS=f"{HOST_ONE}\n")
+        self.assertNotEqual(result.code, 0, result.log)
+        self.assertIn("::group::The deploy wrapper's last lines, host 1\n", result.log)
+        self.assertIn("- wrapper line one\n", result.log)
+        self.assertIn("- wrapper line two\n", result.log)
+        self.assertIn("?::add-mask::abc\n", result.log)
+        self.assertNotIn("\x1b", result.log)
+        self.assertNotIn("output-that-must-not-reach-the-log", result.log + result.summary)
+        self.assertNotIn("Gather the facts", result.log + result.summary)
+
+    def test_a_secret_hit_anywhere_in_the_file_prints_no_wrapper_block(self) -> None:
+        sandbox = Sandbox(self)
+        banner = "TASK [" + WRAPPER_TASK + "] " + "*" * 20 + "\n"
+        spoof = "TASK [Read the file] ****\n" + banner + "password=hunter2hunter2\n"
+        sandbox.host(HOST_ONE, 30, PLAYBOOK_FAILED, WRAPPER_ERROR + spoof)
+        result = self.apply(sandbox, HOSTS=f"{HOST_ONE}\n")
+        self.assertIn("scan-hits=credential-assignment", result.log)
+        self.assertNotIn("::group::The deploy wrapper's last lines", result.log)
+        self.assertNotIn("wrapper line one", result.log)
+        self.assertNotIn("hunter2", result.log + result.summary)
 
     def test_the_second_run_that_fails_names_its_task_too(self) -> None:
         sandbox = Sandbox(self)
@@ -5076,9 +5114,9 @@ class ApplyJumpTests(unittest.TestCase):
         apply_text = find_step_named("apply", "Apply on each host")["run"]
 
         def normal(text: str) -> str:
-            # The apply step's trap also removes the file the host's error output goes to; the
-            # action's plan step has no such file in its trap.
-            text = text.replace(' "$work/host.err" "$work"/host.err.*', "")
+            # The apply step's trap also removes the files the host's error output and its wrapper tail go to;
+            # the action's plan step has no such files in its trap.
+            text = text.replace(' "$work/host.err" "$work"/host.err.* "$work"/host.tail.*', "")
             return text.replace("$plan_dir", "$DIR").replace("$work", "$DIR")
 
         def stanza(text: str) -> list[str]:
