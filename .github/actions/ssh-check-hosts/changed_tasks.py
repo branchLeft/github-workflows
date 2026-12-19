@@ -197,12 +197,18 @@ def changed_tasks(lines: list[str]) -> tuple[list[Changed], int]:
     return [Changed(header, counts[header]) for header in order], total
 
 
+def role_directory(role: str) -> str:
+    """The role's directory name. Ansible keeps a role given by path as written ("../roles/x"), so its last part is the name."""
+    return role.rsplit("/", 1)[-1]
+
+
 def describe(header: str, results: int, roles: frozenset[str], read: Callable[[str], list[SourceTask]]) -> str:
     """The row for one changed task. It holds the role and the source's own text, never the header's."""
     tail = f"results={results}"
     role, separator, rendered = header.partition(HEADER_SEPARATOR)
     if not separator:
         return f"changed task: unnamed task outside any role; {tail}"
+    role = role_directory(role)
     if role not in roles:
         return f"changed task: unnamed task in a role not found in the source; {tail}"
     unnamed = f"changed task: unnamed task in role {role}; {tail}"
