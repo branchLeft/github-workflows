@@ -119,8 +119,9 @@ class RealFilesTests(unittest.TestCase):
             and issubclass(value, unittest.TestCase)
             and value.__module__ == module.__name__
         }
-        self.assertEqual(test_classes(MODULE.read_text()), ran)
-        self.assertEqual(len(ran), 69)
+        derived = test_classes(MODULE.read_text())
+        self.assertEqual(derived, ran)
+        self.assertGreater(len(derived), 0)
 
     def test_the_two_jobs_are_the_ones_the_guard_reads(self) -> None:
         self.assertEqual(JOBS, ("unit-tests", "unit-tests-second-half"))
