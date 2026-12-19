@@ -109,12 +109,12 @@ on:
         default: 30
       runs-on:
         description: >-
-          The runner label for the job, one label such as ubuntu-24.04 or
-          self-hosted. The default is the GitHub-hosted ubuntu-24.04, so a caller
-          that passes nothing runs as before.
+          Runner labels for the job, as a JSON array string, for example
+          ["self-hosted", "branchleft-workspace"]. The default is the GitHub-hosted
+          ubuntu-24.04, so a caller that passes nothing runs as before.
         type: string
         required: false
-        default: 'ubuntu-24.04'
+        default: '["ubuntu-24.04"]'
     secrets:
       ledger_token:
         description: >-
@@ -129,7 +129,7 @@ permissions: {}
 jobs:
   ledger:
     name: Read the default branches against the route
-    runs-on: ${{ inputs.runs-on }}
+    runs-on: ${{ fromJSON(inputs.runs-on) }}
     timeout-minutes: ${{ inputs.timeout-minutes }}
     concurrency:
       group: ledger-${{ github.repository }}

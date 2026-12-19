@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Checks the runner seam of the reusable ledger workflow: the job's runner comes from the
-# caller's runs-on input, defaulting to ubuntu-24.04, so a caller that passes nothing runs as before.
+# caller's runs-on input (a JSON array string), defaulting to ["ubuntu-24.04"], so a caller that passes nothing runs as before.
 # Text checks on exact lines: this repo's CI has no YAML parser. Usage: tools/ledger-workflow.test.sh
 
 set -uo pipefail
@@ -27,12 +27,12 @@ assert_line() {
 # The runs-on input block runs from its key to the next input key or the secrets
 # key, so its description may span lines. The default and type must sit inside it.
 input_block=$(awk '/^      runs-on:$/{on=1; print; next} on && /^      [a-z-]+:$|^    secrets:$/{exit} on{print}' "$WF")
-if printf '%s\n' "$input_block" | grep -qxF -e "        default: 'ubuntu-24.04'"; then
+if printf '%s\n' "$input_block" | grep -qxF -e "        default: '[\"ubuntu-24.04\"]'"; then
   PASS=$((PASS + 1))
-  echo "ok   runs-on input defaults to ubuntu-24.04"
+  echo "ok   runs-on input defaults to [\"ubuntu-24.04\"]"
 else
   FAIL=$((FAIL + 1))
-  echo "FAIL runs-on input defaults to ubuntu-24.04: default line missing from its input block"
+  echo "FAIL runs-on input defaults to [\"ubuntu-24.04\"]: default line missing from its input block"
 fi
 
 if printf '%s\n' "$input_block" | grep -qxF -e '        type: string'; then
@@ -43,7 +43,7 @@ else
   echo "FAIL runs-on input is a string: type line missing from its input block"
 fi
 
-assert_line "job takes its runner from the input" '    runs-on: ${{ inputs.runs-on }}'
+assert_line "job takes its runner from the input" '    runs-on: ${{ fromJSON(inputs.runs-on) }}'
 
 # Exactly one job-level runs-on, so a second hardcoded one cannot sit beside it.
 job_runs_on=$(grep -c -e '^    runs-on:' "$WF")
