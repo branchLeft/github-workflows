@@ -1,5 +1,12 @@
 # Changelog
 
+## v2.2.1
+
+### Patch
+
+- A failed host's log now prints the lines of the 'Show the last lines the deploy wrapper printed' task (at most 20, in a group), so a failed apply shows why it failed.
+- The output scan of the check action and the apply workflow now also masks and scans the body lines of the jump keys, as it already did for the target key, so a failed playbook or a diff that quotes a jump key line is flagged.
+
 ## v2.2.0
 
 ### Minor
