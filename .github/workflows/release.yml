@@ -9,12 +9,12 @@ name: release
 # main and has no reviewer, so a pull request's code never holds the key and
 # the run needs no approval. The owner creates the App and the environment.
 #
-# Merging it does not tag, and the release pull request is an owner merge: a
-# release tags, and agents hold no release tag. That is mechanical, not a
-# convention: /CHANGELOG.md is owned in CODEOWNERS, and only a release pull
-# request changes it (a change PR adds a fragment instead), so the release
-# pull request needs the owner's review. The signed tag is cut by hand
-# (.release/README.md), because the org tag ruleset requires a signature.
+# Merging it is an owner merge: a release is the owner's call, since only a
+# release pull request changes /CHANGELOG.md (CODEOWNERS). Once it merges, the
+# tag-release job cuts its vX.Y.Z tag on the merge commit (tools/release_tag.py)
+# through the same App. The tag is unsigned, so the org tag ruleset refuses it
+# until the App is a bypass actor there; the hand tag in .release/README.md is
+# the fallback only.
 
 on:
   push:
@@ -93,9 +93,10 @@ jobs:
         run: |
           set -euo pipefail
           {
-            echo "Opened by the release workflow from the pending fragments on main. Merging it does not tag."
+            echo "Opened by the release workflow from the pending fragments on main."
             echo
-            echo "After merging, tag the merge commit, signed and annotated:"
+            echo "Merging it cuts the $VERSION tag on the merge commit through the tag-release job."
+            echo "Fallback only, if that job is refused: tag the merge commit by hand, signed and annotated:"
             echo
             echo '```bash'
             echo "git tag -s $VERSION -m \"$VERSION\" <merge commit>"
@@ -109,3 +110,50 @@ jobs:
           else
             gh pr create --base main --head "$RELEASE_BRANCH" --title "Release $VERSION" --body-file "$RUNNER_TEMP/body.md"
           fi
+
+  tag-release:
+    name: Cut the tag of a merged release pull request
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: release-pr
+    # Reads only. The App token below is minted only for a release commit.
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # The tags and the commit's changelog are read from history.
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Work out the release this commit is
+        id: plan
+        env:
+          REPOSITORY: ${{ github.repository }}
+          SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          version=$(python3 tools/release_tag.py --plan --repo "$REPOSITORY" --sha "$SHA")
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+      - name: Mint the App token
+        id: app
+        if: steps.plan.outputs.version != ''
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          app-id: ${{ vars.RELEASE_APP_ID }}
+          private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+          permission-contents: write
+
+      - name: Cut the tag through the API
+        if: steps.plan.outputs.version != ''
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          REPOSITORY: ${{ github.repository }}
+          SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          # The tag object is unsigned; the org tag ruleset requires a signature,
+          # so this step is refused until the App is a bypass actor there.
+          python3 tools/release_tag.py --cut --repo "$REPOSITORY" --sha "$SHA"

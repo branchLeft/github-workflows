@@ -18,7 +18,13 @@ Callers should reference an exact tag (`@v1.0.6`), not `@main` — `main` is
 the dev branch here and can change without warning. Tags are immutable
 org-wide (a ruleset blocks moving or deleting them), so there's no
 moving-`@v1`-forward convention — every change, including fixes, ships as a
-new patch/minor tag:
+new patch/minor tag. Tags are cut by CI, never by hand: merging the release
+pull request (see `.release/README.md`) runs the `tag-release` job in
+`release.yml`, which tags the merge commit `vX.Y.Z` through the
+`branchleft-release` App (`tools/release_tag.py`).
+
+The hand tag is the fallback only, for when that job is refused. It is signed,
+because the tag ruleset requires signatures, so `-s` rather than `-a`:
 
 ```bash
 read -r VERSION  # the new tag, for example v1.0.3
@@ -27,8 +33,6 @@ read -r COMMIT   # the commit the tag goes on
 git tag -s "$VERSION" -m "$VERSION: $CHANGE" "$COMMIT"
 git push origin "$VERSION"
 ```
-
-The tag ruleset requires signatures, so `-s` rather than `-a`.
 
 Bumping every caller means a one-line PR per repo (`@v1.0.5` → `@v1.0.6` in
 each caller workflow) rather than a single silent update — more PR noise, but
