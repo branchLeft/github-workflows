@@ -85,8 +85,31 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Run the tests of the workflow's steps
-        run: python3 -m unittest discover -s tools -p 'test_ansible_gated_apply.py' -v
+      - name: Check that the two halves name every test class of the apply module exactly once
+        run: python3 tools/check_step_test_split.py
+
+      - name: Run the first half of the tests of the workflow's steps
+        run: >-
+          cd tools && python3 -m unittest -v
+          test_ansible_gated_apply.AgentKeysTests test_ansible_gated_apply.AgentStandInTests
+          test_ansible_gated_apply.AppliedHostsOutputTests test_ansible_gated_apply.ApplyGuardTests
+          test_ansible_gated_apply.ApplyHostKeyTests test_ansible_gated_apply.ApplyJump2Tests
+          test_ansible_gated_apply.ApplyJumpTests test_ansible_gated_apply.ApplyTests
+          test_ansible_gated_apply.ApplyTriggerEventTests test_ansible_gated_apply.ChangedTaskLogTests
+          test_ansible_gated_apply.ConcurrencyTests test_ansible_gated_apply.ConfirmMergeGroupTests
+          test_ansible_gated_apply.DeliveryDoesNotStarveTests test_ansible_gated_apply.DependabotTests
+          test_ansible_gated_apply.DiscoverTests test_ansible_gated_apply.DriftGuardTests
+          test_ansible_gated_apply.DriftReportTests test_ansible_gated_apply.GateTests
+          test_ansible_gated_apply.HopWaveTests test_ansible_gated_apply.HostKeySecretScopeTests
+          test_ansible_gated_apply.HostKeyValidateTests test_ansible_gated_apply.HostKeysParityTests
+          test_ansible_gated_apply.HostsAtOnceTests test_ansible_gated_apply.InstallStepTests
+          test_ansible_gated_apply.Jump2ApplyGuardTests test_ansible_gated_apply.Jump2ParityTests
+          test_ansible_gated_apply.LintFailFixtureTests test_ansible_gated_apply.LintStepTests
+          test_ansible_gated_apply.LockTests test_ansible_gated_apply.LookResultsTests
+          test_ansible_gated_apply.OnlyHostsApplyGuardTests test_ansible_gated_apply.OnlyHostsInputTests
+          test_ansible_gated_apply.OnlyHostsPlanTests test_ansible_gated_apply.OnlyHostsValidateTests
+          test_ansible_gated_apply.PerHostKeyTests test_ansible_gated_apply.PinTests
+          test_ansible_gated_apply.PlanEnvironmentInputTests test_ansible_gated_apply.SshOptionTests
 
       - name: Run the tests of the script that reports what each host's job did
         run: python3 -m unittest discover -s tools -p 'test_host_fanout.py' -v
@@ -105,6 +128,43 @@ jobs:
 
       - name: Run the tests of the script that keeps the failed tasks and flags a repeat
         run: python3 -m unittest discover -s tools -p 'test_ssh_task_record.py' -v
+
+      - name: Run the tests of the step-test split guard
+        run: python3 -m unittest discover -s tools -p 'test_check_step_test_split.py' -v
+
+  # The second half of the tests of the workflow's steps, in its own job so the
+  # two halves run side by side. The classes of test_ansible_gated_apply.py are
+  # listed across unit-tests and this job: a class added to that file must be
+  # added to one of the two lists.
+  unit-tests-second-half:
+    name: Workflow step tests, second half
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Run the second half of the tests of the workflow's steps
+        run: >-
+          cd tools && python3 -m unittest -v
+          test_ansible_gated_apply.PlanGuardTests test_ansible_gated_apply.PlanTests
+          test_ansible_gated_apply.PrepareTests test_ansible_gated_apply.PushApplyGuardTests
+          test_ansible_gated_apply.PushApplyTests test_ansible_gated_apply.PushMainTipTests
+          test_ansible_gated_apply.PushOffTests test_ansible_gated_apply.PushParityTests
+          test_ansible_gated_apply.PushPlanTests test_ansible_gated_apply.PushReleaseTagTests
+          test_ansible_gated_apply.PushValidateTests test_ansible_gated_apply.RepeatFlagPlanTests
+          test_ansible_gated_apply.RepeatFlagWiringTests test_ansible_gated_apply.ReportLogTests
+          test_ansible_gated_apply.RerunDecisionTests test_ansible_gated_apply.RoleTestEntryPointTests
+          test_ansible_gated_apply.RunWorkflowStepsTests test_ansible_gated_apply.SandboxStandInTests
+          test_ansible_gated_apply.ScheduledRunShardsTests test_ansible_gated_apply.SettledHostsTests
+          test_ansible_gated_apply.ShardDiscoveryTests test_ansible_gated_apply.SkipRerunDeclarationTests
+          test_ansible_gated_apply.SkippedHostNoteTests test_ansible_gated_apply.SshJump2Tests
+          test_ansible_gated_apply.SshJumpProofFixtureTests test_ansible_gated_apply.SshJumpProofLineTests
+          test_ansible_gated_apply.SshJumpProofLogTests test_ansible_gated_apply.SshJumpTests
+          test_ansible_gated_apply.StructureTests test_ansible_gated_apply.TriggerEventTests
+          test_ansible_gated_apply.ValidateHostsTests
 
   # The proof that those tests guard what they claim to: each control is broken
   # in a copy of the repository and the test that guards it must go red, after
