@@ -34,13 +34,13 @@ The gate counts only a fragment the pull request adds. Editing one that is alrea
 
 `tools/release_next.py` reads the latest `v*` tag and the pending fragments. The highest bump wins, and a pending set that is all `none` releases nothing. `--version` prints the next tag, `--notes` its changelog entry, and `--apply` writes the entry to `CHANGELOG.md` and deletes the consumed fragments.
 
-The release workflow runs `--apply` on a branch and opens a release pull request. Merging it does not tag. The tag is signed and annotated by hand, because the org tag ruleset requires a signature:
+The release workflow runs `--apply` on a branch and opens a release pull request. Merging it cuts the tag: the `tag-release` job runs `tools/release_tag.py`, which tags the merge commit whose subject is `Release vX.Y.Z` when its `CHANGELOG.md` has the heading and the tag does not exist yet. The tag goes through the `branchleft-release` App, so it is not written by hand.
+
+The API tag is unsigned, and the org tag ruleset requires a signature. Until the App is a bypass actor on that ruleset, the `tag-release` job is refused and the tag is missing. The fallback is then the hand tag, signed and annotated, on the merge commit:
 
 ```bash
 git tag -s v1.5.0 -m "v1.5.0: <summary>" <merge commit>
 git push origin v1.5.0
 ```
-
-The release pull request comes from the owner-merge stack, so it is not there until that part has landed.
 
 The workflow opens the release pull request with a token from the `branchleft-release` GitHub App, so CI runs on it, and its commit and pull request carry the login `branchleft-release[bot]`. The App's id is the variable `RELEASE_APP_ID` and its key is the secret `RELEASE_APP_PRIVATE_KEY`, both in the `release-pr` environment. That environment is limited to `main` and has no reviewer. The owner creates the App and the environment and places the key.
