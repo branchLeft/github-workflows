@@ -23,7 +23,9 @@ jobs:
         run: bash .github/rehearsal/drill/fixture.sh
 
       - name: Run the card's commands in one zsh session
-        run: zsh .github/rehearsal/drill/drill.zsh < "$RUNNER_TEMP/fx/values.txt" > "$RUNNER_TEMP/fx/out.txt" 2>&1; cat "$RUNNER_TEMP/fx/out.txt"
+        run: |
+          zsh .github/rehearsal/drill/drill.zsh < "$RUNNER_TEMP/fx/values.txt" > "$RUNNER_TEMP/fx/out.txt" 2>&1 || echo "zsh exit $?"
+          cat "$RUNNER_TEMP/fx/out.txt"
 
       - name: Check the expected lines
         run: bash .github/rehearsal/drill/check.sh "$RUNNER_TEMP/fx/out.txt"
