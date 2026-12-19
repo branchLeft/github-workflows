@@ -1596,8 +1596,8 @@
             }
           },
           {
-            "name": "Run the tests of the workflow's steps",
-            "run-sha256": "adcb33f6d78ee31ebb9c140491129a4b3b73aaf9efad2e7227202f6b9571eac6"
+            "name": "Run the first half of the tests of the workflow's steps",
+            "run-sha256": "d2a7d617493e199e5abbc1a9f48756fec6ded97109c4b3a1555201260df3145f"
           },
           {
             "name": "Run the tests of the script that reports what each host's job did",
@@ -1622,6 +1622,24 @@
           {
             "name": "Run the tests of the script that keeps the failed tasks and flags a repeat",
             "run-sha256": "ce3f571e533f0ac6d9af63ada86476005261f39ef0aecda4989947bf811a1a83"
+          }
+        ],
+        "timeout-minutes": 10
+      },
+      "unit-tests-second-half": {
+        "name": "Workflow step tests, second half",
+        "runs-on": "ubuntu-latest",
+        "steps": [
+          {
+            "name": "Checkout",
+            "uses": "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+            "with": {
+              "persist-credentials": false
+            }
+          },
+          {
+            "name": "Run the second half of the tests of the workflow's steps",
+            "run-sha256": "e1127a625045bb5431fe1984020fbe573c1b36e3bb4840c223c6cc9341cc04aa"
           }
         ],
         "timeout-minutes": 10
