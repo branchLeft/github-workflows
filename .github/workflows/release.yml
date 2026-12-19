@@ -12,9 +12,10 @@ name: release
 # Merging it is an owner merge: a release is the owner's call, since only a
 # release pull request changes /CHANGELOG.md (CODEOWNERS). Once it merges, the
 # tag-release job cuts its vX.Y.Z tag on the merge commit (tools/release_tag.py)
-# through the same App. The tag is unsigned, so the org tag ruleset refuses it
-# until the App is a bypass actor there; the hand tag in .release/README.md is
-# the fallback only.
+# through the same App. The tag is unsigned, and the org tag ruleset accepts the
+# App's write (v2.3.0 was cut this way). The reusable workflows that pin to a tag
+# accept an unsigned one only when it is that version's release merge on main
+# (ledger.yml). The hand tag in .release/README.md is the fallback only.
 
 on:
   push:
@@ -160,6 +161,6 @@ jobs:
           REPOSITORY: ${{ github.repository }}
         run: |
           set -euo pipefail
-          # The tag object is unsigned; the org tag ruleset requires a signature,
-          # so this step is refused until the App is a bypass actor there.
+          # The tag object is unsigned. The org tag ruleset accepts the App's write,
+          # as it did for v2.3.0, so this step needs no bypass actor.
           python3 tools/release_tag.py --cut --repo "$REPOSITORY"

@@ -28,5 +28,8 @@ jobs:
       - name: Run the ledger unit tests
         run: python3 tools/test_ledger.py
 
+      - name: Check the pin step of the ledger and drift workflows accepts only a release merge
+        run: python3 tools/test_release_pin.py
+
       - name: Prove each guard goes red when broken, and the intact tool is green
         run: python3 tools/test_ledger_sabotage.py

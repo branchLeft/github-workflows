@@ -200,7 +200,7 @@ jobs:
 
 - A called workflow cannot hold more permission than its caller grants, so the caller grants the six read scopes above. `actions: read` is also what the job uses to find the commit it was called at, so it refuses to run without it.
 - A schedule runs on the default branch only, and GitHub turns a schedule off after a long stretch with no activity in a public repository. A red or missing nightly run is the signal either way.
-- A pin by tag must be a signed annotated tag, as for the other reusable workflows here.
+- A pin by tag must be a signed annotated tag, or the unsigned tag the release App cuts for a release. The unsigned one is accepted only when its commit is verified by GitHub, is on main, and is the release merge of that version (its subject is `Release vX.Y.Z` and its `CHANGELOG.md` has the `## vX.Y.Z` heading). The tagger's name is not read, since anyone can type it. `tools/test_release_pin.py` proves each refusal.
 - The job reads through the API only and checks nothing of the caller out.
 
 ### A private repository, and other repositories

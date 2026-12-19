@@ -316,8 +316,35 @@ jobs:
             IFS=$'\t' read -r object_type peeled verified <<< "$fields"
             [ "$object_type" = commit ] || fail "The run record names the tag object $pinned, which points at an object of type $object_type, not a commit. Refusing to fall back to the default branch."
             [[ "$peeled" =~ $sha_re ]] || fail "The tag object $pinned points at a commit whose id is not 40 lowercase hex digits (found $peeled). Refusing to fall back to the default branch."
-            [ "$verified" = true ] || fail "The tag object $pinned is not a verified tag (verified: $verified). Refusing to fall back to the default branch."
-            commit="$peeled"
+            if [ "$verified" = true ]; then
+              commit="$peeled"
+            else
+              # An unsigned tag is accepted only as the release the App cut: the run record
+              # names exactly one release tag for it, its commit is verified by GitHub, is on
+              # main, and is the release merge for that version. The tagger name is not read:
+              # anyone can type it.
+              version_re='^v[0-9]+\.[0-9]+\.[0-9]+$'
+              subject_re='^Release (v[0-9]+\.[0-9]+\.[0-9]+)( \(#[0-9]+\))?$'
+              tag_version="${tag_ref#refs/tags/}"
+              [ "$(printf '%s\n' "$tag_ref" | grep -c .)" -eq 1 ] && [[ "$tag_ref" == refs/tags/* ]] && [[ "$tag_version" =~ $version_re ]] \
+                || fail "The tag object $pinned is not verified, and the run record does not name exactly one release tag for it. Refusing to fall back to the default branch."
+              commit_json=$(gh api "repos/$shared/commits/$peeled" 2> "$err_file") \
+                || fail "The commit $peeled of the tag object $pinned could not be read (answered: $(first_line)). Refusing to fall back to the default branch."
+              commit_fields=$(printf '%s' "$commit_json" | jq -r '[(.commit.verification.verified | if . == true then "true" else "false" end), ((.commit.message // "") | split("\n") | .[0])] | @tsv') \
+                || fail "The commit $peeled of the tag object $pinned answered no commit. Refusing to fall back to the default branch."
+              IFS=$'\t' read -r commit_verified subject <<< "$commit_fields"
+              [ "$commit_verified" = true ] || fail "The commit $peeled of the unverified tag $tag_version is not verified by GitHub. Refusing to fall back to the default branch."
+              on_main=$(gh api "repos/$shared/compare/main...$peeled" --jq .status 2> "$err_file") \
+                || fail "The comparison of $peeled with main could not be read (answered: $(first_line)). Refusing to fall back to the default branch."
+              [ "$on_main" = behind ] || [ "$on_main" = identical ] || fail "The commit $peeled of the unverified tag $tag_version is not on main. Refusing to fall back to the default branch."
+              [[ "$subject" =~ $subject_re ]] && [ "${BASH_REMATCH[1]}" = "$tag_version" ] \
+                || fail "The commit $peeled of the unverified tag $tag_version is not the release merge of $tag_version. Refusing to fall back to the default branch."
+              changelog=$(gh api -H "Accept: application/vnd.github.raw+json" "repos/$shared/contents/CHANGELOG.md?ref=$peeled" 2> "$err_file") \
+                || fail "The CHANGELOG.md of $peeled could not be read (answered: $(first_line)). Refusing to fall back to the default branch."
+              printf '%s\n' "$changelog" | grep -qxF "## $tag_version" \
+                || fail "The CHANGELOG.md of $peeled has no $tag_version entry. Refusing to fall back to the default branch."
+              commit="$peeled"
+            fi
           elif grep -qxF 'gh: Not Found (HTTP 404)' "$err_file"; then
             tag_name=$(printf '%s\n' "$tag_ref" | head -n 1 | cut -c1-80)
             [ -z "$tag_ref" ] || fail "The run record names $pinned for the tag $tag_name, and that id is no tag object, so the tag is lightweight and carries no signature. Refusing to fall back to the default branch."
