@@ -1,5 +1,15 @@
 # Changelog
 
+## v2.3.0
+
+### Minor
+
+- The ledger workflow takes a `runs-on` input, a JSON array string of runner labels, defaulting to `["ubuntu-24.04"]`, so a caller can run the job on its own runner; a caller that passes nothing sees no change.
+
+### Patch
+
+- The changed-task log names a role that a playbook gives by path (../roles/x) by its directory, not as not found in the source.
+
 ## v2.2.1
 
 ### Patch
