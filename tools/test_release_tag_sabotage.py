@@ -25,8 +25,9 @@ class Case:
 
 CASES = [
     Case("subject not anchored", "fullmatch(subject.strip())", "search(subject.strip())"),
-    Case("no changelog heading check", "or not has_heading(changelog, version)", "or False"),
-    Case("already-tagged not skipped", "    if version in tags:\n        return None", "    if False:\n        return None"),
+    Case("no changelog heading check", "        if has_heading(changelog_at(sha), version):", "        if True:"),
+    Case("walk does not stop at a tagged release", "            break", "            continue"),
+    Case("pending not oldest first", "return list(reversed(found))", "return found"),
     Case("tag ref path wrong", '"ref": f"refs/tags/{version}"', '"ref": f"refs/heads/{version}"'),
 ]
 

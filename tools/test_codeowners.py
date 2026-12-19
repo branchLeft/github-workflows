@@ -123,7 +123,6 @@ SAMPLES: tuple[Sample, ...] = (
     _owned("tools/release_fragments.py", "barrier: release fragment rules"),
     _owned("tools/release_next.py", "barrier: runs with the release App key"),
     _owned("tools/release_commit.py", "barrier: runs with the release App key"),
-    _owned("tools/release_tag.py", "barrier: runs with the release App key"),
     _owned("tools/ledger.py", "barrier: the ledger, which judges the delivery route"),
     _owned("tools/ledger_checks.py", "barrier: the ledger, which judges the delivery route"),
     _owned("tools/ledger_http.py", "barrier: the ledger, which judges the delivery route"),

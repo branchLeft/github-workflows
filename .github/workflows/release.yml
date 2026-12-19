@@ -116,7 +116,13 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     environment: release-pr
-    # Reads only. The App token below is minted only for a release commit.
+    # Each push gets its own group, so no later run cancels this one. A later
+    # run still cuts a missed tag: the plan step walks main's history
+    # (tools/release_tag.py), not only the commit that fired this run.
+    concurrency:
+      group: release-tag-${{ github.sha }}
+      cancel-in-progress: false
+    # Reads only. The App token below is minted only when a tag is pending.
     permissions:
       contents: read
     steps:
@@ -127,19 +133,20 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
-      - name: Work out the release this commit is
+      - name: Work out whether a release tag is pending
         id: plan
         env:
           REPOSITORY: ${{ github.repository }}
-          SHA: ${{ github.sha }}
         run: |
           set -euo pipefail
-          version=$(python3 tools/release_tag.py --plan --repo "$REPOSITORY" --sha "$SHA")
-          echo "version=$version" >> "$GITHUB_OUTPUT"
+          pending=$(python3 tools/release_tag.py --plan --repo "$REPOSITORY")
+          if [ -n "$pending" ]; then
+            echo "pending=true" >> "$GITHUB_OUTPUT"
+          fi
 
       - name: Mint the App token
         id: app
-        if: steps.plan.outputs.version != ''
+        if: steps.plan.outputs.pending == 'true'
         uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
         with:
           app-id: ${{ vars.RELEASE_APP_ID }}
@@ -147,13 +154,12 @@ jobs:
           permission-contents: write
 
       - name: Cut the tag through the API
-        if: steps.plan.outputs.version != ''
+        if: steps.plan.outputs.pending == 'true'
         env:
           GH_TOKEN: ${{ steps.app.outputs.token }}
           REPOSITORY: ${{ github.repository }}
-          SHA: ${{ github.sha }}
         run: |
           set -euo pipefail
           # The tag object is unsigned; the org tag ruleset requires a signature,
           # so this step is refused until the App is a bypass actor there.
-          python3 tools/release_tag.py --cut --repo "$REPOSITORY" --sha "$SHA"
+          python3 tools/release_tag.py --cut --repo "$REPOSITORY"

@@ -1,18 +1,25 @@
 #!/usr/bin/env python3
-"""Cut the `vX.Y.Z` tag on the commit that merged a release pull request.
+"""Cut the `vX.Y.Z` tags of merged release pull requests that have none yet.
 
-Usage: release_tag.py --plan --repo ORG/REPO --sha SHA [--root DIR]
-       release_tag.py --cut --repo ORG/REPO --sha SHA [--root DIR]
+Usage: release_tag.py --plan --repo ORG/REPO [--root DIR]
+       release_tag.py --cut --repo ORG/REPO [--root DIR]
 
---plan prints the version the commit releases, or nothing. A commit releases a
-version when its subject is `Release vX.Y.Z` (the release pull request's title,
-with or without a squash merge's `(#N)`), CHANGELOG.md at that commit has the
-`## vX.Y.Z` heading, and no such tag exists yet.
+The decision is read from history, not from the run that fired it. Walking
+first-parent history from HEAD (main, as checked out), a release commit is one
+whose subject is `Release vX.Y.Z` (the release pull request's title, with or
+without a squash merge's `(#N)`) and whose CHANGELOG.md has the `## vX.Y.Z`
+heading. The walk stops at the newest release whose tag exists. Every release
+commit newer than that, with no tag, is pending. So a run whose own merge was
+superseded, or whose push was cancelled, still cuts the missed tag when a later
+run walks past it.
 
---cut does the same check, then writes an annotated tag object and the ref
-through the GitHub API, with the token in GH_TOKEN (the branchleft-release App).
-The API tag is unsigned; the org tag ruleset requires a signature, so the App
-must be a bypass actor on that ruleset, or the write is refused and the run fails.
+--plan prints one pending `vX.Y.Z SHA` line per pending release, oldest first,
+and nothing when none is pending.
+
+--cut cuts each pending tag: an annotated tag object and then the ref, through
+the GitHub API with the token in GH_TOKEN (the branchleft-release App). The API
+tag is unsigned; the org tag ruleset requires a signature, so the App must be a
+bypass actor on that ruleset, or the write is refused and the run fails.
 Stdlib only, plus git and gh on PATH.
 """
 
@@ -31,8 +38,11 @@ from release_fragments import parse_tag
 SUBJECT = re.compile(r"Release (v\d+\.\d+\.\d+)(?: \(#\d+\))?")
 REPO = re.compile(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+")
 SHA = re.compile(r"[0-9a-f]{40}")
+HISTORY_LIMIT = 200
 
 Api = Callable[[str, str, dict[str, object]], dict[str, object]]
+Commit = tuple[str, str]
+Pending = tuple[str, str]
 
 
 def version_in_subject(subject: str) -> str | None:
@@ -49,14 +59,23 @@ def has_heading(changelog: str, version: str) -> bool:
     return any(line.strip() == f"## {version}" for line in changelog.splitlines())
 
 
-def plan(subject: str, changelog: str, tags: list[str]) -> str | None:
-    """The version this commit releases, or None: not a release, no entry, or already tagged."""
-    version = version_in_subject(subject)
-    if version is None or not has_heading(changelog, version):
-        return None
-    if version in tags:
-        return None
-    return version
+def pending_releases(commits: list[Commit], changelog_at: Callable[[str], str], tags: list[str]) -> list[Pending]:
+    """Untagged release commits newer than the newest tagged release, as (version, sha), oldest first.
+
+    `commits` is first-parent history, newest first, as (sha, subject). The walk
+    stops at the first release whose tag exists, so older untagged history is
+    never cut.
+    """
+    found: list[Pending] = []
+    for sha, subject in commits:
+        version = version_in_subject(subject)
+        if version is None:
+            continue
+        if version in tags:
+            break
+        if has_heading(changelog_at(sha), version):
+            found.append((version, sha))
+    return list(reversed(found))
 
 
 def cut(repo: str, sha: str, version: str, api: Api) -> None:
@@ -72,14 +91,22 @@ def git(root: Path, *args: str) -> str:
     return subprocess.run(["git", *args], cwd=root, check=True, capture_output=True, text=True).stdout
 
 
-def read_commit(root: Path, sha: str) -> tuple[str, str]:
-    """The subject of `sha` and its CHANGELOG.md; the changelog is empty when the commit has none."""
-    subject = git(root, "log", "-1", "--format=%s", sha).strip()
+def first_parent_history(root: Path) -> list[Commit]:
+    """Up to HISTORY_LIMIT first-parent commits of HEAD as (sha, subject), newest first."""
+    out = git(root, "log", "--first-parent", f"-n{HISTORY_LIMIT}", "--format=%H%x1f%s", "HEAD")
+    commits: list[Commit] = []
+    for line in out.splitlines():
+        sha, _, subject = line.partition("\x1f")
+        commits.append((sha, subject))
+    return commits
+
+
+def changelog_at(root: Path, sha: str) -> str:
+    """CHANGELOG.md as of `sha`; empty when the commit has none."""
     try:
-        changelog = git(root, "show", f"{sha}:CHANGELOG.md")
+        return git(root, "show", f"{sha}:CHANGELOG.md")
     except subprocess.CalledProcessError:
-        changelog = ""
-    return subject, changelog
+        return ""
 
 
 def local_tags(root: Path) -> list[str]:
@@ -107,23 +134,24 @@ def main(argv: list[str] | None = None) -> int:
     mode.add_argument("--plan", action="store_true")
     mode.add_argument("--cut", action="store_true")
     parser.add_argument("--repo", required=True, help="ORG/REPO")
-    parser.add_argument("--sha", required=True, help="the full commit id of the merge commit")
     parser.add_argument("--root", type=Path, default=Path(__file__).resolve().parent.parent)
     args = parser.parse_args(argv)
     if REPO.fullmatch(args.repo) is None:
         parser.error("--repo must be ORG/REPO")
-    if SHA.fullmatch(args.sha) is None:
-        parser.error("--sha must be a full commit id")
-    subject, changelog = read_commit(args.root, args.sha)
-    version = plan(subject, changelog, local_tags(args.root))
-    if version is None:
-        print("release_tag: no release to tag at this commit", file=sys.stderr)
+    pending = pending_releases(
+        first_parent_history(args.root),
+        lambda sha: changelog_at(args.root, sha),
+        local_tags(args.root),
+    )
+    if not pending:
+        print("release_tag: no release tag is pending", file=sys.stderr)
         return 0
-    if args.plan:
-        print(version)
-        return 0
-    cut(args.repo, args.sha, version, gh_api)
-    print(version)
+    for version, sha in pending:
+        if args.plan:
+            print(f"{version} {sha}")
+        else:
+            cut(args.repo, sha, version, gh_api)
+            print(version)
     return 0
 
 
