@@ -1,6 +1,6 @@
 # DO NOT MERGE: rehearsal for a Desk card, Refs branchLeft/workspace#1867.
-# Runs the three owner commands of the portal restore drill card on a hosted runner.
-# systemctl, journalctl and sudo are stand-ins on PATH: nothing reaches ops1 or any real host.
+# Runs every command of the card's drill steps, in one zsh session, on a hosted runner.
+# Stand-ins: the ssh hop to ops1, the copy 1 bucket, systemctl, journalctl. Nothing reaches a real host.
 name: rehearse-desk-ops1-drill
 
 on:
@@ -12,28 +12,16 @@ permissions:
 jobs:
   rehearse:
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
-      - name: "Stand-ins for the ops1 systemd unit and the sudo prefix"
-        run: |
-          set -euo pipefail
-          mkdir -p "$RUNNER_TEMP/stubs"
-          printf '%s\n' '#!/bin/bash' 'exit 0' > "$RUNNER_TEMP/stubs/systemctl"
-          printf '%s\n' '#!/bin/bash' 'echo "Jun 01 00:00:00 ops1 backup[1]: shipped control-plane state, sha256 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"' > "$RUNNER_TEMP/stubs/journalctl"
-          printf '%s\n' '#!/bin/bash' 'exec "$@"' > "$RUNNER_TEMP/stubs/sudo"
-          chmod +x "$RUNNER_TEMP/stubs/"*
-          echo "$RUNNER_TEMP/stubs" >> "$GITHUB_PATH"
+      - name: Stand-in world (fixture bucket, identity, PostgreSQL 17 dumps, stubs)
+        run: bash .github/rehearsal/drill/fixture.sh
 
-      - name: "Command 3 (ops1 backup start, stand-ins)"
-        shell: bash
-        run: |
-          whoami && sudo systemctl start branchleft-control-plane-backup.service && sudo journalctl -u branchleft-control-plane-backup.service --no-pager | grep -E 'shipped|failed' | tail -n 3
+      - name: Run the card's commands in one zsh session
+        run: zsh .github/rehearsal/drill/drill.zsh < "$RUNNER_TEMP/fx/values.txt" > "$RUNNER_TEMP/fx/out.txt" 2>&1; cat "$RUNNER_TEMP/fx/out.txt"
 
-      - name: Command 4 (Docker server check)
-        shell: bash
-        run: |
-          whoami && docker info --format '{{.ServerVersion}}'
+      - name: Check the expected lines
+        run: bash .github/rehearsal/drill/check.sh "$RUNNER_TEMP/fx/out.txt"
 
-      - name: "Command 5 (drill containers left behind, expect nothing printed)"
-        shell: bash
-        run: |
-          whoami && docker ps -a --filter name=pwb-restore-drill --format '{{.Names}}'
+      - name: Nothing left behind
+        run: test -z "$(docker ps -aq --filter name=pwb-restore-drill)" && echo "no container left"
