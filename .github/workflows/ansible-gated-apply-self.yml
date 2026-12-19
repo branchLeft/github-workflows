@@ -35,6 +35,7 @@ on:
       - tools/sabotage_proof/**
       - tools/check_step_test_split.py
       - tools/test_check_step_test_split.py
+      - tools/ansible_gated_harness.py
       - tools/run_workflow_steps.py
       - tools/ssh_jump_proof.py
       - tools/ansible-gated-apply.structure.json
@@ -62,6 +63,7 @@ on:
       - tools/sabotage_proof/**
       - tools/check_step_test_split.py
       - tools/test_check_step_test_split.py
+      - tools/ansible_gated_harness.py
       - tools/run_workflow_steps.py
       - tools/ssh_jump_proof.py
       - tools/ansible-gated-apply.structure.json
