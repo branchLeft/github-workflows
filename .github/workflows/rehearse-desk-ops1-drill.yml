@@ -13,7 +13,7 @@ jobs:
   rehearse:
     runs-on: ubuntu-latest
     steps:
-      - name: Stand-ins for the ops1 systemd unit and the sudo prefix
+      - name: "Stand-ins for the ops1 systemd unit and the sudo prefix"
         run: |
           set -euo pipefail
           mkdir -p "$RUNNER_TEMP/stubs"
@@ -23,7 +23,7 @@ jobs:
           chmod +x "$RUNNER_TEMP/stubs/"*
           echo "$RUNNER_TEMP/stubs" >> "$GITHUB_PATH"
 
-      - name: Command 3 (ops1 backup start, stand-ins)
+      - name: "Command 3 (ops1 backup start, stand-ins)"
         shell: bash
         run: |
           whoami && sudo systemctl start branchleft-control-plane-backup.service && sudo journalctl -u branchleft-control-plane-backup.service --no-pager | grep -E 'shipped|failed' | tail -n 3
@@ -33,7 +33,7 @@ jobs:
         run: |
           whoami && docker info --format '{{.ServerVersion}}'
 
-      - name: Command 5 (drill containers left behind: expect nothing printed)
+      - name: "Command 5 (drill containers left behind, expect nothing printed)"
         shell: bash
         run: |
           whoami && docker ps -a --filter name=pwb-restore-drill --format '{{.Names}}'
