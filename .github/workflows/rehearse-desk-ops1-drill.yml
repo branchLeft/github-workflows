@@ -14,6 +14,11 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
+      - name: Check out the rehearsal files
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
       - name: Stand-in world (fixture bucket, identity, PostgreSQL 17 dumps, stubs)
         run: bash .github/rehearsal/drill/fixture.sh
 
