@@ -1,0 +1,53 @@
+name: DO NOT MERGE macOS Homebrew chown rehearsal
+
+# Throwaway rehearsal of one ownership change on a one-use GitHub-hosted macOS VM:
+# sudo chown -hR administrator:admin /opt/homebrew, then whether that account can use
+# Homebrew, whether a non-admin account can only run the tools, and whether the change
+# is undone exactly. It runs only for the pull request from its own branch, reads no
+# secret, and uses only invented account names and a random throwaway password made at
+# run time. The pull request that carries it is never merged and is closed when the
+# rehearsal is done.
+
+on:
+  pull_request:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  rehearse:
+    if: ${{ github.head_ref == 'agent/hb-chown-rehearsal' }}
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Step 1, record owner, group and mode of the Homebrew folders
+        run: python3 tools/macos_homebrew_chown_rehearsal.py snapshot
+
+      - name: Step 2, create the administrator and staff-agent accounts
+        if: ${{ success() }}
+        run: python3 tools/macos_homebrew_chown_rehearsal.py accounts
+
+      - name: Step 3, the chown itself, timed
+        if: ${{ success() }}
+        run: python3 tools/macos_homebrew_chown_rehearsal.py chown
+
+      - name: Step 4, brew as the new owner, and one small install
+        if: ${{ success() }}
+        run: python3 tools/macos_homebrew_chown_rehearsal.py brew-as-new-owner
+
+      - name: Step 5, a non-admin account runs the tools and cannot write
+        if: ${{ success() }}
+        run: python3 tools/macos_homebrew_chown_rehearsal.py non-admin-runs-tool
+
+      - name: Step 6, undo the chown, timed, and check the folders match the snapshot
+        if: ${{ always() }}
+        run: python3 tools/macos_homebrew_chown_rehearsal.py undo
