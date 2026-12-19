@@ -1596,6 +1596,10 @@
             }
           },
           {
+            "name": "Check that the two halves name every test class of the apply module exactly once",
+            "run-sha256": "0601828ac474908a8822b7afdff1cd3c7fc53497b3f0ab0a10c1357bcf782297"
+          },
+          {
             "name": "Run the first half of the tests of the workflow's steps",
             "run-sha256": "d2a7d617493e199e5abbc1a9f48756fec6ded97109c4b3a1555201260df3145f"
           },
@@ -1622,6 +1626,10 @@
           {
             "name": "Run the tests of the script that keeps the failed tasks and flags a repeat",
             "run-sha256": "ce3f571e533f0ac6d9af63ada86476005261f39ef0aecda4989947bf811a1a83"
+          },
+          {
+            "name": "Run the tests of the step-test split guard",
+            "run-sha256": "850a486d2013a53841f5a574079ce840adc14e0a948edd927050d92aa2c03dfa"
           }
         ],
         "timeout-minutes": 10

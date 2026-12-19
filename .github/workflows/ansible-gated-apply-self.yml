@@ -85,6 +85,9 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Check that the two halves name every test class of the apply module exactly once
+        run: python3 tools/check_step_test_split.py
+
       - name: Run the first half of the tests of the workflow's steps
         run: >-
           cd tools && python3 -m unittest -v
@@ -125,6 +128,9 @@ jobs:
 
       - name: Run the tests of the script that keeps the failed tasks and flags a repeat
         run: python3 -m unittest discover -s tools -p 'test_ssh_task_record.py' -v
+
+      - name: Run the tests of the step-test split guard
+        run: python3 -m unittest discover -s tools -p 'test_check_step_test_split.py' -v
 
   # The second half of the tests of the workflow's steps, in its own job so the
   # two halves run side by side. The classes of test_ansible_gated_apply.py are
