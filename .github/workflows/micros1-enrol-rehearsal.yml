@@ -1,0 +1,111 @@
+name: DO NOT MERGE micros1 enrolment card rehearsal
+
+# Throwaway rehearsal of the host-side commands of the micros1 enrolment card (workspace#1781),
+# on a GitHub-hosted runner, in a Debian 13 (trixie) container: the base OS micros1 runs. The
+# container is a stand-in for the host, not micros1. Each card command runs through a local shell
+# (RSSH and ESSH below) in place of ssh, so the same command text runs; ESSH maps edge1's
+# authorized_keys path to a throwaway file. Only throwaway keys are generated here, in the run,
+# and only their fingerprints are printed. No secret is read and no real host is reached.
+# NOT rehearsed: the jump hosts, ssh trust, the shared-infra clone and its checks, the Ansible
+# bootstrap (card steps 1 to 5, including the real and second bootstrap run and the stat of the
+# pull-trigger files), and the sshd -T line of card step 6. The pull-trigger program is absent
+# from the container, so no sudo run of it is attempted.
+# The pull request that carries it is never merged and is closed when the rehearsal is done.
+
+on:
+  pull_request:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  rehearse:
+    if: ${{ github.head_ref == 'agent/1781-micros1-enrol-rehearsal' }}
+    runs-on: ubuntu-latest
+    container:
+      image: debian:trixie
+    timeout-minutes: 30
+    steps:
+      - name: Stand-in host check (Debian 13, as micros1)
+        shell: bash
+        run: |
+          set -e
+          . /etc/os-release
+          echo "$PRETTY_NAME"
+          test "$VERSION_CODENAME" = trixie
+          apt-get update -qq
+          DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends sudo openssh-client >/dev/null
+          command -v visudo runuser getent useradd usermod sha256sum
+          echo "stand-in ok"
+
+      - name: Throwaway edge1 stand-in and ssh-shaped helpers
+        shell: bash
+        run: |
+          set -e
+          R=/rehearsal
+          mkdir -p "$R/edge1" && chmod 700 "$R"
+          ssh-keygen -q -t ed25519 -N '' -C rehearsal-a -f "$R/key-a"
+          ssh-keygen -q -t ed25519 -N '' -C rehearsal-b -f "$R/key-b"
+          {
+            printf '%s\n' 'command="/usr/local/sbin/pull-trigger --mode check",no-pty,no-port-forwarding,no-agent-forwarding,no-X11-forwarding '"$(cat "$R/key-a.pub")"
+            printf '%s\n' 'command="/usr/local/sbin/pull-trigger --mode apply",no-pty,no-port-forwarding,no-agent-forwarding,no-X11-forwarding '"$(cat "$R/key-b.pub")"
+          } > "$R/edge1/authorized_keys"
+          wc -l "$R/edge1/authorized_keys"
+          ssh-keygen -lf "$R/key-a.pub" | cut -c1-40
+          # Card helpers: ESSH runs a command "on edge1" (the stand-in path); RSSH runs it on micros1 (this container).
+          cat > "$R/helpers.sh" <<'EOF'
+          ESSH() { printf '%s' "$1" | sed 's#/home/ansible-ci/.ssh/authorized_keys#/rehearsal/edge1/authorized_keys#g' | bash; }
+          RSSH() { bash -c "$1"; }
+          EOF
+          echo "helpers written"
+
+      - name: Card step 6 (ansible-ci account and sudo rule), host-side commands
+        shell: bash
+        run: |
+          set -e
+          . /rehearsal/helpers.sh
+          RSSH 'getent passwd ansible-ci || echo "no ansible-ci account"; test -e /etc/sudoers.d/ansible-ci && echo "ansible-ci sudoers file EXISTS" || echo "no ansible-ci sudoers file"'
+          RSSH 'useradd --system --user-group --create-home --shell /bin/sh --comment "CI pull route, forced command only" ansible-ci && usermod --password "*" ansible-ci && chmod 0700 /home/ansible-ci && getent passwd ansible-ci && ls -ld /home/ansible-ci'
+          printf '%s\n' 'Defaults!/usr/local/sbin/pull-trigger env_keep += "SSH_ORIGINAL_COMMAND"' 'ansible-ci ALL=(root) NOPASSWD: /usr/local/sbin/pull-trigger --mode apply, /usr/local/sbin/pull-trigger --mode check' | RSSH 'umask 077; cat > /root/ansible-ci.sudoers.new && visudo -csf /root/ansible-ci.sudoers.new && cat /root/ansible-ci.sudoers.new'
+          RSSH 'visudo -csf /root/ansible-ci.sudoers.new && install -m 0440 -o root -g root /root/ansible-ci.sudoers.new /etc/sudoers.d/.ansible-ci.new && mv /etc/sudoers.d/.ansible-ci.new /etc/sudoers.d/ansible-ci && rm /root/ansible-ci.sudoers.new && visudo -c && ls -l /etc/sudoers.d/ansible-ci'
+          RSSH 'sudo -l -U ansible-ci; runuser -u ansible-ci -- sudo -n /usr/bin/id; echo "exit=$?"' || true
+
+      - name: Card step 7 (forced-command key lines), host-side commands
+        shell: bash
+        run: |
+          set -e
+          . /rehearsal/helpers.sh
+          ESSH 'wc -l /home/ansible-ci/.ssh/authorized_keys; sha256sum /home/ansible-ci/.ssh/authorized_keys'
+          ESSH 'cat /home/ansible-ci/.ssh/authorized_keys' | RSSH 'umask 077; install -d -m 0700 -o ansible-ci -g ansible-ci /home/ansible-ci/.ssh && cat > /home/ansible-ci/.ssh/authorized_keys && chown ansible-ci:ansible-ci /home/ansible-ci/.ssh/authorized_keys && chmod 0600 /home/ansible-ci/.ssh/authorized_keys'
+          RSSH 'ls -ld /home/ansible-ci/.ssh /home/ansible-ci/.ssh/authorized_keys; wc -l /home/ansible-ci/.ssh/authorized_keys; sha256sum /home/ansible-ci/.ssh/authorized_keys'
+
+      - name: Good-looks-like checks for steps 6 and 7 (asserts, no output of key material)
+        shell: bash
+        run: |
+          set -e
+          # Step 6: account exists; sudoers file is root root 0440; it parses; sudo lists only the two pull-trigger lines.
+          getent passwd ansible-ci >/dev/null && echo "account: ok"
+          test "$(stat -c '%U %G %a' /etc/sudoers.d/ansible-ci)" = 'root root 440' && echo "sudoers mode: ok"
+          visudo -c -f /etc/sudoers.d/ansible-ci
+          SL=$(sudo -l -U ansible-ci)
+          echo "$SL" | grep -F '/usr/local/sbin/pull-trigger --mode apply' >/dev/null
+          echo "$SL" | grep -F '/usr/local/sbin/pull-trigger --mode check' >/dev/null
+          echo "sudo -l lists the two pull-trigger lines: ok"
+          set +e
+          RUN=$(runuser -u ansible-ci -- sudo -n /usr/bin/id 2>&1); RC=$?
+          set -e
+          echo "non-listed command exit=$RC"
+          test "$RC" -ne 0
+          echo "$RUN" | grep -q 'uid=0' && { echo "WIDER THAN WRITTEN"; exit 1; } || echo "refused: ok"
+          # Step 7: edge1 stand-in and micros1 copy match; modes and owners as the card says.
+          test "$(wc -l < /home/ansible-ci/.ssh/authorized_keys)" = 2 && echo "two lines: ok"
+          cmp /rehearsal/edge1/authorized_keys /home/ansible-ci/.ssh/authorized_keys && echo "content identical: ok"
+          test "$(sha256sum < /rehearsal/edge1/authorized_keys)" = "$(sha256sum < /home/ansible-ci/.ssh/authorized_keys)" && echo "sha256 equal: ok"
+          test "$(stat -c '%U %G %a' /home/ansible-ci/.ssh)" = 'ansible-ci ansible-ci 700' && echo ".ssh mode: ok"
+          test "$(stat -c '%U %G %a' /home/ansible-ci/.ssh/authorized_keys)" = 'ansible-ci ansible-ci 600' && echo "authorized_keys mode: ok"
+          grep -c '^command="/usr/local/sbin/pull-trigger --mode ' /home/ansible-ci/.ssh/authorized_keys
+          echo "REHEARSAL PASSED"
