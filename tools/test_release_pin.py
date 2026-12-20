@@ -7,6 +7,9 @@ The step "Resolve the commit this workflow was called at" is read out of each wo
 text, and run under bash with a stub `gh` that answers from a fixture table keyed by the
 exact REST endpoint the step asks for. An unanswered endpoint is a 404, as gh reports it.
 
+Only ledger.yml's pin step changes: ansible-drift-check.yml's pin text must stay the same
+as ansible-gated-apply.yml's (tools/test_ansible_gated_apply.py), so it is not changed here.
+
 Each refusal case asserts the message of the one guard it targets, not only that the step
 failed. A guard removed then changes the message, or lets the step through, so its case goes
 red. Every guard of the step has one case, and the mutation round in the pull request
@@ -399,11 +402,6 @@ class CleanupTest(unittest.TestCase):
 class LedgerPinTest(PinStepTest):
     def test_ledger_pin(self) -> None:
         self.cases("ledger.yml")
-
-
-class DriftPinTest(PinStepTest):
-    def test_drift_check_pin(self) -> None:
-        self.cases("ansible-drift-check.yml")
 
 
 STUB_GH = r"""#!/usr/bin/env python3
