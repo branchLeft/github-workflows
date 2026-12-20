@@ -1,0 +1,86 @@
+name: DO NOT MERGE macOS ssh-config copy rehearsal
+
+# Throwaway rehearsal of the operator's SSH client config copy on a one-use GitHub-hosted
+# macOS VM. It runs only for the pull request from its own branch, reads no secret, and
+# uses only invented host names in a throwaway directory tree under RUNNER_TEMP. The pull
+# request that carries it is never merged and is closed when the rehearsal is done.
+# The two copy commands are the operator card's commands, with its account paths replaced
+# by directories under RUNNER_TEMP and its whoami guard left out (the runner has one user).
+
+on:
+  pull_request:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  rehearse:
+    if: ${{ github.head_ref == 'agent/4521-ssh-config-rehearsal' }}
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - name: Set up the throwaway accounts (directories) and an SSH config with host names only
+        shell: bash
+        run: |
+          set -eu
+          R="$RUNNER_TEMP/ssh-rehearsal"
+          rm -rf "$R"
+          mkdir -p "$R/robertmurray/.ssh" "$R/robertmurray/Desktop" "$R/administrator/.ssh"
+          chmod 700 "$R/robertmurray/.ssh" "$R/administrator/.ssh"
+          printf '%s\n' \
+            "Host rehearsal-host" \
+            "  HostName rehearsal.invalid" \
+            "  User rehearsal" \
+            "  Port 2222" \
+            "  ServerAliveInterval 60" \
+            > "$R/robertmurray/.ssh/config"
+          printf '%s\n' "rehearsal-known-host ssh-ed25519 AAAA-throwaway-not-a-key" > "$R/robertmurray/.ssh/known_hosts"
+          echo "source config:"; /bin/ls -l "$R/robertmurray/.ssh/config"
+
+      - name: Card step 1, copy the config to the Desktop (source stays in place)
+        shell: bash
+        run: |
+          set -eu
+          R="$RUNNER_TEMP/ssh-rehearsal"
+          /bin/cp "$R/robertmurray/.ssh/config" "$R/robertmurray/Desktop/ssh-config-copy.txt"
+          /bin/ls -l "$R/robertmurray/Desktop/ssh-config-copy.txt" | tee /dev/stderr | grep -q '^-rw'
+          test -f "$R/robertmurray/.ssh/config"
+          echo "step 1 ok: source still present"
+
+      - name: Card step 2, install into the administrator's .ssh (only if no config yet)
+        shell: bash
+        run: |
+          set -eu
+          R="$RUNNER_TEMP/ssh-rehearsal"
+          test ! -e "$R/administrator/.ssh/config"
+          /usr/bin/install -m 600 "$R/robertmurray/Desktop/ssh-config-copy.txt" "$R/administrator/.ssh/config"
+          line=$(/bin/ls -l "$R/administrator/.ssh/config")
+          echo "$line"
+          echo "$line" | grep -q '^-rw-------'
+          echo "$line" | grep -q '/config$'
+          cmp "$R/robertmurray/.ssh/config" "$R/administrator/.ssh/config"
+          test -f "$R/robertmurray/Desktop/ssh-config-copy.txt"
+          echo "step 2 ok: installed, mode 600, same bytes, Desktop copy kept"
+
+      - name: "Card branch, a config already exists: the guard must stop the install and keep the file"
+        shell: bash
+        run: |
+          set -u
+          R="$RUNNER_TEMP/ssh-rehearsal"
+          printf '%s\n' "Host existing-config-marker" > "$R/administrator/.ssh/config"
+          before=$(/usr/bin/shasum "$R/administrator/.ssh/config")
+          test ! -e "$R/administrator/.ssh/config"
+          rc=$?
+          if [ "$rc" -eq 0 ]; then echo "FAIL: guard passed on an existing file"; exit 1; fi
+          after=$(/usr/bin/shasum "$R/administrator/.ssh/config")
+          test "$before" = "$after" || { echo "FAIL: existing file changed"; exit 1; }
+          echo "guard refused as expected (exit $rc) and the existing file is unchanged"
+
+      - name: Clean up the throwaway tree
+        if: ${{ always() }}
+        shell: bash
+        run: rm -rf "$RUNNER_TEMP/ssh-rehearsal"
