@@ -6,7 +6,11 @@ Run: python3 tools/test_release_pin.py
 The step "Resolve the commit this workflow was called at" is read out of each workflow's
 text, and run under bash with a stub `gh` that answers from a fixture table keyed by the
 exact REST endpoint the step asks for. An unanswered endpoint is a 404, as gh reports it.
-Each case asserts the step's exit status and, when accepted, the commit it pinned.
+
+Each refusal case asserts the message of the one guard it targets, not only that the step
+failed. A guard removed then changes the message, or lets the step through, so its case goes
+red. Every guard of the step has one case, and the mutation round in the pull request
+removes each guard in turn and shows its case red.
 """
 
 from __future__ import annotations
@@ -22,6 +26,8 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 WORKFLOWS = HERE.parent / ".github" / "workflows"
 STEP_NAME = "      - name: Resolve the commit this workflow was called at"
+CLEANUP_NAME = "      - name: Remove the ledger tool this job checked out"
+CLEANUP_IF = "        if: ${{ always() && steps.pin.outcome == 'success' }}"
 SHARED = "branchLeft/github-workflows"
 REPO = "branchLeft/caller"
 RUN_ID = "4242"
@@ -36,10 +42,6 @@ APP_TAGGER = {
     "email": "1234+branchleft-release[bot]@users.noreply.github.com",
     "date": "2026-12-18T22:00:00Z",
 }
-
-
-CLEANUP_NAME = "      - name: Remove the ledger tool this job checked out"
-CLEANUP_IF = "        if: ${{ always() && steps.pin.outcome == 'success' }}"
 
 
 def step_script(workflow: Path, step: str = STEP_NAME) -> str:
@@ -84,21 +86,22 @@ def tag_object(
     }
 
 
-def commit_answer(message: str, verified: bool = True) -> dict[str, object]:
+def commit_answer(message: str, verified: bool = True, sha: str = COMMIT) -> dict[str, object]:
     return {
-        "sha": COMMIT,
+        "sha": sha,
         "commit": {
             "message": message,
-            "verification": {"verified": verified, "reason": "valid" if verified else "unsigned"},
+            "verification": {
+                "verified": verified,
+                "reason": "valid" if verified else "unsigned",
+            },
         },
     }
 
 
-class Scenario:
-    """One fixture table: endpoint -> the body gh prints, or None for a 404."""
-
-    def __init__(self, table: dict[str, object]) -> None:
-        self.table = table
+def stderr_only(message: str) -> dict[str, object]:
+    """A fixture answer gh gives on failure: the message on stderr, exit 1."""
+    return {"__stderr__": message}
 
 
 def real_v230() -> dict[str, object]:
@@ -109,6 +112,10 @@ def real_v230() -> dict[str, object]:
         f"repos/{SHARED}/compare/main...{COMMIT}": "behind",
         f"repos/{SHARED}/contents/CHANGELOG.md?ref={COMMIT}": CHANGELOG,
     }
+
+
+def ref_record(workflow: str, ref: str | None = "refs/tags/v2.3.0") -> dict[str, object]:
+    return run_record(workflow, ref, TAG_OBJECT)
 
 
 class PinStepTest(unittest.TestCase):
@@ -123,20 +130,26 @@ class PinStepTest(unittest.TestCase):
         gh = self.bin / "gh"
         gh.write_text(STUB_GH, encoding="utf-8")
         gh.chmod(0o755)
-        self.jq = shutil.which("jq")
-        self.assertIsNotNone(self.jq, "jq must be on PATH to run the pin step")
+        self.assertIsNotNone(shutil.which("jq"), "jq must be on PATH to run the pin step")
 
     def tearDown(self) -> None:
         shutil.rmtree(self.work, ignore_errors=True)
 
     def run_pin(
-        self, workflow: str, record: dict[str, object], table: dict[str, object]
+        self,
+        workflow: str,
+        record: dict[str, object] | None,
+        table: dict[str, object],
+        run_id: str = RUN_ID,
     ) -> tuple[bool, str, str]:
-        """Run the step; return (accepted, pinned commit or '', the step's output text)."""
+        """Run the step; return (accepted, pinned commit or '', the step's output text).
+
+        A `record` of None leaves the run record unanswered, as a 404."""
         script = step_script(WORKFLOWS / workflow)
         script_path = self.work / f"{workflow}.sh"
         script_path.write_text(script, encoding="utf-8")
-        fixtures = {"runs": {f"repos/{REPO}/actions/runs/{RUN_ID}": record}, "table": table}
+        runs = {} if record is None else {f"repos/{REPO}/actions/runs/{RUN_ID}": record}
+        fixtures = {"runs": runs, "table": table}
         output = self.work / "github_output"
         output.write_text("", encoding="utf-8")
         env = {
@@ -144,7 +157,7 @@ class PinStepTest(unittest.TestCase):
             "GH_STUB_FIXTURES": json.dumps(fixtures),
             "GH_TOKEN": "x",
             "REPO": REPO,
-            "RUN_ID": RUN_ID,
+            "RUN_ID": run_id,
             "CALLED_WORKFLOW": f"{SHARED}/.github/workflows/{workflow}",
             "GITHUB_WORKSPACE": str(self.workspace),
             "GITHUB_OUTPUT": str(output),
@@ -164,7 +177,7 @@ class PinStepTest(unittest.TestCase):
     def assert_accepted(
         self,
         workflow: str,
-        record: dict[str, object],
+        record: dict[str, object] | None,
         table: dict[str, object],
         commit: str = COMMIT,
     ) -> None:
@@ -173,45 +186,163 @@ class PinStepTest(unittest.TestCase):
         self.assertEqual(pinned, commit)
 
     def assert_refused(
-        self, workflow: str, record: dict[str, object], table: dict[str, object]
+        self,
+        workflow: str,
+        record: dict[str, object] | None,
+        table: dict[str, object],
+        because: str,
+        run_id: str = RUN_ID,
     ) -> None:
-        accepted, _, text = self.run_pin(workflow, record, table)
+        """Refused, and refused by the guard whose message contains `because`."""
+        accepted, _, text = self.run_pin(workflow, record, table, run_id)
         self.assertFalse(accepted, f"accepted, output:\n{text}")
         self.assertIn("::error::", text)
+        self.assertIn(because, text)
 
     def cases(self, workflow: str) -> None:
-        """The five cases, run against one workflow's pin step."""
-        record = run_record(workflow, "refs/tags/v2.3.0", TAG_OBJECT)
+        """One refusal case per guard of the step, then the accepted shapes."""
+        record = ref_record(workflow)
+        v = real_v230  # a fresh fixture table each call
 
         # The real v2.3.0 shape: an unsigned tag the App cut on a release merge on main.
-        self.assert_accepted(workflow, record, real_v230())
+        self.assert_accepted(workflow, record, v())
 
-        # An unsigned tag on a commit that is not on main (the compare reports it diverged).
-        table = real_v230()
+        # Guard: the run id is a number.
+        self.assert_refused(workflow, record, v(), "The run id is not a number", run_id="abc")
+
+        # Guard: the run record can be read.
+        self.assert_refused(workflow, None, v(), "The run record could not be read")
+
+        # Guard: the run record names exactly one commit for the called workflow.
+        first: dict[str, object] = {
+            "path": f"{SHARED}/.github/workflows/{workflow}@refs/tags/v2.3.0",
+            "sha": TAG_OBJECT,
+            "ref": "refs/tags/v2.3.0",
+        }
+        second: dict[str, object] = dict(first, sha=OTHER_COMMIT)
+        self.assert_refused(
+            workflow,
+            {"referenced_workflows": [first, second]},
+            v(),
+            "not exactly one",
+        )
+
+        # Guard: the pinned id is 40 lowercase hex digits.
+        bad_sha = run_record(workflow, "refs/tags/v2.3.0", "NOTHEX")
+        self.assert_refused(workflow, bad_sha, v(), "is not 40 lowercase hex digits. Refusing")
+
+        # Guard: the workspace holds no .gw before the checkout (the cleanup test covers the rest).
+        (self.workspace / ".gw").mkdir()
+        self.assert_refused(workflow, record, v(), "already exists in the workspace")
+        shutil.rmtree(self.workspace / ".gw")
+
+        # Guard: the tag object's answer is JSON (a plain answer is not read).
+        table = v()
+        table[f"repos/{SHARED}/git/tags/{TAG_OBJECT}"] = "not json"
+        self.assert_refused(workflow, record, table, "The answer for the tag object")
+
+        # Guard: the tag object is a non-tag read failure (gh itself errors).
+        table = v()
+        table[f"repos/{SHARED}/git/tags/{TAG_OBJECT}"] = stderr_only("gh: a server error")
+        self.assert_refused(
+            workflow, record, table, "The tag object " + TAG_OBJECT + " could not be read"
+        )
+
+        # Guard: the tag object points at a commit, not another object type.
+        table = v()
+        tree = tag_object(False)
+        tree["object"] = {"type": "tree", "sha": COMMIT}
+        table[f"repos/{SHARED}/git/tags/{TAG_OBJECT}"] = tree
+        self.assert_refused(workflow, record, table, "points at an object of type tree")
+
+        # Guard: the commit the tag object points at has a 40-hex id.
+        table = v()
+        table[f"repos/{SHARED}/git/tags/{TAG_OBJECT}"] = tag_object(False, "NOTHEX")
+        self.assert_refused(workflow, record, table, "points at a commit whose id is not 40")
+
+        # Guard: exactly one tag ref names the tag object, and it is a vX.Y.Z tag.
+        entry: dict[str, object] = {
+            "path": f"{SHARED}/.github/workflows/{workflow}@refs/tags/v2.3.0",
+            "sha": TAG_OBJECT,
+            "ref": "refs/tags/v2.3.0",
+        }
+        two_refs: dict[str, object] = {
+            "referenced_workflows": [entry, dict(entry, ref="refs/tags/v2.3.1")]
+        }
+        self.assert_refused(workflow, two_refs, v(), "does not name exactly one release tag")
+        branch: dict[str, object] = {"referenced_workflows": [dict(entry, ref="refs/heads/main")]}
+        self.assert_refused(workflow, branch, v(), "does not name exactly one release tag")
+        rc: dict[str, object] = {"referenced_workflows": [dict(entry, ref="refs/tags/v2.3.0-rc1")]}
+        self.assert_refused(workflow, rc, v(), "does not name exactly one release tag")
+
+        # Guard: the commit the tag points at can be read.
+        table = v()
+        del table[f"repos/{SHARED}/commits/{COMMIT}"]
+        self.assert_refused(workflow, record, table, f"The commit {COMMIT} of the tag object")
+
+        # Guard: the commit answer is JSON.
+        table = v()
+        table[f"repos/{SHARED}/commits/{COMMIT}"] = "not json"
+        self.assert_refused(workflow, record, table, "answered no commit")
+
+        # Guard: the commit is verified by GitHub.
+        table = v()
+        table[f"repos/{SHARED}/commits/{COMMIT}"] = commit_answer(RELEASE_SUBJECT, verified=False)
+        self.assert_refused(workflow, record, table, "is not verified by GitHub")
+
+        # Guard: the comparison with main can be read.
+        table = v()
+        del table[f"repos/{SHARED}/compare/main...{COMMIT}"]
+        self.assert_refused(workflow, record, table, "The comparison of")
+
+        # Guard: the commit is on main (behind or identical).
+        table = v()
         table[f"repos/{SHARED}/compare/main...{COMMIT}"] = "diverged"
-        self.assert_refused(workflow, record, table)
+        self.assert_refused(workflow, record, table, "is not on main")
 
-        # An unsigned tag on a main commit that is not that version's release merge.
-        table = real_v230()
+        # Guard: the commit subject is the release merge of that version.
+        table = v()
         table[f"repos/{SHARED}/commits/{COMMIT}"] = commit_answer("Fix the drift check (#230)")
-        self.assert_refused(workflow, record, table)
-
-        # A release merge for another version: the tag v2.3.0 is not that commit's release.
-        table = real_v230()
+        self.assert_refused(workflow, record, table, "is not the release merge")
+        table = v()
         table[f"repos/{SHARED}/commits/{COMMIT}"] = commit_answer("Release v2.2.0 (#220)")
-        self.assert_refused(workflow, record, table)
+        self.assert_refused(workflow, record, table, "is not the release merge")
 
-        # A forged tagger name alone: the name is typed by whoever made the tag, so the
-        # commit facts decide. Here the commit is not on main and not a release merge.
-        table = real_v230()
-        table[f"repos/{SHARED}/git/tags/{TAG_OBJECT}"] = tag_object(False, OTHER_COMMIT, APP_TAGGER)
-        table[f"repos/{SHARED}/commits/{OTHER_COMMIT}"] = commit_answer("Fix a thing (#999)")
-        table[f"repos/{SHARED}/compare/main...{OTHER_COMMIT}"] = "diverged"
-        table[f"repos/{SHARED}/contents/CHANGELOG.md?ref={OTHER_COMMIT}"] = CHANGELOG
-        self.assert_refused(workflow, record, table)
+        # Guard: the CHANGELOG.md at the commit can be read.
+        table = v()
+        del table[f"repos/{SHARED}/contents/CHANGELOG.md?ref={COMMIT}"]
+        self.assert_refused(
+            workflow, record, table, f"The CHANGELOG.md of {COMMIT} could not be read"
+        )
+
+        # Guard: the CHANGELOG.md at the commit has the heading for this version.
+        table = v()
+        table[f"repos/{SHARED}/contents/CHANGELOG.md?ref={COMMIT}"] = "# Changelog\n\n## v2.2.0\n"
+        self.assert_refused(workflow, record, table, "has no v2.3.0 entry")
+
+        # Guard: a tag object that is gone and a tag ref named: the tag is lightweight.
+        table = v()
+        del table[f"repos/{SHARED}/git/tags/{TAG_OBJECT}"]
+        self.assert_refused(workflow, record, table, "is lightweight")
+
+        # Guard: an id that is neither a tag object nor a commit is refused.
+        table = v()
+        del table[f"repos/{SHARED}/git/tags/{TAG_OBJECT}"]
+        self.assert_refused(
+            workflow,
+            run_record(workflow, None, TAG_OBJECT),
+            table,
+            "is neither a tag object nor a commit",
+        )
+        table = v()
+        del table[f"repos/{SHARED}/git/tags/{TAG_OBJECT}"]
+        table[f"repos/{SHARED}/git/commits/{TAG_OBJECT}"] = {"sha": OTHER_COMMIT}
+        self.assert_refused(
+            workflow, run_record(workflow, None, TAG_OBJECT), table, "answered a different id"
+        )
 
         # A signed tag is still accepted, as before: its signature is the check.
-        table = real_v230()
+        table = v()
         table[f"repos/{SHARED}/git/tags/{TAG_OBJECT}"] = tag_object(True)
         self.assert_accepted(workflow, record, table)
 
@@ -246,7 +377,7 @@ class CleanupTest(unittest.TestCase):
         self.assertEqual(lines[at + 1], CLEANUP_IF)
 
     def test_two_runs_in_one_folder_both_start(self) -> None:
-        record = run_record("ledger.yml", "refs/tags/v2.3.0", TAG_OBJECT)
+        record = ref_record("ledger.yml")
         accepted, _, text = self.pin.run_pin("ledger.yml", record, real_v230())
         self.assertTrue(accepted, text)
         (self.workspace / ".gw" / "tools").mkdir(parents=True)  # the checkout step's work
@@ -259,8 +390,7 @@ class CleanupTest(unittest.TestCase):
         (self.workspace / ".gw" / "tools").mkdir(parents=True)
         marker = self.workspace / ".gw" / "tools" / "keep.txt"
         marker.write_text("someone else's", encoding="utf-8")
-        record = run_record("ledger.yml", "refs/tags/v2.3.0", TAG_OBJECT)
-        accepted, _, text = self.pin.run_pin("ledger.yml", record, real_v230())
+        accepted, _, text = self.pin.run_pin("ledger.yml", ref_record("ledger.yml"), real_v230())
         self.assertFalse(accepted)
         self.assertIn("already exists", text)
         self.assertEqual(marker.read_text(encoding="utf-8"), "someone else's")
@@ -308,6 +438,9 @@ elif endpoint in fixtures["table"]:
     body = fixtures["table"][endpoint]
 else:
     print("gh: Not Found (HTTP 404)", file=sys.stderr)
+    sys.exit(1)
+if isinstance(body, dict) and "__stderr__" in body:
+    print(body["__stderr__"], file=sys.stderr)
     sys.exit(1)
 if jq is not None:
     out = subprocess.run(["jq", "-r", jq], input=json.dumps(body), capture_output=True, text=True, check=True).stdout
