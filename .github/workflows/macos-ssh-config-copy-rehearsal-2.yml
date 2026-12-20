@@ -83,7 +83,7 @@ jobs:
           test -f "$R/administrator/.ssh/config"
           echo "step 3 ok: shared copy removed, Desktop copy and both configs present"
 
-      - name: Card branch, a config already exists: the guard must stop the install and keep the file
+      - name: "Card branch, a config already exists: the guard must stop the install and keep the file"
         shell: bash
         run: |
           set -u
