@@ -73,8 +73,8 @@ jobs:
           R="$RUNNER_TEMP/ssh-rehearsal"
           printf '%s\n' "Host existing-config-marker" > "$R/administrator/.ssh/config"
           before=$(/usr/bin/shasum "$R/administrator/.ssh/config")
-          test ! -e "$R/administrator/.ssh/config"
-          rc=$?
+          rc=0
+          test ! -e "$R/administrator/.ssh/config" || rc=$?
           if [ "$rc" -eq 0 ]; then echo "FAIL: guard passed on an existing file"; exit 1; fi
           after=$(/usr/bin/shasum "$R/administrator/.ssh/config")
           test "$before" = "$after" || { echo "FAIL: existing file changed"; exit 1; }
