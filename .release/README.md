@@ -36,7 +36,7 @@ The gate counts only a fragment the pull request adds. Editing one that is alrea
 
 The release workflow runs `--apply` on a branch and opens a release pull request. Merging it cuts the tag: the `tag-release` job runs `tools/release_tag.py`, which tags the merge commit whose subject is `Release vX.Y.Z` when its `CHANGELOG.md` has the heading and the tag does not exist yet. The tag goes through the `branchleft-release` App, so it is not written by hand.
 
-The API tag is unsigned, and the org tag ruleset requires a signature. Until the App is a bypass actor on that ruleset, the `tag-release` job is refused and the tag is missing. The fallback is then the hand tag, signed and annotated, on the merge commit:
+The API tag is unsigned. The org tag ruleset accepts the App's write, as it did for v2.3.0, and the reusable workflows accept an unsigned tag only when it is that version's release merge on main. The fallback, if the `tag-release` job is refused, is the hand tag, signed and annotated, on the merge commit:
 
 ```bash
 git tag -s v1.5.0 -m "v1.5.0: <summary>" <merge commit>

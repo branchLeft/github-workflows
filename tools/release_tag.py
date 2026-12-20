@@ -18,8 +18,8 @@ and nothing when none is pending.
 
 --cut cuts each pending tag: an annotated tag object and then the ref, through
 the GitHub API with the token in GH_TOKEN (the branchleft-release App). The API
-tag is unsigned; the org tag ruleset requires a signature, so the App must be a
-bypass actor on that ruleset, or the write is refused and the run fails.
+tag is unsigned. The org tag ruleset accepts the App's write (v2.3.0 was cut this way);
+the pins that check the tag accept it only as that version's release merge on main.
 Stdlib only, plus git and gh on PATH.
 """
 
