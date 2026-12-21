@@ -292,5 +292,105 @@ class GateCommandTest(unittest.TestCase):
         self.assertTrue(gate.declares_workflow_call("on:\n  workflow_call:  # callers\n"))
 
 
+class NextCommandTest(unittest.TestCase):
+    """release_next.py as the release workflow runs it, on a repository with tags and fragments."""
+
+    CHANGELOG = "# Changelog\n\n## v1.10.0\n\n- old\n"
+
+    def setUp(self) -> None:
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name)
+        (self.root / ".release").mkdir()
+        (self.root / ".release" / "README.md").write_text("docs", encoding="utf-8")
+        (self.root / "CHANGELOG.md").write_text(self.CHANGELOG, encoding="utf-8")
+        sh(self.root, "init", "-q", "-b", "main")
+        sh(self.root, "add", "-A")
+        sh(self.root, "-c", "commit.gpgsign=false", "commit", "-q", "-m", "base")
+        # v1.9.0 sorts after v1.10.0 as text, and the last two are not release tags.
+        for tag in ("v1.9.0", "v1.10.0", "nightly", "release-v9.0.0"):
+            sh(self.root, "-c", "tag.gpgsign=false", "tag", tag)
+
+    def pend(self, name: str, bump: str, summary: str) -> None:
+        (self.root / ".release" / name).write_text(f"---\nbump: {bump}\n---\n{summary}\n", encoding="utf-8")
+
+    def run_next(self, *argv: str) -> tuple[int, str, str]:
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            status = nxt.main([*argv, "--root", str(self.root)])
+        return status, out.getvalue(), err.getvalue()
+
+    def files(self) -> dict[str, str]:
+        """Every file the command may write, by path, with its text."""
+        paths = [self.root / "CHANGELOG.md", *sorted((self.root / ".release").iterdir())]
+        return {path.relative_to(self.root).as_posix(): path.read_text(encoding="utf-8") for path in paths}
+
+    def test_tags_are_read_from_git_and_only_version_tags(self) -> None:
+        self.assertEqual(sorted(nxt.git_tags(self.root)), ["v1.10.0", "v1.9.0"])
+
+    def test_version_prints_only_the_next_tag_after_the_latest_git_tag(self) -> None:
+        self.pend("a.md", "minor", "Add a thing.")
+        self.assertEqual(self.run_next("--version"), (0, "v1.11.0\n", ""))
+
+    def test_version_prints_nothing_on_stdout_when_no_release_is_pending(self) -> None:
+        # The release workflow reads an empty --version as "open no release pull request".
+        for label in ("no fragment", "only a none fragment"):
+            with self.subTest(pending=label):
+                status, out, err = self.run_next("--version")
+                self.assertEqual((status, out), (0, ""))
+                self.assertIn("no release pending", err)
+            self.pend("quiet.md", "none", "A refactor.")
+
+    def test_notes_prints_the_entry_and_writes_nothing(self) -> None:
+        self.pend("a.md", "patch", "Fix a thing.")
+        before = self.files()
+        status, out, _ = self.run_next("--notes")
+        self.assertEqual((status, out), (0, "## v1.10.1\n\n### Patch\n\n- Fix a thing.\n\n"))
+        self.assertEqual(self.files(), before)
+
+    def test_the_default_prints_a_summary_and_writes_nothing(self) -> None:
+        self.pend("a.md", "patch", "Fix a thing.")
+        self.pend("b.md", "major", "Rename an input.")
+        self.pend("c.md", "none", "A refactor.")
+        before = self.files()
+        self.assertEqual(self.run_next(), (0, "next v2.0.0 (major, 3 fragment(s))\n", ""))
+        self.assertEqual(self.files(), before)
+
+    def test_apply_prints_the_version_writes_the_entry_and_consumes_every_fragment(self) -> None:
+        self.pend("a.md", "minor", "Add a thing.")
+        self.pend("c.md", "none", "A refactor.")
+        self.assertEqual(self.run_next("--apply"), (0, "v1.11.0\n", ""))
+        self.assertEqual(
+            self.files(),
+            {
+                ".release/README.md": "docs",
+                "CHANGELOG.md": "# Changelog\n\n## v1.11.0\n\n### Minor\n\n- Add a thing.\n\n## v1.10.0\n\n- old\n",
+            },
+        )
+
+    def test_apply_with_nothing_pending_leaves_every_file_alone(self) -> None:
+        self.pend("c.md", "none", "A refactor.")
+        before = self.files()
+        status, out, _ = self.run_next("--apply")
+        self.assertEqual((status, out), (0, ""))
+        self.assertEqual(self.files(), before)
+
+    def test_a_malformed_pending_fragment_stops_the_command_before_it_writes(self) -> None:
+        self.pend("a.md", "minor", "Add a thing.")
+        (self.root / ".release" / "bad.md").write_text("---\nbump: huge\n---\nA thing.\n", encoding="utf-8")
+        before = self.files()
+        with self.assertRaises(frag.FragmentError):
+            self.run_next("--apply")
+        self.assertEqual(self.files(), before)
+
+    def test_two_modes_together_are_refused(self) -> None:
+        self.pend("a.md", "minor", "Add a thing.")
+        before = self.files()
+        with self.assertRaises(SystemExit) as stop:
+            self.run_next("--version", "--apply")
+        self.assertEqual(stop.exception.code, 2)
+        self.assertEqual(self.files(), before)
+
+
 if __name__ == "__main__":
     unittest.main()
