@@ -5,6 +5,6 @@
   "description": "The node tools pre-commit and CI run, installed from the lockfile beside this file.",
   "devDependencies": {
     "eslint": "10.17.0",
-    "prettier": "3.10.2"
+    "prettier": "3.10.3"
   }
 }
