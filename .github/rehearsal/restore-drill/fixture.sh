@@ -55,4 +55,5 @@ tar -C "$F/stamp" -cf - 20261219T020000Z | age -r "$RECIP" -o "$F/object.age"
 SHA=$(sha256sum "$F/object.age" | awk '{print $1}')
 # The values the owner would type, in the order the program prompts: key id, key secret, digest, identity.
 { echo "FIXTUREKEYID"; echo "fixture-secret-not-real"; echo "$SHA"; grep 'AGE-SECRET-KEY' "$F/identity.txt"; } > "$F/values.txt"
+touch "$F/login-key"  # the preflight checks that a login key file exists; no key is needed here
 echo "fixture ready"

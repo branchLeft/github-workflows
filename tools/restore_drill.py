@@ -29,14 +29,16 @@ import pathlib
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from typing import IO, Final
 
 DEFAULT_PG_BIN: Final = "/opt/homebrew/opt/postgresql@17/bin"
-PG_VERSION_RE: Final = re.compile(r"postgres \(PostgreSQL\) 17\.\d+")
-SERVER_MAJOR: Final = "17."
+SOCKET_ROOT: Final = "/tmp"  # noqa: S108 # short on purpose: a unix socket path must stay under 104 bytes
+SOCKET_NAME: Final = ".s.PGSQL.5432"
+SOCKET_PATH_LIMIT: Final = 104
 PREFIX: Final = "state/ops1-control-plane/generations/"
 OBJECT_SUFFIX: Final = "/control-plane.tar.age"
 OBJECT_NAME: Final = "control-plane.tar.age"
@@ -76,9 +78,10 @@ def stamp_of(key: str) -> str:
     return pathlib.PurePosixPath(key).parent.name
 
 
-def pg_version_ok(version_line: str) -> bool:
-    """True for a line such as 'postgres (PostgreSQL) 17.6'."""
-    return PG_VERSION_RE.fullmatch(version_line.strip()) is not None
+def pg_version_ok(version_line: str, major: str = "17") -> bool:
+    """True for a line such as 'postgres (PostgreSQL) 17.6 (Homebrew)' when major is 17."""
+    pattern = r"postgres \(PostgreSQL\) " + re.escape(major) + r"\.\d+"
+    return re.match(pattern, version_line.strip()) is not None
 
 
 def postgresql_conf_lines(sock_dir: str) -> str:
@@ -273,20 +276,25 @@ def _copy_source(source: pathlib.Path, gzipped: bool, dst: IO[bytes]) -> None:
             shutil.copyfileobj(plain, dst)
 
 
-def check_pg(bin_dir: pathlib.Path) -> str | None:
-    """None when the folder holds PostgreSQL 17; otherwise a plain reason."""
+def check_pg(bin_dir: pathlib.Path, major: str = "17") -> str | None:
+    """None when the folder holds PostgreSQL of the given major; otherwise a plain reason."""
     if not (bin_dir / "postgres").is_file():
-        return f"no PostgreSQL 17 binaries in {bin_dir}"
+        return f"no PostgreSQL {major} binaries in {bin_dir}"
     proc = run([str(bin_dir / "postgres"), "--version"], env=pg_env())
     line = proc.stdout.decode(errors="replace").strip()
-    if proc.returncode != 0 or not pg_version_ok(line):
-        return f"{bin_dir}/postgres is not PostgreSQL 17"
+    if proc.returncode != 0 or not pg_version_ok(line, major):
+        return f"{bin_dir}/postgres is not PostgreSQL {major}"
     return None
+
+
+def socket_path_fits(sock_dir: pathlib.Path) -> bool:
+    return len(str(sock_dir / SOCKET_NAME).encode()) < SOCKET_PATH_LIMIT
 
 
 def start_server(pg: Pg, tmp: pathlib.Path, out: Outcome) -> str | None:
     """Start the throwaway cluster on its socket only. Returns the server version, or None."""
-    pg.sock.mkdir(mode=0o700)
+    if not socket_path_fits(pg.sock):
+        return None
     init = pg_run(pg, "initdb", "-D", str(pg.data), "-U", "postgres", "-A", "trust", "-E", "UTF8", "--no-sync")
     if init.returncode != 0:
         return None
@@ -365,6 +373,14 @@ def clean_up(pg: Pg, tmp: pathlib.Path, out: Outcome) -> bool:
     except OSError:
         return False
     return server_ok and not tmp.exists()
+
+
+def clean_socket_root(sock_root: pathlib.Path) -> bool:
+    try:
+        shutil.rmtree(sock_root)
+    except OSError:
+        return False
+    return not sock_root.exists()
 
 
 def emit(out: Outcome, line: str) -> None:
@@ -463,12 +479,12 @@ def drill(args: argparse.Namespace, tmp: pathlib.Path, pg: Pg, out: Outcome) -> 
     phase(out, 5)
     version = start_server(pg, tmp, out)
     emit(out, f"server: {version}" if version else "server: FAIL not-ready")
-    if version is None or not version.startswith(SERVER_MAJOR):
+    if version is None or not version.startswith(f"{args.pg_major}."):
         return
 
     phase(out, 6)
     loads = [load_db(pg, db, stamp_dir / entries[db].file, gzipped=True) for db in DATABASES]
-    for db, ok in zip(DATABASES, loads, strict=True):
+    for db, ok in zip(DATABASES, loads):
         emit(out, f"load {db}: {'PASS' if ok else 'FAIL'}")
     out.loads_ok = all(loads)
     if not out.loads_ok:
@@ -514,15 +530,16 @@ def drill(args: argparse.Namespace, tmp: pathlib.Path, pg: Pg, out: Outcome) -> 
     out.controls_ok = ok_a and ok_b and ok_c
 
 
-def preflight(bin_dir: pathlib.Path) -> bool:
+def preflight(args: argparse.Namespace) -> bool:
     """Check every assumption of the run at once. One line per item; True only when all are ok."""
     checks: list[tuple[str, str | None]] = []
+    checks.append(("python", None))
     user = getpass.getuser()
-    checks.append(("account", None if user == "administrator" else f"run as administrator, not {user}"))
-    key = pathlib.Path.home() / ".ssh" / "owner-workstation-2026-12"
-    checks.append(("login key", None if key.is_file() else f"no login key at {key}"))
-    pg_problem = check_pg(bin_dir)
-    checks.append(("PostgreSQL 17", pg_problem and f"{pg_problem}; run: brew install postgresql@17"))
+    checks.append(("account", None if user == args.expect_account else f"run as {args.expect_account}, not {user}"))
+    key = pathlib.Path(args.login_key) if args.login_key else None
+    checks.append(("login key", "no --login-key given" if key is None else (None if key.is_file() else f"no login key at {key}")))
+    pg_problem = check_pg(pathlib.Path(args.pg_bin), args.pg_major)
+    checks.append((f"PostgreSQL {args.pg_major}", pg_problem and f"{pg_problem}; run: brew install postgresql@{args.pg_major}"))
     age_path = shutil.which("age")
     checks.append(("age", None if age_path else "run: brew install age"))
     aws_path = shutil.which("aws")
@@ -531,7 +548,9 @@ def preflight(bin_dir: pathlib.Path) -> bool:
     checks.append(("free disk for the temp folder", None if free > 1_000_000_000 else f"{free} bytes free; need 1 GB"))
     all_ok = True
     for name, problem in checks:
-        if problem is None:
+        if name == "python":
+            print(f"ok: python {sys.version.split()[0]}", flush=True)
+        elif problem is None:
             print(f"ok: {name}", flush=True)
         else:
             all_ok = False
@@ -544,15 +563,18 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--bucket", help="copy 1 bucket name, from the card")
     parser.add_argument("--endpoint", help="copy 1 endpoint URL, from the card")
     parser.add_argument("--region", help="copy 1 region, from the card")
-    parser.add_argument("--pg-bin", default=DEFAULT_PG_BIN, help="folder with PostgreSQL 17 binaries")
+    parser.add_argument("--pg-bin", default=DEFAULT_PG_BIN, help="folder with PostgreSQL binaries")
+    parser.add_argument("--pg-major", default="17", help="rehearsal only: the card never passes this")
+    parser.add_argument("--login-key", help="path of the administrator's login key, from the card")
+    parser.add_argument("--expect-account", default="administrator", help="the account the run must use")
     parser.add_argument("--preflight", action="store_true", help="check the run's assumptions and stop")
     args = parser.parse_args(argv)
     bin_dir = pathlib.Path(args.pg_bin)
     if args.preflight:
-        return 0 if preflight(bin_dir) else 1
+        return 0 if preflight(args) else 1
     if not (args.bucket and args.region and args.endpoint and args.endpoint.startswith("https://")):
         parser.error("--bucket, --region and an https:// --endpoint are required")
-    refusal = check_pg(bin_dir)
+    refusal = check_pg(bin_dir, args.pg_major)
     if refusal is not None:
         print(f"refused: {refusal}", flush=True)
         return 2
@@ -560,14 +582,15 @@ def main(argv: list[str] | None = None) -> int:
     out = Outcome()
     emit(out, f"account: {getpass.getuser()}")
     tmp = pathlib.Path(tempfile.mkdtemp(prefix="pwb-restore-drill."))
-    pg = Pg(bin_dir=bin_dir, data=tmp / "pgdata", sock=tmp / "sock")
+    sock_root = pathlib.Path(tempfile.mkdtemp(prefix="pwbs-", dir=SOCKET_ROOT))
+    pg = Pg(bin_dir=bin_dir, data=tmp / "pgdata", sock=sock_root)
     emit(out, "temp dir ready")
     try:
         drill(args, tmp, pg, out)
     except (TypeError, ValueError, KeyError, OSError) as exc:
         emit(out, f"stopped: FAIL {type(exc).__name__} while running the drill")
     finally:
-        out.clean_ok = clean_up(pg, tmp, out)
+        out.clean_ok = clean_up(pg, tmp, out) and clean_socket_root(sock_root)
         emit(out, f"clean up: {'done' if out.clean_ok else 'FAIL'}")
     result = "PASS" if out.passed() else "FAIL"
     emit(out, f"drill result: {result}")

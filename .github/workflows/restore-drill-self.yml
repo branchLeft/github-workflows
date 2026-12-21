@@ -30,7 +30,7 @@ jobs:
         run: bash .github/rehearsal/restore-drill/fixture.sh
 
       - name: Preflight on the stand-in world
-        run: python3 -I tools/restore_drill.py --preflight --pg-bin /usr/lib/postgresql/17/bin
+        run: python3 -I tools/restore_drill.py --preflight --pg-bin /usr/lib/postgresql/17/bin --login-key "$RUNNER_TEMP/fx/login-key" --expect-account "$(id -un)"
 
       - name: Run the drill program on the stand-in world
         run: |

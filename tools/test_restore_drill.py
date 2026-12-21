@@ -57,6 +57,9 @@ class NewestKeyTests(unittest.TestCase):
 class ServerTests(unittest.TestCase):
     def test_pg_version_must_be_17(self) -> None:
         self.assertTrue(rd.pg_version_ok("postgres (PostgreSQL) 17.6"))
+        self.assertTrue(rd.pg_version_ok("postgres (PostgreSQL) 17.6 (Homebrew)"))
+        self.assertFalse(rd.pg_version_ok("postgres (PostgreSQL) 14.17 (Homebrew)"))
+        self.assertTrue(rd.pg_version_ok("postgres (PostgreSQL) 14.17 (Homebrew)", major="14"))
         self.assertFalse(rd.pg_version_ok("postgres (PostgreSQL) 14.19"))
         self.assertFalse(rd.pg_version_ok("postgres (PostgreSQL) 170"))
         self.assertFalse(rd.pg_version_ok(""))
