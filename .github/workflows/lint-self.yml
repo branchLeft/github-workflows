@@ -43,6 +43,7 @@ jobs:
           tools/sabotage_proof tools/sabotage.py tools/check_step_test_split.py tools/test_check_step_test_split.py tools/look_results.py tools/ledger.py tools/ledger_checks.py tools/ledger_http.py tools/ledger_model.py tools/ledger_owners.py tools/codeowners_match.py
           tools/ledger_read.py tools/ledger_rules.py tools/test_ledger.py tools/test_ledger_sabotage.py tools/test_release_pin.py
           .github/fixtures/ansible-gated-apply/ansible/roles/fixture_config/module_utils/fixture_util.py
+          .github/actions/ssh-check-hosts/changed_tasks.py .github/actions/ssh-check-hosts/host_fanout.py .github/actions/ssh-check-hosts/host_select.py .github/actions/ssh-check-hosts/host_task_tail.py .github/actions/ssh-check-hosts/ssh_task_record.py
 
       - name: mypy over the typed Python set
         run: >-
@@ -50,6 +51,7 @@ jobs:
           tools/sabotage_proof tools/sabotage.py tools/check_step_test_split.py tools/test_check_step_test_split.py tools/look_results.py tools/ledger.py tools/ledger_checks.py tools/ledger_http.py tools/ledger_model.py tools/ledger_owners.py tools/codeowners_match.py
           tools/ledger_read.py tools/ledger_rules.py tools/test_ledger.py tools/test_ledger_sabotage.py tools/test_release_pin.py
           .github/fixtures/ansible-gated-apply/ansible/roles/fixture_config/module_utils/fixture_util.py
+          .github/actions/ssh-check-hosts/changed_tasks.py .github/actions/ssh-check-hosts/host_fanout.py .github/actions/ssh-check-hosts/host_select.py .github/actions/ssh-check-hosts/host_task_tail.py .github/actions/ssh-check-hosts/ssh_task_record.py
 
       - name: shellcheck
         run: pre-commit run shellcheck --all-files
