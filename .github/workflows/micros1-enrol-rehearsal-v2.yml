@@ -1,0 +1,21 @@
+name: DO NOT MERGE micros1 enrolment card v2 rehearsal
+
+# Throwaway rehearsal of the changed steps of the micros1 enrolment card (branchLeft/workspace#1781) on a
+# self-hosted Linux runner. The script is rehearsal/1781/rehearse.sh; what it does not cover is listed in it.
+# The pull request that carries this is never merged and is closed when the rehearsal is done.
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  rehearse:
+    if: ${{ github.head_ref == 'agent/1781-micros1-enrol-rehearsal-v2' }}
+    runs-on: [self-hosted, Linux]
+    timeout-minutes: 15
+    steps:
+      - name: Run the rehearsal
+        shell: bash
+        run: bash rehearsal/1781/rehearse.sh
