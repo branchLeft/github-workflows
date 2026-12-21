@@ -24,5 +24,6 @@ need 'control B truncated file: exit 1 (must be 1)'
 need 'control C empty database: exit 1 (must be 1)'
 need 'clean up done'
 grep -qE '^17\.[0-9]+$' "$out" || { echo "MISSING: a server version line starting 17."; fail=1; }
-grep -q ': FAIL' "$out" && { echo "FAIL line present:"; grep ': FAIL' "$out"; fail=1; }
+# The three controls are deliberate wrong inputs and must print exactly three FAIL lines; any other FAIL line is a failure.
+test "$(grep -c ': FAIL' "$out")" = 3 || { echo "FAIL lines other than the three controls:"; grep ': FAIL' "$out"; fail=1; }
 test "$fail" = 0 && echo "CHECK PASS: all expected lines present, no FAIL line" || { echo "CHECK FAIL"; exit 1; }
