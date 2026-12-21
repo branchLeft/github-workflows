@@ -1,0 +1,31 @@
+# DO NOT MERGE: rehearsal for the #5038 escrow Desk card, Refs branchLeft/workspace#5038.
+# Runs every command of the card's steps, in one zsh session, on a hosted runner.
+# Stand-ins: aws (a stub that checks its arguments and prints the upload line) and whoami. No secret is used.
+name: rehearse-desk-escrow-5038
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  rehearse:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Check out the rehearsal files
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Stand-in world (aws and whoami stubs, a random export)
+        run: bash .github/rehearsal/escrow/fixture.sh
+
+      - name: Run the card's commands in one zsh session
+        run: |
+          zsh .github/rehearsal/escrow/drill.zsh < "$RUNNER_TEMP/fx/values.txt" > "$RUNNER_TEMP/fx/out.txt" 2>&1 || echo "zsh exit $?"
+          cat "$RUNNER_TEMP/fx/out.txt"
+
+      - name: Check the expected lines
+        run: bash .github/rehearsal/escrow/check.sh "$RUNNER_TEMP/fx/out.txt"
