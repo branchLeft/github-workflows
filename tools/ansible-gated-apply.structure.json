@@ -792,6 +792,15 @@
             "run-sha256": "0925f1683a9852e14e42c4e4a80fee04aa9f0d3ff781361cabeae758f0cca9e6"
           },
           {
+            "name": "Check out the repository at the planned commit, to name a changed task",
+            "uses": "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+            "with": {
+              "path": ".src",
+              "persist-credentials": false,
+              "ref": "${{ needs.plan.outputs.sha }}"
+            }
+          },
+          {
             "env": {
               "APPLY_HOSTS": "${{ steps.guard.outputs.apply_hosts }}",
               "APPLY_NAMES": "${{ needs.plan.outputs.apply_names }}",
@@ -811,12 +820,13 @@
               "PUSH_DELIVERY_NAME": "${{ inputs.push-delivery-name }}",
               "PUSH_HOSTS": "${{ secrets.ssh_push_hosts }}",
               "PUSH_PLAYBOOK": "${{ inputs.push-playbook }}",
+              "ROLES_DIR": "${{ inputs.roles-dir }}",
               "SHA": "${{ needs.plan.outputs.sha }}",
               "SSH_KEY": "${{ secrets.ssh_apply_key }}"
             },
             "id": "apply",
             "name": "Apply on each host, then run it again to prove nothing is left to change",
-            "run-sha256": "02b71394b9f927a83bb8785330d6afca250d84fe2a89795debeee6f280e93461"
+            "run-sha256": "88f3acc9c50ae2a0aa8135aa576c12db3f7c333b0e82c5446b0ccb3be99bf1bc"
           },
           {
             "if": "always()",
@@ -1360,6 +1370,12 @@
           "role-test-command": {
             "default": "",
             "description": "A Python script, relative to ansible-directory, that tests one role directory: it is run as `python <script> <role directory>` from ansible-directory and its exit status is the role's result. Set it to the entry point the repository's pull request gate runs, so delivery and the gate run one sequence. Empty (the default) runs `molecule test` and then `molecule check` in the role directory.",
+            "required": false,
+            "type": "string"
+          },
+          "roles-dir": {
+            "default": "ansible/roles",
+            "description": "The directory of the caller's repository, as a path from its root, that holds one directory per role. When a host's second run changes something, its log and job summary name each changed task by role and by the name and file:line the repository holds at the planned commit, read from a checkout of that commit, as the plan names them. Empty turns the naming off.",
             "required": false,
             "type": "string"
           },

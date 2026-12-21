@@ -288,6 +288,16 @@ on:
         type: string
         required: false
         default: ''
+      roles-dir:
+        description: >-
+          The directory of the caller's repository, as a path from its root, that holds one
+          directory per role. When a host's second run changes something, its log and job summary
+          name each changed task by role and by the name and file:line the repository holds at the
+          planned commit, read from a checkout of that commit, as the plan names
+          them. Empty turns the naming off.
+        type: string
+        required: false
+        default: 'ansible/roles'
     outputs:
       settled_hosts:
         description: >-
@@ -1413,6 +1423,14 @@ jobs:
           [ -f "$GITHUB_WORKSPACE/.gw/.github/actions/ssh-check-hosts/action.yml" ] || fail "The checkout holds no ssh-check-hosts action."
           echo "The shared actions are at $head."
 
+      - name: Check out the repository at the planned commit, to name a changed task
+        # Read-only, at the commit the plan checked: the second run's changed tasks are named from its roles.
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.plan.outputs.sha }}
+          path: .src
+          persist-credentials: false
+
       - name: Apply on each host, then run it again to prove nothing is left to change
         id: apply
         env:
@@ -1436,6 +1454,7 @@ jobs:
           FAILED_TASKS: ${{ needs.plan.outputs.failed_tasks }}
           ONLY_HOSTS: ${{ inputs.only-hosts }}
           APPLY_NAMES: ${{ needs.plan.outputs.apply_names }}
+          ROLES_DIR: ${{ inputs.roles-dir }}
         run: |
           set -euo pipefail
           fail() {
@@ -1813,6 +1832,9 @@ jobs:
           tail_script="$GITHUB_WORKSPACE/.gw/.github/actions/ssh-check-hosts/host_task_tail.py"
           task_script="$GITHUB_WORKSPACE/.gw/.github/actions/ssh-check-hosts/ssh_task_record.py"
           select_script="$GITHUB_WORKSPACE/.gw/.github/actions/ssh-check-hosts/host_select.py"
+          changed_script="$GITHUB_WORKSPACE/.gw/.github/actions/ssh-check-hosts/changed_tasks.py"
+          # The caller's repository at the planned commit, checked out by the step before the apply.
+          source_root="$GITHUB_WORKSPACE/.src"
           # Only letters, digits, space and _ . / : ; , ( ) = - reach the log; any other
           # character becomes a question mark, as in the ssh-check-hosts action.
           plain() {
@@ -1829,6 +1851,57 @@ jobs:
               fi
             done
             printf '%s' "$text"
+          }
+          # Only letters, digits, space and _ . / : ; , ( ) = [ ] - reach the log for a line that names a task.
+          plain_task() {
+            printf '%s' "$1" | tr -c 'A-Za-z0-9 _./:;,()=[]-' '?'
+          }
+          # A second run that changed something names each changed task, as the plan does. It reads the
+          # host's standard error only: cleaned as the plan cleans it (host and jump host names replaced),
+          # scanned for secrets as the plan scans it, then named by changed_tasks.py from the source the
+          # planned commit holds. Arguments: host number, destination. It never changes the verdict: any
+          # failure names nothing, and the caller ends the host as it would have without this.
+          name_changed_tasks() {
+            local num="$1" dest="$2" hostpart label cleaned scan_out changed_lines changed_line
+            [ -n "$ROLES_DIR" ] || return 0
+            [ -s "$errfile" ] || return 0
+            hostpart="${dest#*@}"
+            label="host $((10#$num))"
+            cleaned="$work/second.$(printf '%05d' "$num").clean"
+            head -c 300000 "$errfile" | tr -d '\000-\010\013\014\016-\037\177' \
+              | awk -v d="$dest" -v h="$hostpart" -v label="$label" -v jd="$JUMP_HOST" -v jh="${JUMP_HOST#*@}" -v jd2="$JUMP2_HOST" -v jh2="${JUMP2_HOST#*@}" '
+                  function mark(s, needle, token,    out, i) {
+                    out = ""
+                    while ((i = index(s, needle)) > 0) { out = out substr(s, 1, i - 1) token; s = substr(s, i + length(needle)) }
+                    return out s
+                  }
+                  {
+                    s = $0
+                    if (jd2 != "") { s = mark(mark(s, jd2, "\003"), jh2, "\003") }
+                    if (jd != "") { s = mark(mark(s, jd, "\002"), jh, "\002") }
+                    s = mark(mark(s, d, "\001"), h, "\001")
+                    gsub(/\001/, label, s)
+                    gsub(/\002/, "the jump host", s)
+                    gsub(/\003/, "the second jump hop", s)
+                    print s
+                  }' > "$cleaned" || return 0
+            scan_out=$(python3 "$scan_script" "$cleaned" --keylines <(key_lines) 2> /dev/null) || scan_out=""
+            if [ "$(printf '%s\n' "$scan_out" | sed -n 's/^hits=//p')" != none ]; then
+              echo "$label: changed tasks not named: the output held a secret-shaped line or could not be scanned."
+              return 0
+            fi
+            changed_lines=$(python3 "$changed_script" "$cleaned" --label "$label" --source-root "$source_root" --roles-dir "$ROLES_DIR" 2> /dev/null) || changed_lines=""
+            [ -n "$changed_lines" ] || return 0
+            printf '%s\n' '```text' >> "$GITHUB_STEP_SUMMARY"
+            while IFS= read -r changed_line; do
+              if [ -n "$changed_line" ]; then
+                changed_line=$(plain_task "$changed_line")
+                echo "$changed_line"
+                printf '%s\n' "$changed_line" >> "$GITHUB_STEP_SUMMARY"
+              fi
+            done <<< "$changed_lines"
+            printf '%s\n' '```' >> "$GITHUB_STEP_SUMMARY"
+            return 0
           }
 
           # Run one request and require the answer to be one of the accepted
@@ -1953,6 +2026,10 @@ jobs:
                 else
                   why="$why The host's last applied commit is in the host's journal."
                 fi
+              fi
+              # A second run that changed something names its changed tasks before the host ends.
+              if [ "$rc" = 10 ]; then
+                name_changed_tasks "$num" "$dest"
               fi
               fail "Host $num, $label: $why"
             fi

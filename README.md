@@ -621,6 +621,7 @@ Any failure stops the job before the key is read.
 | `skip-failed-hosts` | `false` | `false`: one host that fails its plan fails the plan and nothing is applied. `true`: the hosts that failed are left out, the apply (after approval) covers the hosts that passed, and the run ends red while any host was skipped. Leave it `false` when a commit can depend on an order across hosts. See "When one host fails its plan (`skip-failed-hosts`)". |
 | `continue-past-failed-apply` | `false` | `false`: the apply stops at the first host whose apply fails. `true`: it records that host in the step summary, goes on to the remaining planned hosts, names every failed host, and still ends red. A host whose plan failed is never applied either way. See "When one host fails its apply (`continue-past-failed-apply`)". |
 | `only-hosts` | empty | Empty: the apply covers every host that is clean or would change, as a push always did. Otherwise one line of host names separated by spaces (lowercase letters, digits, dash and underscore; at most 32 characters each, at most 64 names): the apply covers only the named hosts that are clean or would change; a host that would change and is not named is held back and listed in `unnamed_changing_hosts`. Every host is still planned. A host is named by the playbook its own answer gives, never by its address. See "Which hosts the apply covers, and what a run settled". |
+| `roles-dir` | `ansible/roles` | The directory of the caller's repository that holds one directory per role. A host whose second run changes something gets log and job-summary lines naming its changed tasks, as the plan names them (see "Which task changed" under `ansible-gated-apply.yml`'s plan). Empty turns the naming off; the verdict is the same either way. |
 
 The workflow has two outputs, `settled_hosts` and `unnamed_changing_hosts`; see the same section.
 | `host-timeout-minutes` | 65 | One host call is stopped after this long (the host's own limit is one hour by default). |
@@ -1254,6 +1255,10 @@ line, so a drift can be read through the API from the log and not only from the 
 host 3: changed tasks: 1 task(s) with 1 changed result(s)
 host 3: changed task: role=host_baseline; task=[Install the unattended upgrades package]; source=ansible/roles/host_baseline/tasks/main.yml:2; results=1
 ```
+
+A second run (the apply job's, after a host's apply) that reports a change (exit 10) gets the same lines,
+after its own `Host N` failure, from the output the host sent to standard error. That output is cleaned and
+scanned for secrets as the plan does; a secret-shaped line names nothing and prints `changed tasks not named`. The roles come from a read-only checkout of the planned commit, made by the apply job before the apply, so the apply step holds no token and asks no API.
 
 `.github/actions/ssh-check-hosts/changed_tasks.py` builds them. It finds the tasks that have a
 `changed:` result under their `TASK [role : name]` header in the host's cleaned output, then reads the

@@ -999,6 +999,7 @@ class StructureTests(unittest.TestCase):
                 "FAILED_TASKS": "${{ needs.plan.outputs.failed_tasks }}",
                 "ONLY_HOSTS": "${{ inputs.only-hosts }}",
                 "APPLY_NAMES": "${{ needs.plan.outputs.apply_names }}",
+                "ROLES_DIR": "${{ inputs.roles-dir }}",
             }),
             ("plan", "Read the task record of the caller's previous run", {
                 "GH_TOKEN": "${{ github.token }}",
@@ -1035,6 +1036,7 @@ class StructureTests(unittest.TestCase):
                 "Take the commit of the shared actions the plan resolved",
                 "Check out the shared actions at that commit",
                 "Verify the checkout is that commit",
+                "Check out the repository at the planned commit, to name a changed task",
                 "Apply on each host, then run it again to prove nothing is left to change",
                 "Stop the SSH agent",
             ],
@@ -1044,7 +1046,7 @@ class StructureTests(unittest.TestCase):
         # and the apply exactly as before. The checkout of the shared actions, for the one script
         # that names a failed task, is unconditional and is the only other `uses` step.
         for step in steps:
-            if step.get("uses") and step["with"].get("path") == ".gw":
+            if step.get("uses") and step["with"].get("path") in (".gw", ".src"):
                 self.assertNotIn("if", step)
             elif step.get("uses"):
                 self.assertEqual(step["if"], "steps.guard.outputs.push == 'true'")
@@ -1052,6 +1054,10 @@ class StructureTests(unittest.TestCase):
                 self.assertEqual(step["if"], "always()")
             else:
                 self.assertNotIn("if", step, step.get("name"))
+        # The planned commit's roles are read from that checkout, not from the API: the step holds no token.
+        source = [step for step in steps if step.get("name", "").startswith("Check out the repository at the planned commit")][0]
+        self.assertEqual(source["with"], {"ref": "${{ needs.plan.outputs.sha }}", "path": ".src", "persist-credentials": False})
+        self.assertTrue(source["uses"].startswith("actions/checkout@"), source["uses"])
         # The host is the authority on order. A head check here would stop an approved
         # apply that the host is willing to run, so no step asks GitHub for the head.
         for step in steps:
@@ -3196,6 +3202,7 @@ def apply_env(**changes: str) -> dict[str, str]:
         "FAILED_TASKS": "",
         "ONLY_HOSTS": "",
         "APPLY_NAMES": "alpha bravo charlie",
+        "ROLES_DIR": "ansible/roles",
     }
     values.update(changes)
     if "APPLY_HOSTS" not in changes:
@@ -4231,6 +4238,75 @@ class ChangedTaskLogTests(unittest.TestCase):
         sandbox.host(HOST_TWO, 0, CLEAN)
         result = self.plan(sandbox, SKIP_FAILED_HOSTS="true")
         self.assertEqual(self.changed_lines(result), [])
+
+
+class SecondRunChangedTaskTests(unittest.TestCase):
+    """A second run that changed something names its changed tasks, in the log and the job summary, as the plan does.
+
+    The roles are read from the checkout of the planned commit (.src), never from the API: the apply step holds no token.
+    The verdict, the exit and the failure of the host are those of a run that names nothing.
+    """
+
+    SECOND = "TASK [r : Same task] ****\nchanged: [localhost]\nTASK [r : Other task] ****\nok: [localhost]\n"
+    HEADER = "host 1: changed tasks: 1 task(s) with 1 changed result(s)"
+    LINE = "host 1: changed task: role=r; task=[Same task]; source=ansible/roles/r/tasks/main.yml:1; results=1"
+    FAILED = "Host 1, the second run, which must change nothing: verdict applied, reason ok, exit 10."
+
+    def sandbox(self, second_err: str, source: bool = True) -> Sandbox:
+        sandbox = Sandbox(self)
+        sandbox.host(HOST_ONE, 10, APPLIED, second=(10, APPLIED, second_err))
+        if source:
+            tasks = sandbox.dir / "apply-workspace" / ".src" / "ansible/roles/r/tasks"
+            tasks.mkdir(parents=True)
+            (tasks / "main.yml").write_text("- name: Same task\n  a: 1\n\n- name: Other task\n  b: 2\n")
+        return sandbox
+
+    def apply(self, sandbox: Sandbox, **changes: str) -> Result:
+        return sandbox.run(find_step_named("apply", "Apply on each host"), apply_env(HOSTS=f"{HOST_ONE}\n", **changes), shared_actions_workspace(sandbox))
+
+    def test_a_second_run_that_changed_something_names_the_changed_task_in_the_log_and_the_summary(self) -> None:
+        result = self.apply(self.sandbox(self.SECOND))
+        self.assertNotEqual(result.code, 0, result.log)
+        self.assertIn(self.FAILED, result.log)
+        self.assertEqual(changed_lines(result.log), [self.HEADER, self.LINE])
+        self.assertEqual(changed_lines(result.summary), [self.HEADER, self.LINE])
+
+    def test_the_names_come_from_the_checkout_and_the_apply_asks_no_api(self) -> None:
+        sandbox = self.sandbox(self.SECOND)
+        result = self.apply(sandbox)
+        self.assertIn(self.LINE, result.log)
+        self.assertFalse((sandbox.stubs / "gh.log").exists())
+
+    def test_with_the_roles_directory_empty_the_verdict_stands_and_nothing_is_named(self) -> None:
+        result = self.apply(self.sandbox(self.SECOND), ROLES_DIR="")
+        self.assertNotEqual(result.code, 0, result.log)
+        self.assertIn(self.FAILED, result.log)
+        self.assertEqual(changed_lines(result.log), [])
+
+    def test_a_second_run_whose_output_holds_a_secret_shaped_line_names_nothing(self) -> None:
+        stderr = "TASK [r : Same task] ****\n--- before\n+api_token = 01234567" "89abcdef\nchanged: [localhost]\n"
+        result = self.apply(self.sandbox(stderr))
+        self.assertNotEqual(result.code, 0, result.log)
+        self.assertIn(self.FAILED, result.log)
+        self.assertNotIn("role=", result.log + result.summary)
+        self.assertNotIn("89abcdef", result.log + result.summary)
+
+    def test_a_checkout_that_cannot_be_read_leaves_the_verdict_and_prints_the_count_only(self) -> None:
+        result = self.apply(self.sandbox(self.SECOND, source=False))
+        self.assertNotEqual(result.code, 0, result.log)
+        self.assertIn(self.FAILED, result.log)
+        self.assertEqual(changed_lines(result.log), ["host 1: changed tasks: not read (1 changed result(s) counted)"])
+
+    def test_a_second_run_that_changed_nothing_names_nothing_and_passes(self) -> None:
+        sandbox = Sandbox(self)
+        sandbox.host(HOST_ONE, 10, APPLIED, second=(0, UNCHANGED, ""))
+        result = self.apply(sandbox)
+        self.assertEqual(result.code, 0, result.log)
+        self.assertEqual(changed_lines(result.log), [])
+
+
+def changed_lines(text: str) -> list[str]:
+    return [line for line in text.splitlines() if ": changed task" in line]
 
 
 class SettledHostsTests(unittest.TestCase):
