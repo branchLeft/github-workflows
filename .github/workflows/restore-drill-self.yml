@@ -1,0 +1,49 @@
+name: restore-drill-self
+
+# The restore drill's own proof: its unit tests, then the whole drill run against a stand-in world
+# (a copy-1 object sealed to a throwaway age identity, two dumps from a throwaway PostgreSQL 17 on a
+# unix socket, an aws stand-in). Nothing reaches a real host or bucket; no Docker is used.
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions: {}
+
+jobs:
+  restore-drill-self:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Run the drill's unit tests
+        run: python3 tools/test_restore_drill.py
+
+      - name: Build the stand-in world (aws stand-in, sealed object, PostgreSQL 17 dumps)
+        run: bash .github/rehearsal/restore-drill/fixture.sh
+
+      - name: Preflight on the stand-in world
+        run: python3 -I tools/restore_drill.py --preflight --pg-bin /usr/lib/postgresql/17/bin
+
+      - name: Run the drill program on the stand-in world
+        run: |
+          rc=0
+          python3 -I tools/restore_drill.py --bucket fixture-bucket --endpoint https://fixture.example \
+            --region fsn1 --pg-bin /usr/lib/postgresql/17/bin < "$RUNNER_TEMP/fx/values.txt" \
+            > "$RUNNER_TEMP/fx/out.txt" 2>&1 || rc=$?
+          cat "$RUNNER_TEMP/fx/out.txt"
+          echo "program exit $rc"
+          test "$rc" = 0
+
+      - name: Check the expected report lines and no FAIL line
+        run: bash .github/rehearsal/restore-drill/check.sh "$RUNNER_TEMP/fx/out.txt"
+
+      - name: Nothing left behind
+        run: test -z "$(pgrep -f "[p]wb-restore-drill" || true)" && echo "no drill server left"
