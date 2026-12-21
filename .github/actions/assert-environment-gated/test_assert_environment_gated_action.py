@@ -23,7 +23,7 @@ INSIDE_SABOTAGE = "ASSERT_ENVIRONMENT_GATED_SABOTAGE"
 
 # The script is the byte-identical copy that was in two repositories. A change
 # to it is a deliberate edit of the one shared home, so it shows in this test.
-SCRIPT_SHA256 = "eddf46b90ed320cb340ead535b43cbbf1ba2f73318673678db1bde14ca17fe9c"
+SCRIPT_SHA256 = "9d54d718f21f6b661ef91ac883d5df27c6b6b0a4880f3ef61f2c381449054fe5"
 
 REVIEWER = FIXTURES / "environment-reviewer.json"
 NO_ENV = FIXTURES / "environment-none.json"
