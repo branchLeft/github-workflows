@@ -58,11 +58,58 @@ and `CODEOWNERS` on that file is the control that makes the approval real.
 | `granted`, `expires` | yes | `YYYY-MM-DD`. `granted` is not in the future, and `expires` is at most 30 days after it and not before today. |
 | `approved-by` | for a critical finding | Free text, not empty or blank. The script cannot tell who approved or whether it is true: the control is `CODEOWNERS` on this file, so the platform owner reviews every change to it. |
 
-An exemption covers a finding only when the finding has no fix. If a fix exists the exemption is
+An exemption covers a finding only when the finding has no fix, unless the entry carries a
+`held-by` claim (below). If a fix exists and there is no valid claim, the exemption is
 ignored with a warning and the finding blocks: update instead. Any entry that is malformed,
 expired or missing a reason fails the job, even when no finding matches it. An entry that matches
 no finding is reported as `info` and does not fail, because one file can serve several images.
 A missing file means no exemptions.
+
+### Held by an upstream release (`held-by`)
+
+Some findings have a fix in a newer version of a package, but the upstream product we ship cannot
+take that version yet: its latest release still bundles the flawed copy. An entry can say so with
+an optional `held-by` object. Without it an entry behaves exactly as above.
+
+```json
+{
+  "vulnerability": "CVE-2026-12345",
+  "package": "example-parser",
+  "image": "ghcr.io/example/app",
+  "reason": "The upstream server loads this parser only for its own trusted content.",
+  "granted": "2026-11-09",
+  "expires": "2026-12-09",
+  "held-by": {
+    "product": "Example Server",
+    "version": "6.85.1",
+    "package-version": "2.4.0",
+    "checked": "2026-11-08",
+    "evidence": "https://upstream.example.com/releases/6.85.1/lockfile"
+  }
+}
+```
+
+| Key in `held-by` | Rule |
+| --- | --- |
+| `product` | The upstream product whose release still carries the flawed package. |
+| `version` | The upstream release of that product, the newest one checked. |
+| `package-version` | The exact installed version of the package that is waived. Compared as text, character for character. |
+| `checked` | `YYYY-MM-DD`, not in the future, and at most 7 days before `granted`. |
+| `evidence` | An `https` URL with a host and no spaces: the release's lockfile, or the vendor's note. |
+
+All five keys are required, each non-empty text, and no other key is allowed inside `held-by`. Any
+fault fails the job, as a malformed entry does. The expiry rules above apply unchanged.
+
+What it covers: a non-critical finding whose installed version equals `package-version` exactly.
+A covered finding that has a fix is reported as `exempt`, with the words `fixed in <versions>,
+held by <product> <version>` and the expiry, so it stays visible in the findings file and the
+counts still include it. Another installed version of the same package in the same image still
+blocks, and so does any other package.
+
+What it does not cover: `critical` findings, which are never covered this way, whatever the
+`approved-by` says; and any finding whose version differs from `package-version`. It does not let
+an entry cover a finding for another image, and it does not change the verdict rules for entries
+without it.
 
 ## Findings and counts
 

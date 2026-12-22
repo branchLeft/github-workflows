@@ -31,8 +31,10 @@ CLAUSE_EXEMPTION = "SEC-5"
 CLAUSE_SCAN = "SEC-7"
 CLAUSE_SBOM = "CON-11"
 
-EXEMPTION_KEYS = {"vulnerability", "package", "image", "reason", "granted", "expires", "approved-by"}
+EXEMPTION_KEYS = {"vulnerability", "package", "image", "reason", "granted", "expires", "approved-by", "held-by"}
 REQUIRED_KEYS = ("vulnerability", "package", "image", "reason", "granted", "expires")
+HELD_KEYS = ("product", "version", "package-version", "checked", "evidence")
+MAX_HELD_CHECK_DAYS = 7
 DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 UNSAFE_RE = re.compile(r"[^A-Za-z0-9 ._:@/+~(),=<>-]")
 COMPONENT = r"[a-z0-9]+(?:(?:\.|_|__|-+)[a-z0-9]+)*"
@@ -71,6 +73,17 @@ class Finding:
 
 
 @dataclasses.dataclass(frozen=True)
+class HeldBy:
+    """An upstream release still ships the flawed package, so the fix cannot be taken yet."""
+
+    product: str
+    version: str
+    package_version: str
+    checked: datetime.date
+    evidence: str
+
+
+@dataclasses.dataclass(frozen=True)
 class Exemption:
     index: int
     vulnerability: str
@@ -80,6 +93,7 @@ class Exemption:
     granted: datetime.date
     expires: datetime.date
     approved_by: str
+    held_by: HeldBy | None = None
 
 
 @dataclasses.dataclass(frozen=True)
@@ -162,6 +176,40 @@ def parse_date(value: object, field: str) -> datetime.date:
         raise ValueError(f"{field} is not a real date") from error
 
 
+def parse_held_by(raw: object, granted: datetime.date, today: datetime.date) -> HeldBy:
+    """The upstream claim of an entry, or ValueError. Every key is required, text, and not blank."""
+    if not isinstance(raw, dict):
+        raise ValueError("held-by must be an object")
+    unknown = sorted(set(raw) - set(HELD_KEYS))
+    if unknown:
+        raise ValueError(f"held-by has an unknown key {clean(unknown[0])}")
+    for key in HELD_KEYS:
+        value = raw.get(key)
+        if not isinstance(value, str) or not value.strip():
+            raise ValueError(f"held-by {key} is missing, empty or not text")
+    checked = parse_date(raw["checked"], "held-by checked")
+    if checked > today:
+        raise ValueError("held-by checked is in the future")
+    if (granted - checked).days > MAX_HELD_CHECK_DAYS:
+        raise ValueError(f"held-by checked is more than {MAX_HELD_CHECK_DAYS} days before granted")
+    evidence = raw["evidence"].strip()
+    address = urllib.parse.urlsplit(evidence)
+    if address.scheme != "https" or not address.hostname or any(ch.isspace() for ch in evidence):  # control: evidence is a whole https URL
+        raise ValueError("held-by evidence must be an https URL")
+    return HeldBy(
+        product=raw["product"].strip(),
+        version=raw["version"].strip(),
+        package_version=raw["package-version"].strip(),
+        checked=checked,
+        evidence=evidence,
+    )
+
+
+def held_covers(held: HeldBy, match: Match) -> bool:
+    """A held-by claim covers one exact installed version of a non-critical finding, and nothing else."""
+    return held.package_version == match.version and match.severity != "critical"  # control: exact version, and never a critical
+
+
 def parse_exemption(index: int, raw: object, today: datetime.date) -> Exemption:
     """One entry, or ValueError saying what is wrong. Order of checks matters for the message only."""
     if not isinstance(raw, dict):
@@ -189,6 +237,7 @@ def parse_exemption(index: int, raw: object, today: datetime.date) -> Exemption:
         raise ValueError(f"lasts more than {MAX_EXEMPTION_DAYS} days")
     if expires < granted:
         raise ValueError("expires before it is granted")
+    held_by = parse_held_by(raw["held-by"], granted, today) if "held-by" in raw else None
     return Exemption(
         index=index,
         vulnerability=raw["vulnerability"].strip().lower(),
@@ -198,6 +247,7 @@ def parse_exemption(index: int, raw: object, today: datetime.date) -> Exemption:
         granted=granted,
         expires=expires,
         approved_by=str(raw.get("approved-by", "")).strip(),
+        held_by=held_by,
     )
 
 
@@ -306,10 +356,15 @@ def evaluate(matches: list[Match], exemptions: list[Exemption], faults: list[Fin
         for exemption in exemptions:
             if not covers(exemption, match, image):
                 continue
+            if exemption.held_by is not None and held_covers(exemption.held_by, match):
+                granted_by = exemption
+                break
             if match.has_fix:  # control: an exemption is for a finding with no fix
                 if exemption.index not in ignored:
                     ignored.add(exemption.index)
                     findings.append(Finding(CLAUSE_EXEMPTION, clean(exemptions_file), exemption.index, "warning", f"exemption {exemption.index} for {clean(match.vulnerability)} is ignored: a fix exists, so update instead"))
+                continue
+            if exemption.held_by is not None:  # a held-by entry covers only its exact version and never a critical
                 continue
             if match.severity == "critical" and not exemption.approved_by:  # control: a critical exemption needs the approval named
                 if exemption.index not in ignored:
@@ -321,7 +376,13 @@ def evaluate(matches: list[Match], exemptions: list[Exemption], faults: list[Fin
         if granted_by is not None:
             used.add(granted_by.index)
             exempted += 1
-            findings.append(Finding(CLAUSE_VULN, where, 1, "exempt", f"{subject} is exempt until {granted_by.expires.isoformat()}"))
+            if granted_by.held_by is not None and match.has_fix:
+                fixed = clean(", ".join(match.fix_versions)) or "a version Grype does not name"
+                held = granted_by.held_by
+                detail = f"fixed in {fixed}, held by {clean(held.product)} {clean(held.version)}"
+                findings.append(Finding(CLAUSE_VULN, where, 1, "exempt", f"{subject} is exempt until {granted_by.expires.isoformat()}: {detail}"))
+            else:
+                findings.append(Finding(CLAUSE_VULN, where, 1, "exempt", f"{subject} is exempt until {granted_by.expires.isoformat()}"))
             continue
         blocking += 1
         remedy = f"fixed in {clean(', '.join(match.fix_versions))}" if match.fix_versions else (
