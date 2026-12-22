@@ -14,7 +14,7 @@ YAML drifting out of sync across `shared-infra`, `ghost-platform`,
 
 ## Versioning
 
-Callers should reference an exact tag (`@v1.0.6`), not `@main` — `main` is
+Callers should reference an exact tag (`@vX.Y.Z`, the latest in `CHANGELOG.md`), not `@main` — `main` is
 the dev branch here and can change without warning. Tags are immutable
 org-wide (a ruleset blocks moving or deleting them), so there's no
 moving-`@v1`-forward convention — every change, including fixes, ships as a
@@ -70,7 +70,7 @@ on:
 
 jobs:
   docs-lint:
-    uses: branchLeft/github-workflows/.github/workflows/docs-lint.yml@v1.0.6
+    uses: branchLeft/github-workflows/.github/workflows/docs-lint.yml@vX.Y.Z
 ```
 
 No secrets, no write permission, no per-repo allow-list change — the job is
@@ -169,7 +169,7 @@ allowed key.
 | `Lint the Ansible inputs` | every run | install the hash lock, then yamllint, ansible-lint (production profile, `--strict`, `--offline`), mypy, ruff | nothing |
 | `Molecule: <role>` | every run, one per role | the one step "Test the role": the caller's `role-test-command` if set, otherwise `molecule test` (with the idempotence step) then `molecule check`, on containers on the runner | nothing; fails if `DOCKER_HOST` is set (ANS-15) |
 | `Plan the apply (check mode on each host)` | a push, a schedule or a manual run on the default branch of the repository itself (see "Which runs reach a host") | ask each host for a check-mode run of this commit (through the [`ssh-check-hosts`](#githubactionsssh-check-hosts) action), show the diff, decide `has_changes` | the check key, the host list and the known-hosts lines; `actions: read` |
-| `Apply the planned commit (after approval)` | the same push, the plan succeeded, `has_changes` is not `false`, not a dry run | ask each host to apply the planned commit, then a second time to prove nothing is left | the apply key, the host list and the known-hosts lines, the environment's approval |
+| `Apply the planned commit (after approval)` | the same push, schedule or manual run on the default branch, the plan succeeded, `has_changes` is not `false`, not a dry run | ask each host to apply the planned commit, then a second time to prove nothing is left | the apply key, the host list and the known-hosts lines, the environment's approval |
 | `Ansible checks passed` | every run, even after a failure | go red unless every job ended as expected for this kind of run | nothing |
 
 A pull request runs the first three and the gate only. The plan cannot run on a
@@ -187,8 +187,9 @@ report a change (ANS-10); that is the role's job, and this workflow believes the
 host's count.
 
 The apply job refuses unless all of these hold, and each is a step that fails the
-job, not only a condition: it is a push, to the default branch, not in a fork,
-not a dry run; the environment input is not empty and the plan-environment input
+job, not only a condition: it is a push, a schedule or a manual run on the default branch, not in a fork (for a
+schedule or a manual run, the event must say the repository is not a fork), not a dry
+run; the environment input is not empty and the plan-environment input
 is neither empty nor the same; the commit is the one that was
 planned; and the hosts are the hosts that were planned (a digest of the list).
 The job does not compare the default branch head with the plan: an approved
@@ -617,6 +618,8 @@ Any failure stops the job before the key is read.
 | `push-delivery-name` | empty | With the `ssh_push_delivery` secret, the name a pushed host's receiver files its value under. |
 | `push-dry-run-stub` | empty | With `dry-run` and `ssh_push_hosts`, the executable, relative to `working-directory`, that stands in for the receiver of a pushed host. It receives the destination, the mode, the commit and the playbook, and the bundle on standard input. |
 | `run-shards-on-delivery` | `true` | `true`: the Molecule shards run on a delivery as on every other run. `false`: they never run on a delivery, lint always runs there, and the gate expects the shard job skipped. Every run that reaches no host runs them either way. See "A delivery without the container tests". |
+| `skip-rerun-after-merge-group` | `false` | On a push to the default branch, skip the lint and Molecule jobs when the merge queue already passed the check named by `merge-group-check-name` for the pushed commit; the discover job fails if it did not, or if that cannot be read. Every other run is unchanged. See "Skipping the re-run after a merge queue". |
+| `merge-group-check-name` | empty | With `skip-rerun-after-merge-group`, the name of the check run the caller's merge queue run publishes for this gate, as GitHub shows it (the caller's job name, then ` / `, then `Ansible checks passed`). Required then; ignored otherwise. |
 | `prepare-command` | empty | A `.py` file of the caller's repository, relative to `working-directory`, that the discover job runs on a delivery as `python3 <file> --before <commit before the push> --sha <pushed commit>`, so the caller's preparation costs no runner of its own. It prints `shards=true` or `shards=false`, `tested=true` or `tested=false` and, optionally, a `directories<<END` block of `role-directories` globs to test instead of the input. With `skip-rerun-after-merge-group`, lint and Molecule are skipped only when it says `shards=false` and `tested=true`; a failed command or an answer without both lines counts as `shards=true` and `tested=false`, so a failure runs more. The checkout then takes the full history. See "The order of the jobs". |
 | `skip-failed-hosts` | `false` | `false`: one host that fails its plan fails the plan and nothing is applied. `true`: the hosts that failed are left out, the apply (after approval) covers the hosts that passed, and the run ends red while any host was skipped. Leave it `false` when a commit can depend on an order across hosts. See "When one host fails its plan (`skip-failed-hosts`)". |
 | `continue-past-failed-apply` | `false` | `false`: the apply stops at the first host whose apply fails. `true`: it records that host in the step summary, goes on to the remaining planned hosts, names every failed host, and still ends red. A host whose plan failed is never applied either way. See "When one host fails its apply (`continue-past-failed-apply`)". |
@@ -1048,8 +1051,11 @@ README changes, so does this list.
   unreachable host in the plan, not before.
 - **No change detection.** Every call runs every check; a caller cannot narrow
   it by path without making the gate job unreliable as a required check.
-- **A schedule is not part of this workflow.** The nightly drift run of ANS-17 is
-  its own workflow, `ansible-drift-check.yml`, below.
+- **A scheduled or manual run reaches hosts as a push does, on the default branch.**
+  A scheduled or manual run of the caller on the default branch takes the plan and
+  apply groups and can apply. The check that only asks hosts, with no apply, is the
+  nightly drift run of ANS-17, which is its own workflow, `ansible-drift-check.yml`,
+  below.
 
 `tools/run_workflow_steps.py WORKFLOW JOB --input NAME=VALUE --step "Step name"`
 runs the named steps of one job exactly as their `run:` text is written, in order,
@@ -1406,7 +1412,7 @@ jobs:
   scan:
     needs: publish # pushed the image; its digest output is "sha256:<64 hex>"
     permissions: { contents: read, packages: read }
-    uses: branchLeft/github-workflows/.github/workflows/image-scan.yml@v1.0.6
+    uses: branchLeft/github-workflows/.github/workflows/image-scan.yml@vX.Y.Z
     with: { image: "ghcr.io/branchleft/example@${{ needs.publish.outputs.digest }}" }
 ```
 
@@ -1782,13 +1788,14 @@ asks for nothing else and publishes nothing. It reads the program from the sibli
 directory `verify-package-attestations`, at the commit the caller pinned, so the
 caller needs no checkout of this repository.
 
-**The owner's step.** Merging this change is not enough: a caller pins the SHA of a
-tag, and tags here are signed and immutable. After merge, sign and push the next
-tag on the merge commit, then each repository's pull request pins that tag's SHA:
+**Tagging.** A caller pins the SHA of a tag, and tags here are immutable. A release tag
+is normally cut by the release workflow, which is unsigned; the signed hand tag is the
+fallback (see `.release/README.md`). Sign and push the tag by hand only if that job is
+refused, on the merge commit:
 
 ```bash
-git tag -s v1.2.0 -m "v1.2.0: attest-npm-tarball and verify-package-attestations" <merge commit>
-git push origin v1.2.0
+git tag -s vX.Y.Z -m "vX.Y.Z: <summary>" <merge commit>
+git push origin vX.Y.Z
 ```
 
 ### `.github/actions/verify-package-attestations`
@@ -1959,8 +1966,11 @@ job loads the host check"), and it takes the secrets as inputs.
 | `failed-tasks` | One JSON object on one line: a failed host's number in the host list and the note that names the task it failed on, with the repeat flag when it applies. `{}` when no task is known. See "The failed task and the repeat flag". |
 | `hosts-digest` | The SHA-256 of the validated host list. The apply job recomputes it from the same secret and refuses a list that differs. |
 | `push-hosts-digest` | The SHA-256 of the validated push list, which the apply job recomputes and compares. Empty when `push-hosts` is empty. |
+| `jump2-hosts-digest` | The SHA-256 of the validated second-hop list, so a later job can prove it uses the same second-hop hosts. Empty when `jump2-hosts` is empty. |
 | `outcome` | `ok`, `drift`, `refused`, `unreachable`, `no-answer`, `failed`, `withheld`, or `mixed`. Empty if the step stopped before it could judge. |
 | `detail` | The kinds with counts and no host name, as in the first line of the summary. Empty if the step stopped before it could judge. |
+| `failed-output-artifact-id` | The id of the run artifact holding the shown cleaned output of each failed host, one file per host, bounded by the caps. Empty when no failed host's output was shown (a withheld diff is never in it). |
+| `failed-output-name` | The name of that run artifact: `ssh-check-failed-output`, the run attempt and eight random bytes. It holds no value from the hosts. Empty if the step stopped before it could judge. |
 
 How the host's answer is classified (the host exits are those of the `pull_trigger`
 role; this workflow believes its summary line only when it names this commit and the

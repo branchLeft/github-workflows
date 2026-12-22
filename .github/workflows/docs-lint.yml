@@ -6,7 +6,9 @@ name: docs-lint (reusable)
 # Uses only actions/checkout plus `run:` steps, so it passes under
 # `allowed_actions: selected` without any per-repo allow-list change.
 #
-# Behaviour is controlled by files in the calling repo, not by inputs:
+# Behaviour is controlled by files in the calling repo (`.docs-lint.mode`,
+# `.docs-lintignore`). The only inputs are `explain` (default `true`) and
+# `runs-on` (default `["ubuntu-latest"]`).
 #   .docs-lint.mode        absent = enforce, `warn` = ratchet (see rules doc)
 #   .docs-lintignore       path-scoped rule exemptions
 #
@@ -14,7 +16,7 @@ name: docs-lint (reusable)
 #
 #   jobs:
 #     docs-lint:
-#       uses: branchLeft/github-workflows/.github/workflows/docs-lint.yml@v1.0.6
+#       uses: branchLeft/github-workflows/.github/workflows/docs-lint.yml@vX.Y.Z
 
 on:
   workflow_call:
