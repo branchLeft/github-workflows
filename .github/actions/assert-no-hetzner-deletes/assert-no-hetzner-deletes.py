@@ -34,10 +34,11 @@ PROTECTED_TYPES = {
     "hcloud:index/primaryIp:PrimaryIp",
 }
 
-# Any Pulumi step op containing either word destroys, or schedules the
-# destruction of, the resource it names. Covers `delete`, `delete-replaced`,
+# Step kinds that leave the resource in place. Every other kind on a protected
+# type is reported, including kinds this list has never heard of: the gate
+# denies by default, so a new Pulumi op name cannot pass unseen.
 # Narrative: assert-no-hetzner-deletes.comments.md, block 1.
-DESTRUCTIVE_SUBSTRINGS = ("delete", "replace")
+HARMLESS_OPS = frozenset({"same", "create", "update", "read", "refresh", "import"})
 
 
 def _split_urn(urn: str) -> tuple[str, str]:
@@ -70,7 +71,7 @@ def destructive_steps(plan: dict) -> list[tuple[str, str]]:
         urn = step.get("urn")
         if not isinstance(op, str) or not isinstance(urn, str):
             raise ValueError(f"step missing op/urn: {step!r}")
-        if not any(word in op for word in DESTRUCTIVE_SUBSTRINGS):
+        if op in HARMLESS_OPS:
             continue
         type_token, name = _split_urn(urn)
         if type_token in PROTECTED_TYPES:
