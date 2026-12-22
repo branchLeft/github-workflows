@@ -93,7 +93,7 @@ an optional `held-by` object. Without it an entry behaves exactly as above.
 | --- | --- |
 | `product` | The upstream product whose release still carries the flawed package. |
 | `version` | The upstream release of that product, the newest one checked. |
-| `package-version` | The exact installed version of the package that is waived. Compared as text, character for character. |
+| `package-version` | The exact installed version of the package that is waived. Compared as text, character for character, after spaces around it are removed. |
 | `checked` | `YYYY-MM-DD`, not in the future, and at most 7 days before `granted`. |
 | `evidence` | An `https` URL with a host and no spaces: the release's lockfile, or the vendor's note. |
 
@@ -107,7 +107,8 @@ counts still include it. Another installed version of the same package in the sa
 blocks, and so does any other package.
 
 What it does not cover: `critical` findings, which are never covered this way, whatever the
-`approved-by` says; and any finding whose version differs from `package-version`. It does not let
+`approved-by` says; a finding that bundles more than one CVE, since an entry names one flaw; and any
+finding whose version differs from `package-version`. It does not let
 an entry cover a finding for another image, and it does not change the verdict rules for entries
 without it.
 

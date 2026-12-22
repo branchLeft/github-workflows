@@ -555,6 +555,15 @@ class HeldByTests(GateTestCase):
                 out = space.outputs()
                 self.assertEqual((out["exempted"], out["blocking"]), ("0", "1"))
 
+    def test_a_held_by_claim_never_covers_a_finding_that_bundles_several_flaws(self):
+        for related, code in ((["CVE-2026-0001"], 0), (["CVE-2026-0001", "CVE-2026-0002"], 1)):
+            with self.subTest(related=related):
+                bundled = {**self.fixed_high(), "relatedVulnerabilities": [{"id": name} for name in related]}
+                bundled["vulnerability"] = {**bundled["vulnerability"], "id": "GHSA-aaaa-bbbb-cccc"}
+                space = self.workspace([bundled], [exemption(**{"held-by": held()})])
+                self.assertEqual(space.run()[0], code)
+                self.assertEqual(space.outputs()["blocking"], str(code))
+
     def test_a_held_by_claim_stops_covering_the_day_after_it_expires(self):
         last_day = self.workspace([self.fixed_high()], [exemption(granted="2026-10-11", expires="2026-11-09", **{"held-by": held(checked="2026-10-10")})])
         self.assertEqual(last_day.run()[0], 0)
@@ -1005,6 +1014,11 @@ class SabotageTests(unittest.TestCase):
             '    return match.severity != "critical"  # control: exact version, and never a critical\n',
             {"test_a_held_by_claim_for_another_installed_version_blocks_the_fixed_finding",
              "test_another_version_of_the_same_package_in_the_image_still_blocks"},
+        ),
+        "a held-by claim covers a finding that bundles several flaws": (
+            '    if len({name for name in match.ids if name.startswith("cve-")}) > 1:  # control: one entry, one flaw\n',
+            "    if False:\n",
+            {"test_a_held_by_claim_never_covers_a_finding_that_bundles_several_flaws"},
         ),
         "an exemption covers a flaw or a library it does not name": (
             "    if exemption.package != match.package or exemption.vulnerability not in match.ids:\n        return False\n",

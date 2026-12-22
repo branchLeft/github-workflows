@@ -206,7 +206,12 @@ def parse_held_by(raw: object, granted: datetime.date, today: datetime.date) -> 
 
 
 def held_covers(held: HeldBy, match: Match) -> bool:
-    """A held-by claim covers one exact installed version of a non-critical finding, and nothing else."""
+    """A held-by claim covers one exact installed version of a non-critical finding, and nothing else.
+
+    A finding that bundles several CVEs is never covered: the entry names one flaw only.
+    """
+    if len({name for name in match.ids if name.startswith("cve-")}) > 1:  # control: one entry, one flaw
+        return False
     return held.package_version == match.version and match.severity != "critical"  # control: exact version, and never a critical
 
 
