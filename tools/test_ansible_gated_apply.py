@@ -2211,7 +2211,7 @@ class PlanTests(unittest.TestCase):
         self.assertEqual(result.outputs["failed_hosts"], "1")
 
     def test_skip_failed_hosts_never_passes_a_withheld_or_oversize_diff_or_any_other_failure_kind(self) -> None:
-        oversize = ("+" + "a" * 99 + "\n") * 3200
+        oversize = ("+" + "a" * 99 + "\n") * 3500  # 353500 bytes: over the 350000-byte per-host cap
         cases = {
             "a diff withheld for a secret pattern": (11, WOULD_CHANGE, "--- before\n+api_token = 01234567" "89abcdef\n"),
             "a diff too large to show": (11, WOULD_CHANGE, oversize),
@@ -7863,8 +7863,40 @@ class ReportLogTests(unittest.TestCase):
         )
         self.assertNotIn("line of changed text", result.log)
 
+    def boundary_case(self, body: str, expected_bytes: int, shown: bool) -> None:
+        self.assertEqual(len(body.encode("latin-1")), expected_bytes)
+        _, result = self.report(drift_answers(alpha=DRIFT_CLEAN, bravo=(11, summary_line("would-change", 11, "check", "@SHA@", 1), body)))
+        if shown:
+            self.assertEqual(result.code, 0, result.log)
+            self.assertEqual(
+                self.host_lines(result),
+                [f"::notice::host 2: kind=drift; note=-; scan-hits=none; diff-bytes={expected_bytes}; running-total={expected_bytes}; limit=none; playbook={self.PLAYBOOK}"],
+            )
+            self.assertIn(body, result.summary)
+        else:
+            self.assertNotEqual(result.code, 0, result.log)
+            self.assertEqual(
+                self.host_lines(result),
+                [
+                    "::error::host 2: kind=withheld; note=the diff is too large to show whole, so it cannot be approved from here; "
+                    f"scan-hits=none; diff-bytes={expected_bytes}; running-total=0; limit=per-host; playbook={self.PLAYBOOK}"
+                ],
+            )
+            self.assertNotIn(body, result.summary)
+
+    def test_a_diff_of_349999_bytes_is_shown_whole(self) -> None:
+        # One host, 99 bytes under the 350000-byte per-host cap: whole lines of 100 bytes, then one of 99.
+        self.boundary_case(("+" + "a" * 98 + "\n") * 3499 + "+" + "a" * 97 + "\n", 349999, shown=True)
+
+    def test_a_diff_of_350000_bytes_is_shown_whole(self) -> None:
+        # Exactly the per-host cap: the cap is a limit, not a size that is withheld.
+        self.boundary_case(("+" + "a" * 98 + "\n") * 3500, 350000, shown=True)
+
+    def test_a_diff_of_350001_bytes_is_withheld_with_limit_per_host(self) -> None:
+        self.boundary_case(("+" + "a" * 98 + "\n") * 3499 + "+" + "a" * 99 + "\n", 350001, shown=False)
+
     def test_a_diff_under_the_per_host_cap_that_takes_the_total_past_900000_is_withheld_with_limit_total(self) -> None:
-        # Each diff is 250000 bytes, under the 300000 per-host cap. Three are shown (750000 in all); the fourth would
+        # Each diff is 250000 bytes, under the 350000 per-host cap. Three are shown (750000 in all); the fourth would
         # take the running total to 1000000, so it is withheld and its line names the total cap alone.
         body =("+" + "a" * 98 + "\n") * 2500
         self.assertEqual(len(body), 250000)
@@ -7889,7 +7921,7 @@ class ReportLogTests(unittest.TestCase):
         )
 
     def test_a_diff_over_the_per_host_cap_that_also_takes_the_total_past_900000_is_withheld_with_limit_per_host_total(self) -> None:
-        # The first diff is 250000 bytes and is shown. The second is 700000 bytes: over the 300000 per-host cap, and
+        # The first diff is 250000 bytes and is shown. The second is 700000 bytes: over the 350000 per-host cap, and
         # over the total cap with the first (950000). Both caps are named, and its bytes do not count toward the total.
         small = (11, summary_line("would-change", 11, "check", "@SHA@", 1), ("+" + "a" * 98 + "\n") * 2500)
         big = (11, summary_line("would-change", 11, "check", "@SHA@", 1), ("+" + "a" * 98 + "\n") * 7000)

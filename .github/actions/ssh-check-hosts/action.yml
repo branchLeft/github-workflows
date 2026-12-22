@@ -899,7 +899,7 @@ runs:
         export LC_ALL=C
         plan_dir="$RUNNER_TEMP/ansible-plan"
         echo "has_changes=true" >> "$GITHUB_OUTPUT"
-        per_host_cap=300000
+        per_host_cap=350000
         total_cap=900000
 
         # A log line is built only from the label, a fixed kind and note, the
