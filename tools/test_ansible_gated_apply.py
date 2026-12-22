@@ -1060,7 +1060,7 @@ class StructureTests(unittest.TestCase):
                 self.assertNotIn("if", step, step.get("name"))
         # The planned commit's roles are read from that checkout, not from the API: the step holds no token.
         source = [step for step in steps if step.get("name", "").startswith("Check out the repository at the planned commit")][0]
-        self.assertEqual(source["with"], {"ref": "${{ needs.plan.outputs.sha }}", "path": ".src", "persist-credentials": False})
+        self.assertEqual(source["with"], {"path": ".src", "persist-credentials": False})
         self.assertTrue(source["uses"].startswith("actions/checkout@"), source["uses"])
         # The host is the authority on order. A head check here would stop an approved
         # apply that the host is willing to run, so no step asks GitHub for the head.
@@ -4320,12 +4320,12 @@ class SecondRunChangedTaskTests(unittest.TestCase):
         sandbox = self.sandbox(self.SECOND)
         result = self.apply(sandbox)
         self.assertIn(self.LINE, result.log)
-        self.assertEqual(sorted((sandbox.temp / "ansible-apply").glob("second.*")), [])
+        self.assertEqual(sorted((sandbox.temp / "ansible-apply").glob("host.err.*.clean")), [])
 
     def test_the_cleaned_output_is_written_under_a_private_umask(self) -> None:
         text = find_step_named("apply", "Apply on each host")["run"]
         self.assertIn('(umask 077 && : > "$cleaned") || return 0', text)
-        self.assertIn('"$work"/second.*.clean', text)
+        self.assertIn('cleaned="$work/host.err.$(printf \'%05d\' "$num").clean"', text)
 
 
 def changed_lines(text: str) -> list[str]:
@@ -10132,7 +10132,7 @@ class PushOffTests(unittest.TestCase):
                         added |= {"Name the hosts this run settled"}
                     if label == "gated" and name == "apply":
                         # The shared actions, checked out for the script that names a failed task.
-                        added |= {"Take the commit of the shared actions the plan resolved", "Check out the shared actions at that commit", "Verify the checkout is that commit", "Stop the SSH agent"}
+                        added |= {"Take the commit of the shared actions the plan resolved", "Check out the shared actions at that commit", "Verify the checkout is that commit", "Stop the SSH agent", "Check out the repository at the planned commit, to name a changed task"}
                     self.assertEqual([s for s in steps if s not in added], FROZEN_STEP_NAMES[(label, name)])
 
     def test_every_step_the_push_route_adds_is_conditional_on_the_push_decision_or_only_makes_it(self) -> None:

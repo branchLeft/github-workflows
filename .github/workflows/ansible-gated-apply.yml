@@ -1425,11 +1425,11 @@ jobs:
 
       - name: Check out the repository at the planned commit, to name a changed task
         # Read-only, at the commit the plan checked: the second run's changed tasks are named from its roles.
-        # Skipped when roles-dir is empty, so naming is off with it. The naming reads only what this checkout holds.
+        # Skipped when roles-dir is empty, so naming is off with it. The checkout is this run's commit, which the
+        # guard above has already matched to the planned commit.
         if: inputs.roles-dir != ''
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ needs.plan.outputs.sha }}
           path: .src
           persist-credentials: false
 
@@ -1644,7 +1644,7 @@ jobs:
           # environment; the log gets counts only.
           python3 "$fanout_script" waves --out "$fanout/waves.txt" || fail "The hosts could not be put in waves."
           # The agent stops and the public lines go on every way out of the step, a refusal included.
-          trap 'stop_agent; rm -f "$work/known_hosts" "$work"/*.pub "$work/jump_config" "$work/host.err" "$work"/host.err.* "$work"/host.tail.* "$work"/second.*.clean' EXIT
+          trap 'stop_agent; rm -f "$work/known_hosts" "$work"/*.pub "$work/jump_config" "$work/host.err" "$work"/host.err.* "$work"/host.tail.*' EXIT
           start_agent
           (umask 077 && printf '%s\n' "$KNOWN_HOSTS" > "$work/known_hosts")
           load_key id "$SSH_KEY"
@@ -1869,7 +1869,7 @@ jobs:
             [ -s "$errfile" ] || return 0
             hostpart="${dest#*@}"
             label="host $((10#$num))"
-            cleaned="$work/second.$(printf '%05d' "$num").clean"
+            cleaned="$work/host.err.$(printf '%05d' "$num").clean"
             (umask 077 && : > "$cleaned") || return 0
             head -c 300000 "$errfile" | tr -d '\000-\010\013\014\016-\037\177' \
               | awk -v d="$dest" -v h="$hostpart" -v label="$label" -v jd="$JUMP_HOST" -v jh="${JUMP_HOST#*@}" -v jd2="$JUMP2_HOST" -v jh2="${JUMP2_HOST#*@}" '

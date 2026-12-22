@@ -797,8 +797,7 @@
             "uses": "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
             "with": {
               "path": ".src",
-              "persist-credentials": false,
-              "ref": "${{ needs.plan.outputs.sha }}"
+              "persist-credentials": false
             }
           },
           {
@@ -827,7 +826,7 @@
             },
             "id": "apply",
             "name": "Apply on each host, then run it again to prove nothing is left to change",
-            "run-sha256": "acf91842a2e1cc5bd06a21c94ab1e9b740a5e41b20cf4401ff370f2915290de4"
+            "run-sha256": "1d9029d685848e3485b4cf08c23246a6cd39edbb420204e31e1db39b0a12ac76"
           },
           {
             "if": "always()",
