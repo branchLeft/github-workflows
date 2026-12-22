@@ -826,7 +826,7 @@
             },
             "id": "apply",
             "name": "Apply on each host, then run it again to prove nothing is left to change",
-            "run-sha256": "1d9029d685848e3485b4cf08c23246a6cd39edbb420204e31e1db39b0a12ac76"
+            "run-sha256": "f043c9ee2b36df69db15ee7e9dafc6fe42cf4307c36f61eb6c8ad956737e8133"
           },
           {
             "if": "always()",

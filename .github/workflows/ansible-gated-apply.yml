@@ -1888,7 +1888,7 @@ jobs:
                     gsub(/\003/, "the second jump hop", s)
                     print s
                   }' > "$cleaned" || return 0
-            scan_out=$(python3 "$scan_script" "$cleaned" --keylines <(key_lines) 2> /dev/null) || scan_out=""
+            scan_out=$(python3 "$scan_script" --keylines <(key_lines) "$cleaned" 2> /dev/null) || scan_out=""
             if [ "$(printf '%s\n' "$scan_out" | sed -n 's/^hits=//p')" != none ]; then
               echo "$label: changed tasks not named: the output held a secret-shaped line or could not be scanned."
               return 0
