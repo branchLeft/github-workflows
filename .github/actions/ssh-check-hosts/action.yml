@@ -1359,6 +1359,20 @@ runs:
           cat "$rows"
           cat "$details"
         } > "$summary"
+        # GitHub keeps one step's job summary to 1 MiB (1048576 bytes). Past that it drops the summary and the
+        # step stays green, so an approval could be asked for a plan nobody saw. The finished text is measured
+        # in bytes here, every fence and escape included, against a limit with a margin under 1 MiB. Over the
+        # limit the step fails closed with a plain message and writes none of the plan.
+        summary_limit=1000000
+        summary_bytes=$(LC_ALL=C wc -c < "$summary" | tr -d ' ')
+        if [ "$summary_bytes" -gt "$summary_limit" ]; then
+          {
+            printf 'The plan is too large to show in one job summary: %s bytes, and the limit is %s bytes.\n\n' "$summary_bytes" "$summary_limit"
+            printf 'No plan is shown, so no approval is requested. Split the change.\n'
+          } > "$GITHUB_STEP_SUMMARY"
+          echo "::error::The plan is too large to show in one job summary ($summary_bytes bytes; the limit is $summary_limit). No approval is requested."
+          exit 1
+        fi
         cat "$summary" >> "$GITHUB_STEP_SUMMARY"
         echo "outcome=$outcome" >> "$GITHUB_OUTPUT"
         echo "detail=${detail:-none}" >> "$GITHUB_OUTPUT"

@@ -7895,6 +7895,19 @@ class ReportLogTests(unittest.TestCase):
     def test_a_diff_of_350001_bytes_is_withheld_with_limit_per_host(self) -> None:
         self.boundary_case(("+" + "a" * 98 + "\n") * 3499 + "+" + "a" * 99 + "\n", 350001, shown=False)
 
+    def test_a_backtick_filled_plan_at_the_cap_fails_closed_before_its_summary_passes_one_step_limit(self) -> None:
+        # One host's diff of 350000 bytes, all backticks: under the per-host cap, so it is shown. Its fence is one
+        # backtick longer than the longest run, written at the top and the bottom, so the summary is about 1.05 MB,
+        # past GitHub's 1 MiB step limit. Such a summary would be dropped with the step green. The step must fail
+        # closed, write no plan, and name the size.
+        body = "`" * 349999 + "\n"
+        self.assertEqual(len(body.encode("latin-1")), 350000)
+        _, result = self.report(drift_answers(alpha=DRIFT_CLEAN, bravo=(11, summary_line("would-change", 11, "check", "@SHA@", 1), body)))
+        self.assertNotEqual(result.code, 0, result.log)
+        self.assertIn("The plan is too large to show in one job summary", result.log)
+        self.assertNotIn("`" * 1000, result.summary)
+        self.assertLess(len(result.summary.encode("latin-1")), 1000)
+
     def test_a_diff_under_the_per_host_cap_that_takes_the_total_past_900000_is_withheld_with_limit_total(self) -> None:
         # Each diff is 250000 bytes, under the 350000 per-host cap. Three are shown (750000 in all); the fourth would
         # take the running total to 1000000, so it is withheld and its line names the total cap alone.
