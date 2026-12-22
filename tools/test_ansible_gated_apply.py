@@ -1046,8 +1046,12 @@ class StructureTests(unittest.TestCase):
         # and the apply exactly as before. The checkout of the shared actions, for the one script
         # that names a failed task, is unconditional and is the only other `uses` step.
         for step in steps:
-            if step.get("uses") and step["with"].get("path") in (".gw", ".src"):
+            if step.get("uses") and step["with"].get("path") == ".gw":
                 self.assertNotIn("if", step)
+            elif step.get("uses") and step["with"].get("path") == ".src":
+                # Skipped with an empty roles-dir. No continue-on-error: the repository forbids it in this workflow.
+                self.assertEqual(step["if"], "inputs.roles-dir != ''")
+                self.assertNotIn("continue-on-error", step)
             elif step.get("uses"):
                 self.assertEqual(step["if"], "steps.guard.outputs.push == 'true'")
             elif step.get("name") == "Stop the SSH agent":
@@ -4303,6 +4307,25 @@ class SecondRunChangedTaskTests(unittest.TestCase):
         result = self.apply(sandbox)
         self.assertEqual(result.code, 0, result.log)
         self.assertEqual(changed_lines(result.log), [])
+
+    def test_a_missing_source_checkout_does_not_stop_a_clean_apply(self) -> None:
+        sandbox = Sandbox(self)
+        sandbox.host(HOST_ONE, 10, APPLIED, second=(0, UNCHANGED, ""))
+        self.assertFalse((sandbox.dir / "apply-workspace" / ".src").exists())
+        result = self.apply(sandbox)
+        self.assertEqual(result.code, 0, result.log)
+        self.assertNotIn("Host 1, the second run", result.log)
+
+    def test_the_cleaned_output_is_removed_when_the_step_ends(self) -> None:
+        sandbox = self.sandbox(self.SECOND)
+        result = self.apply(sandbox)
+        self.assertIn(self.LINE, result.log)
+        self.assertEqual(sorted((sandbox.temp / "ansible-apply").glob("second.*")), [])
+
+    def test_the_cleaned_output_is_written_under_a_private_umask(self) -> None:
+        text = find_step_named("apply", "Apply on each host")["run"]
+        self.assertIn('(umask 077 && : > "$cleaned") || return 0', text)
+        self.assertIn('"$work"/second.*.clean', text)
 
 
 def changed_lines(text: str) -> list[str]:
