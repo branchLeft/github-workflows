@@ -543,6 +543,29 @@ class HeldByTests(GateTestCase):
         out = space.outputs()
         self.assertEqual((out["exempted"], out["blocking"]), ("1", "1"))
 
+    def test_a_held_by_claim_covers_only_the_flaw_it_names_and_only_in_the_library_it_names(self):
+        other_flaw = match("CVE-2026-0002", "High", fix_state="fixed", fix_versions=["3.0.2"], version="3.0.1")
+        for label, entry in {
+            "a different flaw in the same library": exemption(**{"held-by": held()}),
+            "a different library with the same flaw": exemption(vulnerability="CVE-2026-0002", package="another-package", **{"held-by": held()}),
+        }.items():
+            with self.subTest(case=label):
+                space = self.workspace([other_flaw], [entry])
+                self.assertEqual(space.run()[0], 1)
+                out = space.outputs()
+                self.assertEqual((out["exempted"], out["blocking"]), ("0", "1"))
+
+    def test_a_held_by_claim_stops_covering_the_day_after_it_expires(self):
+        last_day = self.workspace([self.fixed_high()], [exemption(granted="2026-10-11", expires="2026-11-09", **{"held-by": held(checked="2026-10-10")})])
+        self.assertEqual(last_day.run()[0], 0)
+        day_after = self.workspace([self.fixed_high()], [exemption(granted="2026-10-10", expires="2026-11-08", **{"held-by": held(checked="2026-10-10")})])
+        self.assertEqual(day_after.run()[0], 1)
+
+    def test_a_held_by_claim_still_needs_a_reason(self):
+        for reason in ("", "   "):
+            with self.subTest(reason=reason):
+                self.assertEqual(self.workspace([self.fixed_high()], [exemption(reason=reason, **{"held-by": held()})]).run()[0], 1)
+
     def test_a_held_by_claim_never_covers_a_critical_finding(self):
         critical_fixed = match("CVE-2026-0001", "Critical", fix_state="fixed", fix_versions=["3.0.2"])
         self.assertEqual(self.workspace([critical_fixed], [exemption(**{"held-by": held(), "approved-by": "NAME-OR-ROLE, recorded"})]).run()[0], 1)
@@ -907,7 +930,8 @@ class SabotageTests(unittest.TestCase):
             "    if expires < today:\n",
             "    if False:\n",
             {"test_an_expired_exemption_fails_the_job_and_covers_nothing",
-             "test_an_expired_exemption_fails_even_when_it_covers_no_finding"},
+             "test_an_expired_exemption_fails_even_when_it_covers_no_finding",
+             "test_a_held_by_claim_stops_covering_the_day_after_it_expires"},
         ),
         "thirty-day limit not checked": (
             "    if (expires - granted).days > MAX_EXEMPTION_DAYS:\n",
@@ -981,6 +1005,11 @@ class SabotageTests(unittest.TestCase):
             '    return match.severity != "critical"  # control: exact version, and never a critical\n',
             {"test_a_held_by_claim_for_another_installed_version_blocks_the_fixed_finding",
              "test_another_version_of_the_same_package_in_the_image_still_blocks"},
+        ),
+        "an exemption covers a flaw or a library it does not name": (
+            "    if exemption.package != match.package or exemption.vulnerability not in match.ids:\n        return False\n",
+            "",
+            {"test_a_held_by_claim_covers_only_the_flaw_it_names_and_only_in_the_library_it_names"},
         ),
         "a held-by claim covers a critical finding": (
             '    return held.package_version == match.version and match.severity != "critical"  # control: exact version, and never a critical\n',
