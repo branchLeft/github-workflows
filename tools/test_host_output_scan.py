@@ -26,6 +26,10 @@ FAILED = (
 ALLOWANCE = "hetzner/provision/branchleft-verify-image|export GH_TOKEN=placeholder-not-a-credential"
 
 
+# The private-key header, built from two parts at run time so this source holds no full header line.
+PRIVATE_HEADER = "-----BEGIN " + "OPENSSH PRIVATE KEY-----"
+
+
 class Output:
     """What the script printed: its two lines, and its exit status."""
 
@@ -237,7 +241,7 @@ class HostOutputScanTests(unittest.TestCase):
     def test_every_report_line_is_built_from_a_number_a_pattern_name_or_a_task_header_name(self) -> None:
         text = (
             "TASK [r : one] ***\n--- before\n+password: leakvalue0123456789\n"
-            "TASK [r : two] ***\n+-----BEGIN OPENSSH PRIVATE KEY-----\n+leakbody\n"
+            "TASK [r : two] ***\n+" + PRIVATE_HEADER + "\n+leakbody\n"
             "TASK [r : three] ***\n+x: eyJhbGciOiJIUzI1NiJ9.eyJ" "zdWIiOiIxMjM0NTY3ODkwIn0.\n"
         )
         line = re.compile(

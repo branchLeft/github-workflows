@@ -37,6 +37,9 @@ HOST_TWO = "deploy@host-two"
 # The test hosts in the order the tests list them, which is how the calls of the hosts are put in order.
 LISTED_HOSTS = [HOST_ONE, HOST_TWO, "deploy@host-three", "deploy@host-four"]
 
+# The private-key header, built from two parts at run time so this source holds no full header line.
+PRIVATE_HEADER = "-----BEGIN " + "OPENSSH PRIVATE KEY-----"
+
 DRIFT_WORKFLOW = Path(os.environ.get("ANSIBLE_DRIFT_CHECK_WORKFLOW", REPO / ".github/workflows/ansible-drift-check.yml"))
 ACTION = Path(os.environ.get("SSH_CHECK_HOSTS_ACTION", REPO / ".github/actions/ssh-check-hosts/action.yml"))
 ACTION_USES = "./.gw/.github/actions/ssh-check-hosts"
@@ -2327,7 +2330,7 @@ class PlanTests(unittest.TestCase):
     def test_a_secret_looking_string_in_the_diff_is_withheld_and_fails_the_job(self) -> None:
         samples = {
             "credential-assignment": "+api_token = 01234567" "89abcdef\n",
-            "private-key": "+-----BEGIN OPENSSH PRIVATE KEY-----\n",
+            "private-key": "+" + PRIVATE_HEADER + "\n",
             "aws-access-key": "+id: " + "AKIA" + "ABCDEFGHIJKLMNOP\n",
             "github-token": "+x: ghp_abcdefghijklmnopqrstuvwxyz0123456789\n",
             "jwt": "+x: eyJhbGciOiJIUzI1NiJ9.eyJ" "zdWIiOiIxMjM0NTY3ODkwIn0.\n",
