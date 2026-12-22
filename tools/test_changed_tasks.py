@@ -537,6 +537,24 @@ class CommandTests(unittest.TestCase):
             "host 3: changed task: role=r; task=[Same task]; source=ansible/roles/r/tasks/main.yml:1; results=1",
         )
 
+    def test_a_checkout_of_the_commit_names_the_task_and_no_gh_is_called(self) -> None:
+        tasks = self.dir / "src/ansible/roles/r/tasks"
+        tasks.mkdir(parents=True)
+        (tasks / "main.yml").write_text("- name: Same task\n  a: 1\n")
+        self.stub_gh("echo called >> \"$FILES/gh.called\"; exit 1\n")
+        done = self.run_script(output(("r : Same task", [CHANGED])), "--source-root", str(self.dir / "src"), "--roles-dir", "ansible/roles")
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual(
+            done.stdout.splitlines()[1],
+            "host 3: changed task: role=r; task=[Same task]; source=ansible/roles/r/tasks/main.yml:1; results=1",
+        )
+        self.assertFalse((self.files / "gh.called").exists())
+
+    def test_a_checkout_with_a_roles_directory_that_escapes_it_names_nothing(self) -> None:
+        done = self.run_script(output(("r : Same task", [CHANGED])), "--source-root", str(self.dir / "src"), "--roles-dir", "../roles")
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertNotIn("changed task:", done.stdout)
+
     def test_a_gh_that_fails_leaves_the_count_and_exit_zero(self) -> None:
         self.stub_gh("echo boom >&2\nexit 1\n")
         done = self.run_script(output(("r : Same task", [CHANGED])), "--repo", "org/repo", "--sha", SHA, "--roles-dir", "ansible/roles")

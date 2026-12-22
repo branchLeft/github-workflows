@@ -792,6 +792,15 @@
             "run-sha256": "0925f1683a9852e14e42c4e4a80fee04aa9f0d3ff781361cabeae758f0cca9e6"
           },
           {
+            "if": "inputs.roles-dir != ''",
+            "name": "Check out the repository at the planned commit, to name a changed task",
+            "uses": "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+            "with": {
+              "path": ".src",
+              "persist-credentials": false
+            }
+          },
+          {
             "env": {
               "APPLY_HOSTS": "${{ steps.guard.outputs.apply_hosts }}",
               "APPLY_NAMES": "${{ needs.plan.outputs.apply_names }}",
@@ -811,12 +820,13 @@
               "PUSH_DELIVERY_NAME": "${{ inputs.push-delivery-name }}",
               "PUSH_HOSTS": "${{ secrets.ssh_push_hosts }}",
               "PUSH_PLAYBOOK": "${{ inputs.push-playbook }}",
+              "ROLES_DIR": "${{ inputs.roles-dir }}",
               "SHA": "${{ needs.plan.outputs.sha }}",
               "SSH_KEY": "${{ secrets.ssh_apply_key }}"
             },
             "id": "apply",
             "name": "Apply on each host, then run it again to prove nothing is left to change",
-            "run-sha256": "02b71394b9f927a83bb8785330d6afca250d84fe2a89795debeee6f280e93461"
+            "run-sha256": "f043c9ee2b36df69db15ee7e9dafc6fe42cf4307c36f61eb6c8ad956737e8133"
           },
           {
             "if": "always()",
@@ -1363,6 +1373,12 @@
             "required": false,
             "type": "string"
           },
+          "roles-dir": {
+            "default": "ansible/roles",
+            "description": "The directory of the caller's repository, as a path from its root, that holds one directory per role. When a host's second run changes something, its log and job summary name each changed task by role and by the name and file:line the repository holds at the planned commit, read from a checkout of that commit, as the plan names them. Empty turns the naming off.",
+            "required": false,
+            "type": "string"
+          },
           "run-shards-on-delivery": {
             "default": true,
             "description": "true (the default) runs the Molecule shard matrix on a delivery as it runs on every other run. false never runs it on a delivery, a push to the default branch that reaches a host, and then lint always runs there, on the merge queue's proof too: the delivery goes from discover and lint to the plan. Pull requests and every run that reaches no host are unchanged and run the shards. The gate `Ansible checks passed` then expects the shard job skipped on a delivery and judges lint, plan and apply as before.",
@@ -1601,7 +1617,7 @@
           },
           {
             "name": "Run the first half of the tests of the workflow's steps",
-            "run-sha256": "d2a7d617493e199e5abbc1a9f48756fec6ded97109c4b3a1555201260df3145f"
+            "run-sha256": "57287ada0cf00fb36138a983dcaf7313d03b90a01fc42968f23eb411775a4bbb"
           },
           {
             "name": "Run the tests of the script that reports what each host's job did",
