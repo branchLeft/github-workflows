@@ -101,6 +101,47 @@ class DestructiveStepsTests(unittest.TestCase):
                     guard.destructive_steps(_plan((op, _URN_SERVER))), [("mail-server", op)]
                 )
 
+    def test_an_unknown_op_kind_on_a_protected_type_is_reported(self):
+        # Default deny: a step kind this gate has never seen is destructive
+        # until it is listed as leaving the resource in place.
+        self.assertEqual(
+            guard.destructive_steps(_plan(("zz-unknown-kind", _URN_SERVER))),
+            [("mail-server", "zz-unknown-kind")],
+        )
+
+    def test_every_destroying_op_on_a_protected_type_is_reported(self):
+        for op in (
+            "delete",
+            "replace",
+            "create-replacement",
+            "delete-replaced",
+            "read-replacement",
+            "import-replacement",
+            "discard",
+            "discard-replaced",
+            "remove-pending-replace",
+        ):
+            with self.subTest(op=op):
+                self.assertEqual(
+                    guard.destructive_steps(_plan((op, _URN_SERVER))), [("mail-server", op)]
+                )
+
+    def test_every_harmless_op_on_a_protected_type_is_not_reported(self):
+        for op in sorted(guard.HARMLESS_OPS):
+            with self.subTest(op=op):
+                self.assertEqual(guard.destructive_steps(_plan((op, _URN_SERVER))), [])
+
+    def test_the_harmless_ops_are_exactly_these_six(self):
+        # Adding a kind here is a reviewed edit: it is the list that lets a
+        # step on a protected type pass unreported.
+        self.assertEqual(
+            guard.HARMLESS_OPS,
+            frozenset({"same", "create", "update", "read", "refresh", "import"}),
+        )
+
+    def test_an_unknown_op_kind_on_an_unprotected_type_is_not_reported(self):
+        self.assertEqual(guard.destructive_steps(_plan(("zz-unknown-kind", _URN_ROUTE))), [])
+
     def test_component_child_is_protected_through_parent_chain(self):
         self.assertEqual(
             guard.destructive_steps(_plan(("delete", _URN_CHILD))),
@@ -475,11 +516,14 @@ class SabotageTests(unittest.TestCase):
 
     SCRIPT = "assert-no-hetzner-deletes.py"
     CASES = {
-        "ops containing 'replace' no longer destructive": (
+        "an unlisted op waved through by word matching again": (
             SCRIPT,
-            'DESTRUCTIVE_SUBSTRINGS = ("delete", "replace")',
-            'DESTRUCTIVE_SUBSTRINGS = ("delete",)',
-            {"DestructiveStepsTests.test_every_replace_flavoured_op_is_destructive"},
+            "        if op in HARMLESS_OPS:\n            continue\n",
+            '        if op in HARMLESS_OPS or not any(word in op for word in ("delete", "replace")):\n            continue\n',
+            {
+                "DestructiveStepsTests.test_an_unknown_op_kind_on_a_protected_type_is_reported",
+                "DestructiveStepsTests.test_every_destroying_op_on_a_protected_type_is_reported",
+            },
         ),
         "servers no longer protected": (
             SCRIPT,
