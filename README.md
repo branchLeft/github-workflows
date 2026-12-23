@@ -1651,9 +1651,10 @@ networks, subnets, routes, firewalls and their attachments, SSH keys, placement
 groups and reverse DNS records, plus the stack and its providers). Everything else is `PAID`:
 servers, volumes, load balancers, IPs and buckets, any unknown type, a preview
 that errored, and a preview it cannot read. Rules, the list and its limits:
-[`spend-gate.md`](.github/actions/spend-gate/spend-gate.md). No workflow calls it
-yet. It loads the preview parser from `plan-has-changes` at the same revision, so
-a caller pins this repository once.
+[`spend-gate.md`](.github/actions/spend-gate/spend-gate.md). shared-infra and
+ghost-platform call it to choose which environment an apply waits in. It loads
+the preview parser from `plan-has-changes` at the same revision, so a caller pins
+this repository once.
 
 | Input | Default | Meaning |
 | --- | --- | --- |
