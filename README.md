@@ -1647,8 +1647,8 @@ interface: the check fails, rather than passing, if that layout goes.
 Decides whether a Pulumi preview could cost money. Reads the same
 `pulumi preview --json` file as `plan-has-changes` and says `FREE` only when
 every resource that changes is of a type on an explicit free list (Hetzner
-networks, subnets, routes, firewalls and their attachments, SSH keys and
-placement groups, plus the stack and its providers). Everything else is `PAID`:
+networks, subnets, routes, firewalls and their attachments, SSH keys, placement
+groups and reverse DNS records, plus the stack and its providers). Everything else is `PAID`:
 servers, volumes, load balancers, IPs and buckets, any unknown type, a preview
 that errored, and a preview it cannot read. Rules, the list and its limits:
 [`spend-gate.md`](.github/actions/spend-gate/spend-gate.md). No workflow calls it

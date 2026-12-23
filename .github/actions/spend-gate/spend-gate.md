@@ -72,6 +72,7 @@ not look through a component it does not know.
 - `hcloud:index/firewallAttachment:FirewallAttachment`
 - `hcloud:index/sshKey:SshKey`
 - `hcloud:index/placementGroup:PlacementGroup`
+- `hcloud:index/rdns:Rdns`
 
 The tokens come from the public hcloud provider schema. `test_spend_gate.py` pins
 the list to exactly these, so widening it is a visible edit to a test.

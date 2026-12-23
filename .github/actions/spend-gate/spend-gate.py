@@ -37,6 +37,7 @@ FREE_TYPES = frozenset(
         "hcloud:index/firewallAttachment:FirewallAttachment",
         "hcloud:index/sshKey:SshKey",
         "hcloud:index/placementGroup:PlacementGroup",
+        "hcloud:index/rdns:Rdns",
     }
 )
 # Every op that changes a resource. Anything else (refresh, read, discard,
