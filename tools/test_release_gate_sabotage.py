@@ -125,6 +125,41 @@ CASES = [
         "if False:",
         "test_only_none_fragments_release_nothing",
     ),
+    Case(
+        "the command ignores the tags git has",
+        "release_next.py",
+        "release = plan(git_tags(args.root), read_fragments(args.root))",
+        "release = plan([], read_fragments(args.root))",
+        "test_version_prints_only_the_next_tag_after_the_latest_git_tag",
+    ),
+    Case(
+        "a tag of any name is read as a version",
+        "release_next.py",
+        '["git", "tag", "--list", "v*"]',
+        '["git", "tag", "--list"]',
+        "test_tags_are_read_from_git_and_only_version_tags",
+    ),
+    Case(
+        "no pending release still prints a version",
+        "release_next.py",
+        'print("release_next: no release pending", file=sys.stderr)',
+        'print("v0.0.0")',
+        "test_version_prints_nothing_on_stdout_when_no_release_is_pending",
+    ),
+    Case(
+        "printing the notes also applies them",
+        "release_next.py",
+        "        print(changelog_entry(release))",
+        "        print(changelog_entry(release))\n        apply(args.root, release)",
+        "test_notes_prints_the_entry_and_writes_nothing",
+    ),
+    Case(
+        "the summary also applies the release",
+        "release_next.py",
+        "        count = len(release.fragments)",
+        "        apply(args.root, release)\n        count = len(release.fragments)",
+        "test_the_default_prints_a_summary_and_writes_nothing",
+    ),
 ]
 
 
