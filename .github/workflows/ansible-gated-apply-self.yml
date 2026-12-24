@@ -102,6 +102,7 @@ jobs:
           test_ansible_gated_apply.ApplyHostKeyTests test_ansible_gated_apply.ApplyJump2Tests
           test_ansible_gated_apply.ApplyJumpTests test_ansible_gated_apply.ApplyTests
           test_ansible_gated_apply.ApplyTriggerEventTests test_ansible_gated_apply.ChangedTaskLogTests
+          test_ansible_gated_apply.SecondRunChangedTaskTests
           test_ansible_gated_apply.ConcurrencyTests test_ansible_gated_apply.ConfirmMergeGroupTests
           test_ansible_gated_apply.DeliveryDoesNotStarveTests test_ansible_gated_apply.DependabotTests
           test_ansible_gated_apply.DiscoverTests test_ansible_gated_apply.DriftGuardTests

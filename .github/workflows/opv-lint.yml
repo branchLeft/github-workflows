@@ -15,7 +15,7 @@ name: opv-lint (reusable)
 #
 #   jobs:
 #     opv-lint:
-#       uses: branchLeft/github-workflows/.github/workflows/opv-lint.yml@v1.0.6
+#       uses: branchLeft/github-workflows/.github/workflows/opv-lint.yml@vX.Y.Z
 
 on:
   workflow_call:

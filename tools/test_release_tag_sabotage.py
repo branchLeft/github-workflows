@@ -29,6 +29,14 @@ CASES = [
     Case("walk does not stop at a tagged release", "            break", "            continue"),
     Case("pending not oldest first", "return list(reversed(found))", "return found"),
     Case("tag ref path wrong", '"ref": f"refs/tags/{version}"', '"ref": f"refs/heads/{version}"'),
+    Case("history follows every parent", '"--first-parent", ', ""),
+    Case("history is not bounded", 'f"-n{HISTORY_LIMIT}", ', ""),
+    Case("a reply with no tag object is not refused", "    if not isinstance(tag_sha, str):", "    if False:"),
+    Case("the repo is not validated", "    if REPO.fullmatch(args.repo) is None:", "    if False:"),
+    Case("the tip is tagged, not the release commit", "cut(args.repo, sha, version, gh_api)", 'cut(args.repo, "HEAD", version, gh_api)'),
+    Case("a plan cuts the tag", "        if args.plan:", "        if False:"),
+    Case("only the newest pending release is handled", "    for version, sha in pending:", "    for version, sha in pending[-1:]:"),
+    Case("every tag counts as a version tag", '"tag", "--list", "v*"', '"tag", "--list"'),
 ]
 
 
