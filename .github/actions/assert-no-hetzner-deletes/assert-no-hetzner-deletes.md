@@ -40,11 +40,17 @@ state, and moving a gateway or re-attaching a host has to stay an ordinary apply
 `hcloud:index/networkRoute:NetworkRoute` and
 `hcloud:index/serverNetwork:ServerNetwork`.
 
-A step whose op contains `delete` or `replace` destroys, or schedules the
-destruction of, the resource it names. That covers `delete`, `delete-replaced`,
+The gate denies by default. A step on a protected type is reported unless its op
+is one of the kinds that leave the resource in place: `same`, `create`, `update`,
+`read`, `refresh` and `import`. Any other op, including one this gate has never
+seen, is reported under its own name. That covers `delete`, `delete-replaced`,
 `replace`, `create-replacement`, `read-replacement`, `import-replacement`,
-`discard-replaced` and `remove-pending-replace` without listing them, so a future
-op name has to avoid both words to slip through.
+`discard`, `discard-replaced` and `remove-pending-replace`. A new Pulumi op name
+therefore cannot pass unreported until someone reviews it and adds it to the
+harmless list.
+
+Behaviour change: `discard` on a protected type is now reported. The old rule
+passed it, because the word matching found neither `delete` nor `replace` in it.
 
 **Anything it cannot read fails.** A missing or malformed preview, a JSON value
 that is not a plan, a step without an `op` or a `urn`, and a URN that is not a

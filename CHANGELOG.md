@@ -1,5 +1,19 @@
 # Changelog
 
+## v2.5.0
+
+### Minor
+
+- A host plan can be shown whole up to 350000 bytes (was 300000). A plan whose job summary would pass one step's 1 MiB limit now fails the plan step closed, with no approval asked.
+- `assert-no-hetzner-deletes` now reports every plan step kind on a protected type except `same`, `create`, `update`, `read`, `refresh` and `import`; a `discard` step, and any kind the guard does not know, is reported where before it passed.
+- The image scan takes an optional `held-by` part in an exemption: a dated waiver for one flaw in one library at one exact version, when an upstream release still ships it although a fix exists. It never covers a critical flaw, and it ends within 30 days. Entries without it behave as before.
+
+## v2.4.0
+
+### Minor
+
+- When a host's second run changes something, the apply's log and job summary name each changed task by role, task and source line, as the plan does. A caller sees the extra lines; the verdicts, exit codes and outputs are unchanged. The caller needs no new input: `roles-dir` defaults to `ansible/roles`.
+
 ## v2.3.1
 
 ### Patch

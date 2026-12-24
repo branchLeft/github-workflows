@@ -7,7 +7,8 @@ The reusable sender of one routine step to one host, over the gated pull
 the request that role accepts and judges the one line it answers with.
 
 `ansible-gated-apply.yml` is not changed. It cannot carry a step: its plan and
-apply run only for a push, its apply runs only when a check-mode plan found a
+apply run only for a push, a schedule or a manual run on the default branch of the
+repository itself, its apply runs only when a check-mode plan found a
 change (a `never` step is invisible to check mode), and its answer pattern pins
 `mode=apply`. A test pins those three facts (`ApplyWorkflowUntouchedTests`).
 

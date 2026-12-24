@@ -999,6 +999,7 @@ class StructureTests(unittest.TestCase):
                 "FAILED_TASKS": "${{ needs.plan.outputs.failed_tasks }}",
                 "ONLY_HOSTS": "${{ inputs.only-hosts }}",
                 "APPLY_NAMES": "${{ needs.plan.outputs.apply_names }}",
+                "ROLES_DIR": "${{ inputs.roles-dir }}",
             }),
             ("plan", "Read the task record of the caller's previous run", {
                 "GH_TOKEN": "${{ github.token }}",
@@ -1035,6 +1036,7 @@ class StructureTests(unittest.TestCase):
                 "Take the commit of the shared actions the plan resolved",
                 "Check out the shared actions at that commit",
                 "Verify the checkout is that commit",
+                "Check out the repository at the planned commit, to name a changed task",
                 "Apply on each host, then run it again to prove nothing is left to change",
                 "Stop the SSH agent",
             ],
@@ -1046,12 +1048,20 @@ class StructureTests(unittest.TestCase):
         for step in steps:
             if step.get("uses") and step["with"].get("path") == ".gw":
                 self.assertNotIn("if", step)
+            elif step.get("uses") and step["with"].get("path") == ".src":
+                # Skipped with an empty roles-dir. No continue-on-error: the repository forbids it in this workflow.
+                self.assertEqual(step["if"], "inputs.roles-dir != ''")
+                self.assertNotIn("continue-on-error", step)
             elif step.get("uses"):
                 self.assertEqual(step["if"], "steps.guard.outputs.push == 'true'")
             elif step.get("name") == "Stop the SSH agent":
                 self.assertEqual(step["if"], "always()")
             else:
                 self.assertNotIn("if", step, step.get("name"))
+        # The planned commit's roles are read from that checkout, not from the API: the step holds no token.
+        source = [step for step in steps if step.get("name", "").startswith("Check out the repository at the planned commit")][0]
+        self.assertEqual(source["with"], {"path": ".src", "persist-credentials": False})
+        self.assertTrue(source["uses"].startswith("actions/checkout@"), source["uses"])
         # The host is the authority on order. A head check here would stop an approved
         # apply that the host is willing to run, so no step asks GitHub for the head.
         for step in steps:
@@ -2211,7 +2221,7 @@ class PlanTests(unittest.TestCase):
         self.assertEqual(result.outputs["failed_hosts"], "1")
 
     def test_skip_failed_hosts_never_passes_a_withheld_or_oversize_diff_or_any_other_failure_kind(self) -> None:
-        oversize = ("+" + "a" * 99 + "\n") * 3200
+        oversize = ("+" + "a" * 99 + "\n") * 3500  # 353500 bytes: over the 350000-byte per-host cap
         cases = {
             "a diff withheld for a secret pattern": (11, WOULD_CHANGE, "--- before\n+api_token = 01234567" "89abcdef\n"),
             "a diff too large to show": (11, WOULD_CHANGE, oversize),
@@ -3196,6 +3206,7 @@ def apply_env(**changes: str) -> dict[str, str]:
         "FAILED_TASKS": "",
         "ONLY_HOSTS": "",
         "APPLY_NAMES": "alpha bravo charlie",
+        "ROLES_DIR": "ansible/roles",
     }
     values.update(changes)
     if "APPLY_HOSTS" not in changes:
@@ -4231,6 +4242,94 @@ class ChangedTaskLogTests(unittest.TestCase):
         sandbox.host(HOST_TWO, 0, CLEAN)
         result = self.plan(sandbox, SKIP_FAILED_HOSTS="true")
         self.assertEqual(self.changed_lines(result), [])
+
+
+class SecondRunChangedTaskTests(unittest.TestCase):
+    """A second run that changed something names its changed tasks, in the log and the job summary, as the plan does.
+
+    The roles are read from the checkout of the planned commit (.src), never from the API: the apply step holds no token.
+    The verdict, the exit and the failure of the host are those of a run that names nothing.
+    """
+
+    SECOND = "TASK [r : Same task] ****\nchanged: [localhost]\nTASK [r : Other task] ****\nok: [localhost]\n"
+    HEADER = "host 1: changed tasks: 1 task(s) with 1 changed result(s)"
+    LINE = "host 1: changed task: role=r; task=[Same task]; source=ansible/roles/r/tasks/main.yml:1; results=1"
+    FAILED = "Host 1, the second run, which must change nothing: verdict applied, reason ok, exit 10."
+
+    def sandbox(self, second_err: str, source: bool = True) -> Sandbox:
+        sandbox = Sandbox(self)
+        sandbox.host(HOST_ONE, 10, APPLIED, second=(10, APPLIED, second_err))
+        if source:
+            tasks = sandbox.dir / "apply-workspace" / ".src" / "ansible/roles/r/tasks"
+            tasks.mkdir(parents=True)
+            (tasks / "main.yml").write_text("- name: Same task\n  a: 1\n\n- name: Other task\n  b: 2\n")
+        return sandbox
+
+    def apply(self, sandbox: Sandbox, **changes: str) -> Result:
+        return sandbox.run(find_step_named("apply", "Apply on each host"), apply_env(HOSTS=f"{HOST_ONE}\n", **changes), shared_actions_workspace(sandbox))
+
+    def test_a_second_run_that_changed_something_names_the_changed_task_in_the_log_and_the_summary(self) -> None:
+        result = self.apply(self.sandbox(self.SECOND))
+        self.assertNotEqual(result.code, 0, result.log)
+        self.assertIn(self.FAILED, result.log)
+        self.assertEqual(changed_lines(result.log), [self.HEADER, self.LINE])
+        self.assertEqual(changed_lines(result.summary), [self.HEADER, self.LINE])
+
+    def test_the_names_come_from_the_checkout_and_the_apply_asks_no_api(self) -> None:
+        sandbox = self.sandbox(self.SECOND)
+        result = self.apply(sandbox)
+        self.assertIn(self.LINE, result.log)
+        self.assertFalse((sandbox.stubs / "gh.log").exists())
+
+    def test_with_the_roles_directory_empty_the_verdict_stands_and_nothing_is_named(self) -> None:
+        result = self.apply(self.sandbox(self.SECOND), ROLES_DIR="")
+        self.assertNotEqual(result.code, 0, result.log)
+        self.assertIn(self.FAILED, result.log)
+        self.assertEqual(changed_lines(result.log), [])
+
+    def test_a_second_run_whose_output_holds_a_secret_shaped_line_names_nothing(self) -> None:
+        stderr = "TASK [r : Same task] ****\n--- before\n+api_token = 01234567" "89abcdef\nchanged: [localhost]\n"
+        result = self.apply(self.sandbox(stderr))
+        self.assertNotEqual(result.code, 0, result.log)
+        self.assertIn(self.FAILED, result.log)
+        self.assertNotIn("role=", result.log + result.summary)
+        self.assertNotIn("89abcdef", result.log + result.summary)
+
+    def test_a_checkout_that_cannot_be_read_leaves_the_verdict_and_prints_the_count_only(self) -> None:
+        result = self.apply(self.sandbox(self.SECOND, source=False))
+        self.assertNotEqual(result.code, 0, result.log)
+        self.assertIn(self.FAILED, result.log)
+        self.assertEqual(changed_lines(result.log), ["host 1: changed tasks: not read (1 changed result(s) counted)"])
+
+    def test_a_second_run_that_changed_nothing_names_nothing_and_passes(self) -> None:
+        sandbox = Sandbox(self)
+        sandbox.host(HOST_ONE, 10, APPLIED, second=(0, UNCHANGED, ""))
+        result = self.apply(sandbox)
+        self.assertEqual(result.code, 0, result.log)
+        self.assertEqual(changed_lines(result.log), [])
+
+    def test_a_missing_source_checkout_does_not_stop_a_clean_apply(self) -> None:
+        sandbox = Sandbox(self)
+        sandbox.host(HOST_ONE, 10, APPLIED, second=(0, UNCHANGED, ""))
+        self.assertFalse((sandbox.dir / "apply-workspace" / ".src").exists())
+        result = self.apply(sandbox)
+        self.assertEqual(result.code, 0, result.log)
+        self.assertNotIn("Host 1, the second run", result.log)
+
+    def test_the_cleaned_output_is_removed_when_the_step_ends(self) -> None:
+        sandbox = self.sandbox(self.SECOND)
+        result = self.apply(sandbox)
+        self.assertIn(self.LINE, result.log)
+        self.assertEqual(sorted((sandbox.temp / "ansible-apply").glob("host.err.*.clean")), [])
+
+    def test_the_cleaned_output_is_written_under_a_private_umask(self) -> None:
+        text = find_step_named("apply", "Apply on each host")["run"]
+        self.assertIn('(umask 077 && : > "$cleaned") || return 0', text)
+        self.assertIn('cleaned="$work/host.err.$(printf \'%05d\' "$num").clean"', text)
+
+
+def changed_lines(text: str) -> list[str]:
+    return [line for line in text.splitlines() if ": changed task" in line]
 
 
 class SettledHostsTests(unittest.TestCase):
@@ -7863,8 +7962,53 @@ class ReportLogTests(unittest.TestCase):
         )
         self.assertNotIn("line of changed text", result.log)
 
+    def boundary_case(self, body: str, expected_bytes: int, shown: bool) -> None:
+        self.assertEqual(len(body.encode("latin-1")), expected_bytes)
+        _, result = self.report(drift_answers(alpha=DRIFT_CLEAN, bravo=(11, summary_line("would-change", 11, "check", "@SHA@", 1), body)))
+        if shown:
+            self.assertEqual(result.code, 0, result.log)
+            self.assertEqual(
+                self.host_lines(result),
+                [f"::notice::host 2: kind=drift; note=-; scan-hits=none; diff-bytes={expected_bytes}; running-total={expected_bytes}; limit=none; playbook={self.PLAYBOOK}"],
+            )
+            self.assertIn(body, result.summary)
+        else:
+            self.assertNotEqual(result.code, 0, result.log)
+            self.assertEqual(
+                self.host_lines(result),
+                [
+                    "::error::host 2: kind=withheld; note=the diff is too large to show whole, so it cannot be approved from here; "
+                    f"scan-hits=none; diff-bytes={expected_bytes}; running-total=0; limit=per-host; playbook={self.PLAYBOOK}"
+                ],
+            )
+            self.assertNotIn(body, result.summary)
+
+    def test_a_diff_of_349999_bytes_is_shown_whole(self) -> None:
+        # One host, 99 bytes under the 350000-byte per-host cap: whole lines of 100 bytes, then one of 99.
+        self.boundary_case(("+" + "a" * 98 + "\n") * 3499 + "+" + "a" * 97 + "\n", 349999, shown=True)
+
+    def test_a_diff_of_350000_bytes_is_shown_whole(self) -> None:
+        # Exactly the per-host cap: the cap is a limit, not a size that is withheld.
+        self.boundary_case(("+" + "a" * 98 + "\n") * 3500, 350000, shown=True)
+
+    def test_a_diff_of_350001_bytes_is_withheld_with_limit_per_host(self) -> None:
+        self.boundary_case(("+" + "a" * 98 + "\n") * 3499 + "+" + "a" * 99 + "\n", 350001, shown=False)
+
+    def test_a_backtick_filled_plan_at_the_cap_fails_closed_before_its_summary_passes_one_step_limit(self) -> None:
+        # One host's diff of 350000 bytes, all backticks: under the per-host cap, so it is shown. Its fence is one
+        # backtick longer than the longest run, written at the top and the bottom, so the summary is about 1.05 MB,
+        # past GitHub's 1 MiB step limit. Such a summary would be dropped with the step green. The step must fail
+        # closed, write no plan, and name the size.
+        body = "`" * 349999 + "\n"
+        self.assertEqual(len(body.encode("latin-1")), 350000)
+        _, result = self.report(drift_answers(alpha=DRIFT_CLEAN, bravo=(11, summary_line("would-change", 11, "check", "@SHA@", 1), body)))
+        self.assertNotEqual(result.code, 0, result.log)
+        self.assertIn("The plan is too large to show in one job summary", result.log)
+        self.assertNotIn("`" * 1000, result.summary)
+        self.assertLess(len(result.summary.encode("latin-1")), 1000)
+
     def test_a_diff_under_the_per_host_cap_that_takes_the_total_past_900000_is_withheld_with_limit_total(self) -> None:
-        # Each diff is 250000 bytes, under the 300000 per-host cap. Three are shown (750000 in all); the fourth would
+        # Each diff is 250000 bytes, under the 350000 per-host cap. Three are shown (750000 in all); the fourth would
         # take the running total to 1000000, so it is withheld and its line names the total cap alone.
         body =("+" + "a" * 98 + "\n") * 2500
         self.assertEqual(len(body), 250000)
@@ -7889,7 +8033,7 @@ class ReportLogTests(unittest.TestCase):
         )
 
     def test_a_diff_over_the_per_host_cap_that_also_takes_the_total_past_900000_is_withheld_with_limit_per_host_total(self) -> None:
-        # The first diff is 250000 bytes and is shown. The second is 700000 bytes: over the 300000 per-host cap, and
+        # The first diff is 250000 bytes and is shown. The second is 700000 bytes: over the 350000 per-host cap, and
         # over the total cap with the first (950000). Both caps are named, and its bytes do not count toward the total.
         small = (11, summary_line("would-change", 11, "check", "@SHA@", 1), ("+" + "a" * 98 + "\n") * 2500)
         big = (11, summary_line("would-change", 11, "check", "@SHA@", 1), ("+" + "a" * 98 + "\n") * 7000)
@@ -10033,7 +10177,7 @@ class PushOffTests(unittest.TestCase):
                         added |= {"Name the hosts this run settled"}
                     if label == "gated" and name == "apply":
                         # The shared actions, checked out for the script that names a failed task.
-                        added |= {"Take the commit of the shared actions the plan resolved", "Check out the shared actions at that commit", "Verify the checkout is that commit", "Stop the SSH agent"}
+                        added |= {"Take the commit of the shared actions the plan resolved", "Check out the shared actions at that commit", "Verify the checkout is that commit", "Stop the SSH agent", "Check out the repository at the planned commit, to name a changed task"}
                     self.assertEqual([s for s in steps if s not in added], FROZEN_STEP_NAMES[(label, name)])
 
     def test_every_step_the_push_route_adds_is_conditional_on_the_push_decision_or_only_makes_it(self) -> None:

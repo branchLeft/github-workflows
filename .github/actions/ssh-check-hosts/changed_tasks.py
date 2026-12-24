@@ -323,6 +323,50 @@ class GhSource:
         return found
 
 
+class LocalSource:
+    """The roles of a checkout of the repository at the planned commit, read from its files."""
+
+    def __init__(self, root: Path, roles_dir: str) -> None:
+        self.root = root.resolve()
+        self.roles_dir = roles_dir
+
+    def listing(self, directory: Path, kind: str) -> list[str]:
+        try:
+            names = []
+            for entry in directory.iterdir():
+                if entry.is_symlink():
+                    continue
+                if (kind == "dir" and entry.is_dir()) or (kind == "file" and entry.is_file()):
+                    names.append(entry.name)
+            return sorted(names)
+        except OSError as error:
+            raise SourceError from error
+
+    def role_names(self) -> frozenset[str]:
+        return frozenset(name for name in self.listing(self.root / self.roles_dir, "dir") if ROLE.match(name))
+
+    def role_tasks(self, role: str) -> list[SourceTask]:
+        base = f"{self.roles_dir}/{role}/tasks"
+        folder = self.root / base
+        files = [name for name in self.listing(folder, "file") if TASK_FILE.match(name)][:MAX_FILES_PER_ROLE]
+        found: list[SourceTask] = []
+        for name in files:
+            try:
+                body = (folder / name).read_bytes()
+            except OSError as error:
+                raise SourceError from error
+            if len(body) <= MAX_FILE_BYTES:
+                found += source_names(f"{base}/{name}", body.decode("utf-8", errors="replace"))
+        return found
+
+
+def make_local_source(root: Path, roles_dir: str) -> Source | None:
+    """The source read from a checkout, or None when the roles directory is not of the shape the action passes."""
+    if not (ROLES_DIR.match(roles_dir) and ".." not in roles_dir.split("/")):
+        return None
+    return LocalSource(root, roles_dir)
+
+
 def make_source(gh: Gh, repo: str, sha: str, roles_dir: str) -> Source | None:
     """The source to read, or None when what names it is not of the shapes the action passes."""
     parts = roles_dir.split("/")
@@ -360,6 +404,7 @@ def main(argv: Sequence[str], gh: Gh = run_gh, source: Source | None = None) -> 
     parser.add_argument("--repo", default="")
     parser.add_argument("--sha", default="")
     parser.add_argument("--roles-dir", default="")
+    parser.add_argument("--source-root", default="")
     parser.add_argument("--max-rows", type=int, default=MAX_ROWS)
     parser.add_argument("--max-seconds", type=float, default=RUN_SECONDS)
     try:
@@ -371,6 +416,8 @@ def main(argv: Sequence[str], gh: Gh = run_gh, source: Source | None = None) -> 
     except OSError:
         return USAGE_ERROR
     label = args.label if LABEL.match(args.label) else "host"
+    if source is None and args.source_root:
+        source = make_local_source(Path(args.source_root), args.roles_dir)
     if source is None:
         source = make_source(gh, args.repo, args.sha, args.roles_dir)
     rows = max(1, min(args.max_rows, MAX_ROWS))

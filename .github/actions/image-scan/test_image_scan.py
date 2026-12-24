@@ -500,6 +500,146 @@ class ExemptionTests(GateTestCase):
                 gate.safe_relative(path, space.root)
 
 
+def held(**overrides):
+    entry = {
+        "product": "Example Server",
+        "version": "6.85.1",
+        "package-version": "3.0.1",
+        "checked": "2026-11-05",
+        "evidence": "https://advisories.example.com/0001",
+    }
+    entry.update(overrides)
+    return entry
+
+
+class HeldByTests(GateTestCase):
+    def fixed_high(self, version="3.0.1"):
+        return match("CVE-2026-0001", "High", fix_state="fixed", fix_versions=["3.0.2"], version=version)
+
+    def test_a_held_by_claim_covers_a_fixed_finding_at_the_exact_version(self):
+        space = self.workspace([self.fixed_high()], [exemption(**{"held-by": held()})])
+        code, _ = space.run()
+        self.assertEqual(code, 0)
+        out = space.outputs()
+        self.assertEqual((out["high"], out["exempted"], out["blocking"]), ("1", "1", "0"))
+        exempt = [f["message"] for f in space.findings() if f["level"] == "exempt"]
+        self.assertEqual(len(exempt), 1)
+        self.assertIn("fixed in 3.0.2, held by Example Server 6.85.1", exempt[0])
+        self.assertIn("exempt until 2026-11-30", exempt[0])
+
+    def test_a_held_by_claim_for_another_installed_version_blocks_the_fixed_finding(self):
+        space = self.workspace([self.fixed_high(version="3.0.1")], [exemption(**{"held-by": held(**{"package-version": "3.0.0"})})])
+        self.assertEqual(space.run()[0], 1)
+        self.assertEqual(space.outputs()["blocking"], "1")
+        self.assertIn(("SEC-5", "warning"), self.levels(space))
+
+    def test_another_version_of_the_same_package_in_the_image_still_blocks(self):
+        space = self.workspace(
+            [self.fixed_high(version="3.0.1"), self.fixed_high(version="3.0.0")],
+            [exemption(**{"held-by": held(**{"package-version": "3.0.1"})})],
+        )
+        code, _ = space.run()
+        self.assertEqual(code, 1)
+        out = space.outputs()
+        self.assertEqual((out["exempted"], out["blocking"]), ("1", "1"))
+
+    def test_a_held_by_claim_covers_only_the_flaw_it_names_and_only_in_the_library_it_names(self):
+        other_flaw = match("CVE-2026-0002", "High", fix_state="fixed", fix_versions=["3.0.2"], version="3.0.1")
+        for label, entry in {
+            "a different flaw in the same library": exemption(**{"held-by": held()}),
+            "a different library with the same flaw": exemption(vulnerability="CVE-2026-0002", package="another-package", **{"held-by": held()}),
+        }.items():
+            with self.subTest(case=label):
+                space = self.workspace([other_flaw], [entry])
+                self.assertEqual(space.run()[0], 1)
+                out = space.outputs()
+                self.assertEqual((out["exempted"], out["blocking"]), ("0", "1"))
+
+    def test_a_held_by_claim_never_covers_a_finding_that_bundles_several_flaws(self):
+        for related, code in ((["CVE-2026-0001"], 0), (["CVE-2026-0001", "CVE-2026-0002"], 1)):
+            with self.subTest(related=related):
+                bundled = {**self.fixed_high(), "relatedVulnerabilities": [{"id": name} for name in related]}
+                bundled["vulnerability"] = {**bundled["vulnerability"], "id": "GHSA-aaaa-bbbb-cccc"}
+                space = self.workspace([bundled], [exemption(**{"held-by": held()})])
+                self.assertEqual(space.run()[0], code)
+                self.assertEqual(space.outputs()["blocking"], str(code))
+
+    def test_a_held_by_claim_stops_covering_the_day_after_it_expires(self):
+        last_day = self.workspace([self.fixed_high()], [exemption(granted="2026-10-11", expires="2026-11-09", **{"held-by": held(checked="2026-10-10")})])
+        self.assertEqual(last_day.run()[0], 0)
+        day_after = self.workspace([self.fixed_high()], [exemption(granted="2026-10-10", expires="2026-11-08", **{"held-by": held(checked="2026-10-10")})])
+        self.assertEqual(day_after.run()[0], 1)
+
+    def test_a_held_by_claim_still_needs_a_reason(self):
+        for reason in ("", "   "):
+            with self.subTest(reason=reason):
+                self.assertEqual(self.workspace([self.fixed_high()], [exemption(reason=reason, **{"held-by": held()})]).run()[0], 1)
+
+    def test_a_held_by_claim_never_covers_a_critical_finding(self):
+        critical_fixed = match("CVE-2026-0001", "Critical", fix_state="fixed", fix_versions=["3.0.2"])
+        self.assertEqual(self.workspace([critical_fixed], [exemption(**{"held-by": held(), "approved-by": "NAME-OR-ROLE, recorded"})]).run()[0], 1)
+        critical_unfixed = match("CVE-2026-0001", "Critical")
+        space = self.workspace([critical_unfixed], [exemption(**{"held-by": held(), "approved-by": "NAME-OR-ROLE, recorded"})])
+        self.assertEqual(space.run()[0], 1)
+        self.assertEqual(space.outputs()["blocking"], "1")
+
+    def test_a_held_by_claim_on_an_unfixed_finding_is_an_ordinary_exemption(self):
+        space = self.workspace([match("CVE-2026-0001", "High")], [exemption(**{"held-by": held(**{"package-version": "3.0.1"})})])
+        self.assertEqual(space.run()[0], 0)
+        exempt = [f["message"] for f in space.findings() if f["level"] == "exempt"]
+        self.assertEqual(len(exempt), 1)
+        self.assertNotIn("held by", exempt[0])
+
+    def test_a_held_by_claim_with_a_missing_empty_mistyped_or_extra_key_fails_the_job(self):
+        for key in ("product", "version", "package-version", "checked", "evidence"):
+            variants = {
+                f"{key} missing": {k: v for k, v in held().items() if k != key},
+                f"{key} empty": held(**{key: ""}),
+                f"{key} blank": held(**{key: "   "}),
+                f"{key} not text": held(**{key: 5}),
+                f"{key} with an extra key": held(note="x"),
+            }
+            for label, claim in variants.items():
+                with self.subTest(case=label):
+                    space = self.workspace([self.fixed_high()], [exemption(**{"held-by": claim})])
+                    self.assertEqual(space.run()[0], 1)
+                    self.assertIn(("SEC-5", "error"), self.levels(space))
+
+    def test_held_by_that_is_not_an_object_fails_the_job(self):
+        for claim in ("Example Server 6.85.1", ["Example Server"], None):
+            with self.subTest(claim=claim):
+                space = self.workspace([self.fixed_high()], [exemption(**{"held-by": claim})])
+                self.assertEqual(space.run()[0], 1)
+
+    def test_a_checked_date_in_the_future_fails_the_job(self):
+        space = self.workspace([self.fixed_high()], [exemption(**{"held-by": held(checked="2026-11-10")})])
+        self.assertEqual(space.run()[0], 1)
+        self.assertIn(("SEC-5", "error"), self.levels(space))
+
+    def test_a_checked_date_more_than_seven_days_before_granted_fails_the_job(self):
+        too_old = self.workspace([self.fixed_high()], [exemption(**{"held-by": held(checked="2026-10-24")})])
+        self.assertEqual(too_old.run()[0], 1)
+        exactly_seven = self.workspace([self.fixed_high()], [exemption(**{"held-by": held(checked="2026-10-25")})])
+        self.assertEqual(exactly_seven.run()[0], 0)
+
+    def test_evidence_must_be_one_whole_https_url(self):
+        for evidence in ("http://advisories.example.com/0001", "https://", "ftp://advisories.example.com/x", "not a url", "https://advisories.example.com/a b", ""):
+            with self.subTest(evidence=evidence):
+                space = self.workspace([self.fixed_high()], [exemption(**{"held-by": held(evidence=evidence)})])
+                self.assertEqual(space.run()[0], 1)
+
+    def test_a_held_by_claim_keeps_the_thirty_day_limit_and_the_expiry(self):
+        too_long = self.workspace([self.fixed_high()], [exemption(expires="2026-12-05", **{"held-by": held()})])
+        self.assertEqual(too_long.run()[0], 1)
+        expired = self.workspace([self.fixed_high()], [exemption(granted="2026-10-01", expires="2026-10-31", **{"held-by": held(checked="2026-09-28")})])
+        self.assertEqual(expired.run()[0], 1)
+
+    def test_an_entry_without_held_by_still_blocks_a_fixed_finding_with_the_warning(self):
+        space = self.workspace([self.fixed_high()], [exemption()])
+        self.assertEqual(space.run()[0], 1)
+        self.assertIn(("SEC-5", "warning"), self.levels(space))
+
+
 class OutputTests(GateTestCase):
     FINDING_PATTERN = re.compile(r'^\{"clause":"([^"]*)","file":"([^"]*)","line":(\d+),"level":"([^"]*)","message":"(.*)"\}$')
 
@@ -799,7 +939,8 @@ class SabotageTests(unittest.TestCase):
             "    if expires < today:\n",
             "    if False:\n",
             {"test_an_expired_exemption_fails_the_job_and_covers_nothing",
-             "test_an_expired_exemption_fails_even_when_it_covers_no_finding"},
+             "test_an_expired_exemption_fails_even_when_it_covers_no_finding",
+             "test_a_held_by_claim_stops_covering_the_day_after_it_expires"},
         ),
         "thirty-day limit not checked": (
             "    if (expires - granted).days > MAX_EXEMPTION_DAYS:\n",
@@ -867,6 +1008,27 @@ class SabotageTests(unittest.TestCase):
             "    if not found:\n",
             "    if False:\n",
             {"test_a_tag_or_a_malformed_reference_is_refused"},
+        ),
+        "a held-by claim covers another version of the package": (
+            '    return held.package_version == match.version and match.severity != "critical"  # control: exact version, and never a critical\n',
+            '    return match.severity != "critical"  # control: exact version, and never a critical\n',
+            {"test_a_held_by_claim_for_another_installed_version_blocks_the_fixed_finding",
+             "test_another_version_of_the_same_package_in_the_image_still_blocks"},
+        ),
+        "a held-by claim covers a finding that bundles several flaws": (
+            '    if len({name for name in match.ids if name.startswith("cve-")}) > 1:  # control: one entry, one flaw\n',
+            "    if False:\n",
+            {"test_a_held_by_claim_never_covers_a_finding_that_bundles_several_flaws"},
+        ),
+        "an exemption covers a flaw or a library it does not name": (
+            "    if exemption.package != match.package or exemption.vulnerability not in match.ids:\n        return False\n",
+            "",
+            {"test_a_held_by_claim_covers_only_the_flaw_it_names_and_only_in_the_library_it_names"},
+        ),
+        "a held-by claim covers a critical finding": (
+            '    return held.package_version == match.version and match.severity != "critical"  # control: exact version, and never a critical\n',
+            "    return held.package_version == match.version\n",
+            {"test_a_held_by_claim_never_covers_a_critical_finding"},
         ),
     }
 

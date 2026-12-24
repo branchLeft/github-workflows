@@ -5,11 +5,9 @@ The source keeps the first lines of each long comment block and points here.
 ## Block 1 (source lines 37-41)
 
 ```text
-# Any Pulumi step op containing either word destroys, or schedules the
-# destruction of, the resource it names. Covers `delete`, `delete-replaced`,
-# `replace`, `create-replacement`, `read-replacement`, `import-replacement`,
-# `discard-replaced` and `remove-pending-replace` without enumerating them, so
-# a future op name has to actively avoid both words to slip through.
+# Step kinds that leave the resource in place. Every other kind on a protected
+# type is reported, including kinds this list has never heard of: the gate
+# denies by default, so a new Pulumi op name cannot pass unseen.
 ```
 
 ## Block 2 (source lines 46-53)

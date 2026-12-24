@@ -23,7 +23,7 @@ name: image-scan (reusable)
 #       permissions:
 #         contents: read
 #         packages: read
-#       uses: branchLeft/github-workflows/.github/workflows/image-scan.yml@v1.0.6
+#       uses: branchLeft/github-workflows/.github/workflows/image-scan.yml@vX.Y.Z
 #       with:
 #         image: ghcr.io/branchleft/example@${{ needs.publish.outputs.digest }}
 #     attest:
