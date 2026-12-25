@@ -2509,5 +2509,99 @@ class HttpClient(unittest.TestCase):
             self.api.pages("/loop")
 
 
+DIGEST = {"login": "branchleft-digest[bot]", "id": 355134357, "type": "Bot"}
+OLD_PIN = "FROM ghost:6.85.0-alpine@sha256:" + "1" * 64
+NEW_PIN = "FROM ghost:6.85.1-alpine@sha256:" + "2" * 64
+
+
+def pin_file(minus: str = OLD_PIN, plus: str = NEW_PIN, hunks: int = 1) -> Json:
+    one = f"@@ -1,3 +1,3 @@\n FROM x\n-{minus}\n+{plus}\n"
+    patch = one * hunks
+    return {
+        "filename": "Dockerfile",
+        "status": "modified",
+        "additions": hunks,
+        "deletions": hunks,
+        "patch": patch,
+    }
+
+
+def digest_diff(*extra: Json, dockerfile: Json | None = None) -> list[Json]:
+    pins = {"filename": "widgets/pins.json", "status": "modified", "additions": 1, "deletions": 1}
+    dist = {"filename": "widgets/dist/portal.min.js", "status": "modified", "additions": 9, "deletions": 9}
+    return [dockerfile or pin_file(), pins, dist, *extra]
+
+
+class DigestMerge(unittest.TestCase):
+    """The digest App's merge is expected only when the merged diff is the bump it makes."""
+
+    def audit(
+        self,
+        files: list[Json],
+        *,
+        author: Json = DIGEST,
+        merged_by: Json = DIGEST,
+        checks: Sequence[Json] | None = None,
+        draft: bool = False,
+    ) -> list[str]:
+        world = World()
+        world.add_merged_pull(
+            4,
+            "a" * 40,
+            "b" * 40,
+            merged_by=merged_by,
+            reviews=[],
+            check_runs=checks if checks is not None else [check_run()],
+            touched=files,
+            author=str(author["login"]),
+        )
+        pull = world.api.answers[f"/repos/{REPO}/pulls/4"]
+        pull["user"] = dict(author)
+        pull["draft"] = draft
+        return kinds(world.audit())
+
+    def test_a_conforming_digest_merge_is_expected(self) -> None:
+        self.assertEqual(self.audit(digest_diff()), [])
+
+    def test_a_conforming_digest_merge_with_no_widget_bundle_change_is_expected(self) -> None:
+        files = [pin_file(), {"filename": "widgets/pins.json", "status": "modified"}]
+        self.assertEqual(self.audit(files), [])
+
+    def test_a_red_required_check_on_a_conforming_digest_merge_is_reported(self) -> None:
+        red = [check_run(conclusion="failure")]
+        self.assertIn(Kind.RED, self.audit(digest_diff(), checks=red))
+
+    def test_any_other_file_in_the_diff_is_reported(self) -> None:
+        extra = {"filename": "README.md", "status": "modified", "additions": 1, "deletions": 1}
+        kinds_seen = self.audit(digest_diff(extra))
+        self.assertIn(Kind.MERGER, kinds_seen)
+        self.assertIn(Kind.UNAPPROVED, kinds_seen)
+
+    def test_a_new_file_under_widgets_dist_is_reported(self) -> None:
+        added = {"filename": "widgets/dist/new.js", "status": "added"}
+        self.assertIn(Kind.UNAPPROVED, self.audit(digest_diff(added)))
+
+    def test_a_dockerfile_with_two_hunks_is_reported(self) -> None:
+        self.assertIn(Kind.UNAPPROVED, self.audit(digest_diff(dockerfile=pin_file(hunks=2))))
+
+    def test_a_new_major_is_reported(self) -> None:
+        new_major = "FROM ghost:7.0.0-alpine@sha256:" + "2" * 64
+        self.assertIn(Kind.UNAPPROVED, self.audit(digest_diff(dockerfile=pin_file(plus=new_major))))
+
+    def test_a_line_that_is_not_a_digest_pin_is_reported(self) -> None:
+        bad = "RUN apt-get install curl"
+        self.assertIn(Kind.UNAPPROVED, self.audit(digest_diff(dockerfile=pin_file(plus=bad))))
+
+    def test_a_digest_pull_request_that_is_a_draft_is_reported(self) -> None:
+        self.assertIn(Kind.UNAPPROVED, self.audit(digest_diff(), draft=True))
+
+    def test_a_pull_request_by_another_author_is_reported(self) -> None:
+        other = {"login": "agent-app[bot]", "id": 111, "type": "Bot"}
+        self.assertIn(Kind.UNAPPROVED, self.audit(digest_diff(), author=other))
+
+    def test_a_merge_by_another_account_is_not_excused(self) -> None:
+        self.assertIn(Kind.UNAPPROVED, self.audit(digest_diff(), merged_by=AGENT))
+
+
 if __name__ == "__main__":
     unittest.main()

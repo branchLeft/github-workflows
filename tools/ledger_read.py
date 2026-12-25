@@ -35,7 +35,7 @@ from ledger_model import (
     unreadable,
 )
 from ledger_owners import CODEOWNERS_PATHS
-from ledger_rules import MERGE_ACTIVITY, agent_merge, lost, name, short, stamp
+from ledger_rules import MERGE_ACTIVITY, agent_merge, is_digest_app, lost, name, short, stamp
 
 RUN_PATH_RE = re.compile(r"/actions/runs/(\d+)(?:/|$)")
 SHA_RE = re.compile(r"^[0-9a-f]{40}$")
@@ -272,8 +272,17 @@ class Reader:
                 f, f"/commits/{sha}/check-runs?filter=all&per_page=100", "check_runs"
             )
             statuses = self._pages(f, f"/commits/{sha}/statuses?per_page=100")
+            files: list[object] = []
+            if is_digest_app(actor(pull, "user"), self._cfg):
+                files = self._pages(f, f"/pulls/{number}/files?per_page=100")
+                if len(files) >= MAX_FILES:
+                    unreadable(f"pull request #{number} lists {MAX_FILES} files or more, which is the cap")
             return PullData(
-                pull, self._pages(f, f"/pulls/{number}/reviews?per_page=100"), runs, statuses
+                pull,
+                self._pages(f, f"/pulls/{number}/reviews?per_page=100"),
+                runs,
+                statuses,
+                files,
             )
 
         data = self._try(f, f"pull request #{number}", load, Subject(pr=number))

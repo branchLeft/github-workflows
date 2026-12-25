@@ -27,6 +27,8 @@ A commit on a default branch came from a pull request that
 
 Dependabot pull requests follow the same approval rule. The ledger reports whatever left that route.
 
+A merge by the digest App (`branchleft-digest[bot]`, by login, type and numeric id) is expected, with no approval, only when its pull request is a non-draft pull request by the App into the default branch whose diff is exactly the Dockerfile's one `FROM ghost:<tag>@sha256:<digest>` line replaced by another on the same major, plus `widgets/pins.json` and modified files under `widgets/dist/`, with its required checks green. Any other merge by the App is reported as before.
+
 An act of an owner is the owner's own, and is noted rather than reported, when `owner-ids` names the owner. Two acts are noted, each with its link, and the run stays green for them:
 
 - a merge without approval (`merged by the owner without another approval`), with the pull request's title, author, merged head and the last approval given before the merge, so an approval of an earlier head shows;

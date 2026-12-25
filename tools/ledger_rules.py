@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from collections.abc import Callable
 from datetime import UTC, datetime
 from functools import partial
@@ -95,6 +96,60 @@ def is_reviewer_bot(who: Actor, cfg: Config) -> bool:
 def approver_allowed(who: Actor | None, cfg: Config) -> bool:
     """Who may approve a deployment: the reviewer bot, the allowed mergers and the owners."""
     return (who is not None and is_reviewer_bot(who, cfg)) or merger_allowed(who, cfg)
+
+
+def is_digest_app(who: Actor | None, cfg: Config) -> bool:
+    """The digest App, by login, type and numeric id."""
+    return identity_allowed(who, frozenset({cfg.digest_login.casefold()}), frozenset({cfg.digest_id}))
+
+
+# The one line the digest App may change: a Ghost base image pinned by digest, as ghost-platform's
+# release watcher writes it. The tag is captured for its major.
+DIGEST_FROM = re.compile(r"FROM ghost:([0-9]+[0-9.]*-[A-Za-z0-9.]+)@sha256:[0-9a-f]{64}")
+
+
+def digest_bump(item: object) -> bool:
+    """The Dockerfile of a digest bump: one hunk, one line replaced by one line, both a digest
+    pin on the same major."""
+    patch = maybe(item, "patch", str)
+    if patch is None or at(item, "additions", int) != 1 or at(item, "deletions", int) != 1:
+        return False
+    lines = patch.split("\n")
+    if sum(line.startswith("@@") for line in lines) != 1:
+        return False
+    minus = [line[1:] for line in lines if line.startswith("-")]
+    plus = [line[1:] for line in lines if line.startswith("+")]
+    if len(minus) != 1 or len(plus) != 1:
+        return False
+    old, new = DIGEST_FROM.fullmatch(minus[0].strip()), DIGEST_FROM.fullmatch(plus[0].strip())
+    if old is None or new is None:
+        return False
+    return old.group(1).split(".")[0] == new.group(1).split(".")[0]
+
+
+def digest_merge_expected(
+    pull: object, files: list[object], merger: Actor | None, cfg: Config, branch: str
+) -> bool:
+    """A merge the digest App made of its own bump, as ghost-platform's digest-merge section
+    allows: its author and merger are the App, the pull request is not a draft and targets the
+    branch, and its diff is exactly the Dockerfile's FROM line, widgets/pins.json and modified
+    files under widgets/dist/. The required checks are judged by the caller, not here."""
+    if not is_digest_app(actor(pull, "user"), cfg) or not is_digest_app(merger, cfg):
+        return False
+    if maybe(pull, "draft", bool) is not False or maybe(pull, "base.ref", str) != branch:
+        return False
+    names: dict[str, object] = {}
+    for item in files:
+        name_ = at(item, "filename", str)
+        if at(item, "status", str) != "modified" or name_ in names:
+            return False
+        names[name_] = item
+    pins = "widgets/pins.json"
+    if "Dockerfile" not in names or pins not in names:
+        return False
+    if any(n not in ("Dockerfile", pins) and not n.startswith("widgets/dist/") for n in names):
+        return False
+    return digest_bump(names["Dockerfile"])
 
 
 def agent_merge(who: Actor | None, cfg: Config) -> bool:
@@ -313,13 +368,14 @@ class Judge:
         red, considered, ignored = judge_checks(pd, self.f.required.contexts)
         self.report.checks_not_required += ignored
         at_head = f"PR #{n} head {short(head)}"
-        if not merger_allowed(merger, self.cfg):
+        expected = digest_merge_expected(p, pd.files, merger, self.cfg, self.f.branch)
+        if not merger_allowed(merger, self.cfg) and not expected:
             kind = merger.type if merger else "no merger recorded"
             self.record(
                 Kind.MERGER,
                 f"PR #{n} was merged by {name(merger)} ({kind}), who is not on the allowed list.",
             )
-        if not has_approval(pd.reviews, head, merged, self.cfg):
+        if not expected and not has_approval(pd.reviews, head, merged, self.cfg):
             text = f"PR #{n} was merged at head {short(head)} with no approval by the reviewer or an owner at that head, given before the merge."
             if is_owner_act(merger, self.cfg):
                 self.owner_note(self.merge_note(p, pd.reviews, merger, n, head, merged))
