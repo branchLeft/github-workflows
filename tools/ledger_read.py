@@ -19,6 +19,7 @@ from ledger_model import (
     Config,
     Entry,
     Fetched,
+    FileChange,
     NotFoundError,
     OwnerRead,
     PlanHasNoRulesError,
@@ -35,7 +36,7 @@ from ledger_model import (
     unreadable,
 )
 from ledger_owners import CODEOWNERS_PATHS
-from ledger_rules import MERGE_ACTIVITY, agent_merge, lost, name, short, stamp
+from ledger_rules import MERGE_ACTIVITY, agent_merge, bot_merge_app, lost, name, short, stamp
 
 RUN_PATH_RE = re.compile(r"/actions/runs/(\d+)(?:/|$)")
 SHA_RE = re.compile(r"^[0-9a-f]{40}$")
@@ -156,6 +157,7 @@ class Reader:
         for number in dict.fromkeys(n for found in f.merged.values() for n, _ in found):
             self._pull(f, number)
             self._ownership(f, number)
+            self._changes(f, number)
         for env in self._cfg.gated_environments.get(f.repo, ()):
             self._try(f, f"environment {clean(env, 60)}", partial(self._environment, f, env))
         for workflow in self._cfg.deploy_workflows.get(f.repo, ()):
@@ -305,6 +307,38 @@ class Reader:
         got = self._try(f, f"the owned paths of pull request #{number}", load, Subject(pr=number))
         if got is not None:
             f.owners[number] = got
+
+    def _changes(self, f: Fetched, number: int) -> None:
+        """The files a merge by the named App changed, read only where the unreviewed-merge rule
+        can apply: that App, the named repository and the named head prefix. Any other merge
+        reads nothing, and a failed read leaves the key absent, so the rule cannot pass it."""
+        exemption = self._cfg.bot_merge
+        data = f.pulls.get(number)
+        if exemption is None or data is None or f.repo != exemption.repo:
+            return
+        if not bot_merge_app(actor(data.pull, "merged_by"), exemption):
+            return
+        if not (maybe(data.pull, "head.ref", str) or "").startswith(exemption.head_prefix):
+            return
+
+        def load() -> tuple[FileChange, ...]:
+            listed = self._pages(f, f"/pulls/{number}/files?per_page=100")
+            if len(listed) >= MAX_FILES:
+                unreadable(
+                    f"pull request #{number} lists {MAX_FILES} files or more, which is the cap"
+                )
+            return tuple(
+                FileChange(
+                    at(item, "filename", str),
+                    at(item, "status", str),
+                    maybe(item, "previous_filename", str),
+                )
+                for item in listed
+            )
+
+        got = self._try(f, f"the changed files of pull request #{number}", load, Subject(pr=number))
+        if got is not None:
+            f.changes[number] = got
 
     def _touched(self, f: Fetched, number: int) -> tuple[str, ...]:
         """Every path the pull request changed, and the name each one had before a rename."""

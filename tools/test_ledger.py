@@ -76,9 +76,11 @@ def cfg(
     owner_ids: str = "",
     deploy: str = "{}",
     gated: str = "{}",
+    bot: str = "",
 ) -> Config:
     return led.parse_config(
         {
+            "unreviewed_bot_merges": bot,
             "repos": repos,
             "window_hours": "26",
             "allowed_mergers": mergers,
@@ -2329,6 +2331,152 @@ class CodeOwnersRules(unittest.TestCase):
         self.assertEqual(own.owned_count(lines, ["a/x.yml", "a/x.yml", "b/y.yml"]), 1)
         self.assertEqual(own.owned_count(lines, ["a/x.yml", "a/z.yml"]), 2)
         self.assertEqual(own.owned_count([], ["a/x.yml"]), 0)
+
+
+DIGEST = {"login": "branchleft-digest[bot]", "id": 355134357, "type": "Bot"}
+DIGEST_HEAD = "release-watcher/ghost-6"
+DIGEST_PATHS = ("Dockerfile", "widgets/pins.json", "widgets/dist/")
+
+
+def bot_text(**changes: object) -> str:
+    """The unreviewed-merge input as the workflow passes it, with any key overridden."""
+    blob: dict[str, object] = {
+        "app": "branchleft-digest[bot]",
+        "app-id": 355134357,
+        "repo": REPO,
+        "head-prefix": "release-watcher/ghost-",
+        "paths": list(DIGEST_PATHS),
+    }
+    blob.update(changes)
+    return json.dumps(blob)
+
+
+def digest_world(
+    touched: Sequence[Json],
+    *,
+    merged_by: Json | None = DIGEST,
+    head_ref: str = DIGEST_HEAD,
+    check_runs: Sequence[Json] | None = None,
+) -> World:
+    """One pull request, merged by the digest App with no approval, from `head_ref`."""
+    world = World()
+    world.add_merged_pull(
+        7, MERGE, HEAD, merged_by=merged_by, reviews=[], touched=touched, check_runs=check_runs
+    )
+    world.api.answers[f"/repos/{REPO}/pulls/7"]["head"]["ref"] = head_ref
+    return world
+
+
+class UnreviewedBotMerge(unittest.TestCase):
+    """The one exemption a route report may name: an App's merge in one repository, from one head
+    prefix, that changes only modifications of listed paths passes with no approval and no
+    allowed-mergers entry. Every other merge, file or finding stays an exception."""
+
+    GOOD: ClassVar[list[Json]] = [
+        file_json("Dockerfile"),
+        file_json("widgets/pins.json"),
+        file_json("widgets/dist/app.js"),
+    ]
+
+    def judge(self, world: World, bot: str = bot_text()) -> RepoReport:
+        return world.audit(cfg(bot=bot))
+
+    def test_a_listed_modification_by_the_named_app_passes_unreviewed(self) -> None:
+        self.assertEqual(kinds(self.judge(digest_world(self.GOOD))), [])
+
+    def test_without_the_input_the_same_merge_is_still_two_exceptions(self) -> None:
+        ks = kinds(self.judge(digest_world(self.GOOD), bot=""))
+        self.assertIn(Kind.MERGER, ks)
+        self.assertIn(Kind.UNAPPROVED, ks)
+
+    def test_a_file_outside_the_list_keeps_the_merge_red(self) -> None:
+        touched = [*self.GOOD, file_json("src/other.py")]
+        ks = kinds(self.judge(digest_world(touched)))
+        self.assertIn(Kind.MERGER, ks)
+        self.assertIn(Kind.UNAPPROVED, ks)
+
+    def test_an_added_file_keeps_the_merge_red(self) -> None:
+        touched = [*self.GOOD, {"filename": "widgets/dist/new.js", "status": "added"}]
+        self.assertIn(Kind.UNAPPROVED, kinds(self.judge(digest_world(touched))))
+
+    def test_a_removed_file_keeps_the_merge_red(self) -> None:
+        touched = [*self.GOOD, {"filename": "widgets/dist/old.js", "status": "removed"}]
+        self.assertIn(Kind.UNAPPROVED, kinds(self.judge(digest_world(touched))))
+
+    def test_a_renamed_file_keeps_the_merge_red(self) -> None:
+        touched = [
+            {"filename": "Dockerfile", "status": "renamed", "previous_filename": "Dockerfile.old"}
+        ]
+        self.assertIn(Kind.UNAPPROVED, kinds(self.judge(digest_world(touched))))
+
+    def test_a_directory_name_that_only_starts_like_a_listed_directory_keeps_it_red(self) -> None:
+        touched = [file_json("widgets/distribution.js")]
+        self.assertIn(Kind.UNAPPROVED, kinds(self.judge(digest_world(touched))))
+
+    def test_a_merge_that_changes_no_file_keeps_it_red(self) -> None:
+        self.assertIn(Kind.UNAPPROVED, kinds(self.judge(digest_world([]))))
+
+    def test_a_merge_by_another_app_keeps_it_red(self) -> None:
+        other = {"login": "branchleft-digest[bot]", "id": 999, "type": "Bot"}
+        self.assertIn(Kind.UNAPPROVED, kinds(self.judge(digest_world(self.GOOD, merged_by=other))))
+
+    def test_a_merge_from_another_head_prefix_keeps_it_red(self) -> None:
+        world = digest_world(self.GOOD, head_ref="feature/digest")
+        self.assertIn(Kind.UNAPPROVED, kinds(self.judge(world)))
+
+    def test_a_merge_in_another_repository_keeps_it_red(self) -> None:
+        other = cfg(
+            repos=f"{REPO} example-org/elsewhere", bot=bot_text(repo="example-org/elsewhere")
+        )
+        ks = kinds(audit_repo(digest_world(self.GOOD).api, other, REPO))
+        self.assertIn(Kind.UNAPPROVED, ks)
+
+    def test_a_red_check_on_the_exempt_merge_is_still_reported(self) -> None:
+        red = [check_run(conclusion="failure")]
+        self.assertEqual(kinds(self.judge(digest_world(self.GOOD, check_runs=red))), [Kind.RED])
+
+    def test_a_files_read_that_fails_is_never_an_exemption(self) -> None:
+        world = digest_world(self.GOOD)
+        world.api.answers[f"/repos/{REPO}/pulls/7/files?per_page=100"] = [
+            file_json("Dockerfile")
+        ] * 3000
+        ks = kinds(self.judge(world))
+        self.assertIn(Kind.UNAPPROVED, ks)
+
+    def test_empty_input_is_no_exemption(self) -> None:
+        self.assertIsNone(led.bot_merge_from("", (REPO,)))
+        self.assertIsNone(led.bot_merge_from("  ", (REPO,)))
+
+    def test_malformed_inputs_are_refused_not_defaulted(self) -> None:
+        bad = [
+            "not json",
+            "[]",
+            bot_text(extra=1),
+            json.dumps({"app": "branchleft-digest[bot]"}),
+            bot_text(app="branchleft-digest"),
+            bot_text(**{"app-id": 0}),
+            bot_text(**{"app-id": "355134357"}),
+            bot_text(repo="example-org/elsewhere"),
+            bot_text(**{"head-prefix": ""}),
+            bot_text(**{"head-prefix": "../x"}),
+            bot_text(paths=[]),
+            bot_text(paths=["/etc/passwd"]),
+            bot_text(paths=["widgets/../secret"]),
+            bot_text(paths=["has space"]),
+            bot_text(paths="Dockerfile"),
+        ]
+        for text in bad:
+            with self.subTest(text=text), self.assertRaises(ConfigError):
+                led.bot_merge_from(text, (REPO,))
+
+    def test_a_valid_input_names_the_exact_values(self) -> None:
+        got = led.bot_merge_from(bot_text(), (REPO,))
+        if got is None:
+            self.fail("a valid input gave no exemption")
+        self.assertEqual(got.app_login, "branchleft-digest[bot]")
+        self.assertEqual(got.app_id, 355134357)
+        self.assertEqual(got.head_prefix, "release-watcher/ghost-")
+        self.assertEqual(got.paths, DIGEST_PATHS)
 
 
 class _Handler(BaseHTTPRequestHandler):
