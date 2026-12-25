@@ -2510,19 +2510,20 @@ class HttpClient(unittest.TestCase):
 
 
 DIGEST = {"login": "branchleft-digest[bot]", "id": 355134357, "type": "Bot"}
-OLD_PIN = "FROM ghost:6.85.0-alpine@sha256:" + "1" * 64
-NEW_PIN = "FROM ghost:6.85.1-alpine@sha256:" + "2" * 64
+# The Dockerfile patch of ghost-platform PR 1775 as GitHub lists it (the real bump, not a sketch).
+REAL_DOCKERFILE_PATCH = '@@ -13,7 +13,7 @@\n # The Ghost base, the one line a version bump changes. Both stages below name it\n # as ${GHOST_BASE}, so a bump is one diff hunk. The release watcher rewrites this\n # ARG and nothing else (services/release-watcher).\n-ARG GHOST_BASE=ghost:6.85.0-alpine@sha256:da2b390ea846189117828a85531ce9720ae25823e179815c1e2dbe6241945ceb\n+ARG GHOST_BASE=ghost:6.85.1-alpine@sha256:835ae2abd78903126254746aa4ec47e9fb2572d347dd92c29958780f252785b8\n \n # The themes stage. Its one RUN runs Node, and under arm64 emulation Node dies\n # at random with "Illegal instruction" (exit 132). Everything it writes is a'
+OLD_PIN = "ARG GHOST_BASE=ghost:6.85.0-alpine@sha256:da2b390ea846189117828a85531ce9720ae25823e179815c1e2dbe6241945ceb"
+NEW_PIN = "ARG GHOST_BASE=ghost:6.85.1-alpine@sha256:835ae2abd78903126254746aa4ec47e9fb2572d347dd92c29958780f252785b8"
 
 
-def pin_file(minus: str = OLD_PIN, plus: str = NEW_PIN, hunks: int = 1) -> Json:
-    one = f"@@ -1,3 +1,3 @@\n FROM x\n-{minus}\n+{plus}\n"
-    patch = one * hunks
+def pin_file(plus: str = NEW_PIN, hunks: int = 1) -> Json:
+    patch = REAL_DOCKERFILE_PATCH.replace(NEW_PIN, plus)
     return {
         "filename": "Dockerfile",
         "status": "modified",
         "additions": hunks,
         "deletions": hunks,
-        "patch": patch,
+        "patch": "\n".join([patch] * hunks),
     }
 
 
@@ -2569,7 +2570,12 @@ class DigestMerge(unittest.TestCase):
 
     def test_a_red_required_check_on_a_conforming_digest_merge_is_reported(self) -> None:
         red = [check_run(conclusion="failure")]
-        self.assertIn(Kind.RED, self.audit(digest_diff(), checks=red))
+        seen = self.audit(digest_diff(), checks=red)
+        self.assertIn(Kind.RED, seen)
+        self.assertIn(Kind.UNAPPROVED, seen)
+
+    def test_a_missing_required_check_on_a_conforming_digest_merge_is_reported(self) -> None:
+        self.assertIn(Kind.UNAPPROVED, self.audit(digest_diff(), checks=[]))
 
     def test_any_other_file_in_the_diff_is_reported(self) -> None:
         extra = {"filename": "README.md", "status": "modified", "additions": 1, "deletions": 1}

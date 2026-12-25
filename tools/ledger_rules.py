@@ -103,9 +103,11 @@ def is_digest_app(who: Actor | None, cfg: Config) -> bool:
     return identity_allowed(who, frozenset({cfg.digest_login.casefold()}), frozenset({cfg.digest_id}))
 
 
-# The one line the digest App may change: a Ghost base image pinned by digest, as ghost-platform's
-# release watcher writes it. The tag is captured for its major.
-DIGEST_FROM = re.compile(r"FROM ghost:([0-9]+[0-9.]*-[A-Za-z0-9.]+)@sha256:[0-9a-f]{64}")
+# The one line the digest App may change: ghost-platform's Dockerfile pins the Ghost base in one
+# build argument, which both stages name, so a bump is one hunk. The tag is captured for its major.
+DIGEST_FROM = re.compile(
+    r"ARG GHOST_BASE=ghost:([0-9]+[0-9.]*-[A-Za-z0-9.]+)@sha256:[0-9a-f]{64}"
+)
 
 
 def digest_bump(item: object) -> bool:
@@ -128,12 +130,14 @@ def digest_bump(item: object) -> bool:
 
 
 def digest_merge_expected(
-    pull: object, files: list[object], merger: Actor | None, cfg: Config, branch: str
+    pull: object, files: list[object], merger: Actor | None, cfg: Config, branch: str, green: bool
 ) -> bool:
     """A merge the digest App made of its own bump, as ghost-platform's digest-merge section
     allows: its author and merger are the App, the pull request is not a draft and targets the
-    branch, and its diff is exactly the Dockerfile's FROM line, widgets/pins.json and modified
-    files under widgets/dist/. The required checks are judged by the caller, not here."""
+    branch, and its diff is exactly the Dockerfile's GHOST_BASE line, widgets/pins.json and modified
+    files under widgets/dist/. `green`: its required checks ran and none is red at the merge."""
+    if not green:
+        return False
     if not is_digest_app(actor(pull, "user"), cfg) or not is_digest_app(merger, cfg):
         return False
     if maybe(pull, "draft", bool) is not False or maybe(pull, "base.ref", str) != branch:
@@ -368,7 +372,9 @@ class Judge:
         red, considered, ignored = judge_checks(pd, self.f.required.contexts)
         self.report.checks_not_required += ignored
         at_head = f"PR #{n} head {short(head)}"
-        expected = digest_merge_expected(p, pd.files, merger, self.cfg, self.f.branch)
+        expected = digest_merge_expected(
+            p, pd.files, merger, self.cfg, self.f.branch, not red and considered > 0
+        )
         if not merger_allowed(merger, self.cfg) and not expected:
             kind = merger.type if merger else "no merger recorded"
             self.record(
