@@ -33,7 +33,7 @@ import ledger_http as net
 import ledger_model as model
 import ledger_owners as own
 import ledger_read as rd
-import ledger_rules as rules
+import ledger_rules as lrules
 from ledger_http import Api
 from ledger_model import (
     ApiError,
@@ -2389,7 +2389,7 @@ class BotMergePassesRule(unittest.TestCase):
             if changes is not None
             else (model.FileChange("Dockerfile", "modified", None),)
         )
-        return rules.bot_merge_passes(repo, {"head": {"ref": head_ref}}, merger, files, exemption)
+        return lrules.bot_merge_passes(repo, {"head": {"ref": head_ref}}, merger, files, exemption)
 
     def test_every_condition_met_passes(self) -> None:
         self.assertTrue(self.passes())
