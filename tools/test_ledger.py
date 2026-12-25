@@ -2557,6 +2557,7 @@ class DigestMerge(unittest.TestCase):
             author=str(author["login"]),
         )
         pull = world.api.answers[f"/repos/{REPO}/pulls/4"]
+        assert isinstance(pull, dict)
         pull["user"] = dict(author)
         pull["draft"] = draft
         return kinds(world.audit())
@@ -2565,7 +2566,7 @@ class DigestMerge(unittest.TestCase):
         self.assertEqual(self.audit(digest_diff()), [])
 
     def test_a_conforming_digest_merge_with_no_widget_bundle_change_is_expected(self) -> None:
-        files = [pin_file(), {"filename": "widgets/pins.json", "status": "modified"}]
+        files: list[Json] = [pin_file(), {"filename": "widgets/pins.json", "status": "modified"}]
         self.assertEqual(self.audit(files), [])
 
     def test_a_red_required_check_on_a_conforming_digest_merge_is_reported(self) -> None:
@@ -2584,7 +2585,7 @@ class DigestMerge(unittest.TestCase):
         self.assertIn(Kind.UNAPPROVED, kinds_seen)
 
     def test_a_new_file_under_widgets_dist_is_reported(self) -> None:
-        added = {"filename": "widgets/dist/new.js", "status": "added"}
+        added: Json = {"filename": "widgets/dist/new.js", "status": "added"}
         self.assertIn(Kind.UNAPPROVED, self.audit(digest_diff(added)))
 
     def test_a_dockerfile_with_two_hunks_is_reported(self) -> None:
