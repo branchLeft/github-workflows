@@ -2557,7 +2557,8 @@ class DigestMerge(unittest.TestCase):
             author=str(author["login"]),
         )
         pull = world.api.answers[f"/repos/{REPO}/pulls/4"]
-        assert isinstance(pull, dict)
+        if not isinstance(pull, dict):
+            raise TypeError
         pull["user"] = dict(author)
         pull["draft"] = draft
         return kinds(world.audit())
