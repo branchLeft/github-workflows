@@ -31,8 +31,9 @@ CLAUSE_EXEMPTION = "SEC-5"
 CLAUSE_SCAN = "SEC-7"
 CLAUSE_SBOM = "CON-11"
 
-EXEMPTION_KEYS = {"vulnerability", "package", "image", "reason", "granted", "expires", "approved-by", "held-by"}
-REQUIRED_KEYS = ("vulnerability", "package", "image", "reason", "granted", "expires")
+EXEMPTION_KEYS = {"vulnerability", "package", "image", "digest", "reason", "granted", "expires", "approved-by", "held-by"}
+REQUIRED_KEYS = ("vulnerability", "package", "image", "digest", "reason", "granted", "expires")
+DIGEST_VALUE_RE = re.compile(r"^sha256:[0-9a-f]{64}$")
 HELD_KEYS = ("product", "version", "package-version", "checked", "evidence")
 MAX_HELD_CHECK_DAYS = 7
 DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
@@ -89,6 +90,7 @@ class Exemption:
     vulnerability: str
     package: str
     image: str
+    digest: str
     reason: str
     granted: datetime.date
     expires: datetime.date
@@ -230,6 +232,8 @@ def parse_exemption(index: int, raw: object, today: datetime.date) -> Exemption:
         raise ValueError("approved-by must be text")
     if not NAME_RE.fullmatch(raw["image"].strip()):  # control: an exemption names its image, without a tag or digest
         raise ValueError("image must be an image name without a tag or digest")
+    if not DIGEST_VALUE_RE.fullmatch(raw["digest"].strip()):  # control: an exemption names one exact digest, never a tag or a range
+        raise ValueError("digest must be sha256: followed by 64 lowercase hex digits")
     if len(raw["reason"]) > MAX_REASON:
         raise ValueError(f"reason is longer than {MAX_REASON} characters")
     granted = parse_date(raw["granted"], "granted")
@@ -248,6 +252,7 @@ def parse_exemption(index: int, raw: object, today: datetime.date) -> Exemption:
         vulnerability=raw["vulnerability"].strip().lower(),
         package=raw["package"].strip().lower(),
         image=raw["image"].strip(),
+        digest=raw["digest"].strip(),
         reason=raw["reason"].strip(),
         granted=granted,
         expires=expires,
@@ -338,13 +343,13 @@ def count_packages(path: pathlib.Path) -> int:
     return len(artifacts)
 
 
-def covers(exemption: Exemption, match: Match, image: str) -> bool:
+def covers(exemption: Exemption, match: Match, image: str, digest: str) -> bool:
     if exemption.package != match.package or exemption.vulnerability not in match.ids:
         return False
-    return exemption.image == image
+    return exemption.image == image and exemption.digest == digest  # control: an exemption covers only the digest it names
 
 
-def evaluate(matches: list[Match], exemptions: list[Exemption], faults: list[Finding], image: str, exemptions_file: str, packages: int, allow_empty: bool = False) -> Result:
+def evaluate(matches: list[Match], exemptions: list[Exemption], faults: list[Finding], image: str, exemptions_file: str, packages: int, allow_empty: bool = False, digest: str = "") -> Result:
     counts = dict.fromkeys(SEVERITIES, 0)
     findings = list(faults)
     blocking = 0
@@ -359,7 +364,7 @@ def evaluate(matches: list[Match], exemptions: list[Exemption], faults: list[Fin
         where = clean(match.path) or clean(image)
         granted_by = None
         for exemption in exemptions:
-            if not covers(exemption, match, image):
+            if not covers(exemption, match, image, digest):
                 continue
             if exemption.held_by is not None and held_covers(exemption.held_by, match):
                 granted_by = exemption
@@ -536,6 +541,7 @@ def cmd_evaluate(args: argparse.Namespace) -> int:
         args.exemptions or "",
         count_packages(pathlib.Path(args.sbom)),
         args.allow_empty_sbom,
+        args.digest,
     )
     for finding in result.findings:
         print(finding.as_json())
@@ -586,6 +592,7 @@ def build_parser() -> argparse.ArgumentParser:
     judge.add_argument("--grype-json", required=True)
     judge.add_argument("--sbom", required=True)
     judge.add_argument("--image", required=True, help="the name shown in findings and matched by an exemption's image key")
+    judge.add_argument("--digest", default="", help="the scanned image's sha256 digest; an exemption covers only this digest")
     judge.add_argument("--exemptions", help="path inside --root; absent file means no exemptions")
     judge.add_argument("--root", default=".")
     judge.add_argument("--report-only", action="store_true", help="count and report but exit 0 on findings; used by the manual report only")

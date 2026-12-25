@@ -38,6 +38,7 @@ TODAY = datetime.date(2026, 11, 9)
 DIGEST = "a" * 64
 IMAGE = "ghcr.io/example/app"
 EXEMPTIONS = "exemptions.json"
+SHA = f"sha256:{DIGEST}"
 
 
 def match(vuln, severity, package="openssl", fix_state="not-fixed", fix_versions=(), related=(), version="3.0.1", path="/usr/lib/x"):
@@ -53,6 +54,7 @@ def exemption(vuln="CVE-2026-0001", package="openssl", **overrides):
         "vulnerability": vuln,
         "package": package,
         "image": IMAGE,
+        "digest": SHA,
         "reason": "the vulnerable function is never called by this image",
         "granted": "2026-11-01",
         "expires": "2026-11-30",
@@ -81,7 +83,7 @@ class Workspace:
             "evaluate", "--grype-json", str(self.grype), "--sbom", str(self.sbom), "--image", IMAGE,
             "--root", str(self.root), "--exemptions", EXEMPTIONS, "--today", TODAY.isoformat(),
             "--findings-out", str(self.root / "findings.jsonl"), "--github-output", str(self.root / "out.txt"),
-            "--github-summary", str(self.root / "summary.md"), *extra,
+            "--github-summary", str(self.root / "summary.md"), "--digest", SHA, *extra,
         ]
 
     def run(self, *extra):
@@ -347,6 +349,27 @@ class ExemptionTests(GateTestCase):
         self.assertEqual(space.outputs()["exempted"], "1")
         self.assertEqual(space.outputs()["blocking"], "0")
         self.assertIn(("SEC-4", "exempt"), self.levels(space))
+
+    def test_an_exemption_covers_only_the_digest_it_names(self):
+        space = self.workspace([self.blocked_high()], [exemption()])
+        code, _ = space.run("--digest", "sha256:" + "b" * 64)
+        self.assertEqual(code, 1)
+        self.assertEqual(space.outputs()["exempted"], "0")
+        self.assertEqual(space.outputs()["blocking"], "1")
+
+    def test_an_exemption_without_a_digest_is_refused(self):
+        entry = exemption()
+        del entry["digest"]
+        space = self.workspace([self.blocked_high()], [entry])
+        code, _ = space.run()
+        self.assertNotEqual(code, 0)
+        self.assertEqual(space.outputs()["exempted"], "0")
+
+    def test_a_digest_that_is_not_sha256_is_refused(self):
+        space = self.workspace([self.blocked_high()], [exemption(digest="latest")])
+        code, _ = space.run()
+        self.assertNotEqual(code, 0)
+        self.assertEqual(space.outputs()["exempted"], "0")
 
     def test_the_counts_still_show_an_exempt_finding(self):
         space = self.workspace([self.blocked_high()], [exemption()])
@@ -994,8 +1017,13 @@ class SabotageTests(unittest.TestCase):
             "    if False:\n",
             {"test_an_exemption_must_name_the_image"},
         ),
+        "an exemption may cover any digest": (
+            ' and exemption.digest == digest  # control: an exemption covers only the digest it names',
+            '  # control: an exemption covers only the digest it names',
+            {"test_an_exemption_covers_only_the_digest_it_names"},
+        ),
         "an exemption may leave the image out": (
-            'REQUIRED_KEYS = ("vulnerability", "package", "image", "reason", "granted", "expires")\n',
+            'REQUIRED_KEYS = ("vulnerability", "package", "image", "digest", "reason", "granted", "expires")\n',
             'REQUIRED_KEYS = ("vulnerability", "package", "reason", "granted", "expires")\n',
             {"test_an_exemption_must_name_the_image"},
         ),

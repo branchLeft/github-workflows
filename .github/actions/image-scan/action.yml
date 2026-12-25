@@ -141,6 +141,7 @@ runs:
       env:
         ACTION_PATH: ${{ github.action_path }}
         IMAGE_NAME: ${{ inputs.image-name }}
+        IMAGE_REF: ${{ inputs.image }}
         EXEMPTIONS: ${{ inputs.exemptions-path }}
         REPORT_ONLY: ${{ inputs.report-only }}
         ALLOW_EMPTY: ${{ inputs.allow-empty-sbom }}
@@ -148,6 +149,8 @@ runs:
       run: |
         set -euo pipefail
         args=()
+        digest="${IMAGE_REF##*@}"  # the exact digest; an exemption covers only this one (a dir: reference has none and matches nothing)
+        args+=(--digest "$digest")
         if [ -n "$EXEMPTIONS" ]; then args+=(--exemptions "$EXEMPTIONS"); fi
         if [ "$REPORT_ONLY" = true ]; then args+=(--report-only); fi
         if [ "$ALLOW_EMPTY" = true ]; then args+=(--allow-empty-sbom); fi
