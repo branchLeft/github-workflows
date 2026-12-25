@@ -2363,7 +2363,8 @@ def digest_world(
     world.add_merged_pull(
         7, MERGE, HEAD, merged_by=merged_by, reviews=[], touched=touched, check_runs=check_runs
     )
-    world.api.answers[f"/repos/{REPO}/pulls/7"]["head"]["ref"] = head_ref
+    pull = cast(Json, world.api.answers[f"/repos/{REPO}/pulls/7"])
+    cast(Json, pull["head"])["ref"] = head_ref
     return world
 
 
@@ -2396,15 +2397,15 @@ class UnreviewedBotMerge(unittest.TestCase):
         self.assertIn(Kind.UNAPPROVED, ks)
 
     def test_an_added_file_keeps_the_merge_red(self) -> None:
-        touched = [*self.GOOD, {"filename": "widgets/dist/new.js", "status": "added"}]
+        touched: list[Json] = [*self.GOOD, {"filename": "widgets/dist/new.js", "status": "added"}]
         self.assertIn(Kind.UNAPPROVED, kinds(self.judge(digest_world(touched))))
 
     def test_a_removed_file_keeps_the_merge_red(self) -> None:
-        touched = [*self.GOOD, {"filename": "widgets/dist/old.js", "status": "removed"}]
+        touched: list[Json] = [*self.GOOD, {"filename": "widgets/dist/old.js", "status": "removed"}]
         self.assertIn(Kind.UNAPPROVED, kinds(self.judge(digest_world(touched))))
 
     def test_a_renamed_file_keeps_the_merge_red(self) -> None:
-        touched = [
+        touched: list[Json] = [
             {"filename": "Dockerfile", "status": "renamed", "previous_filename": "Dockerfile.old"}
         ]
         self.assertIn(Kind.UNAPPROVED, kinds(self.judge(digest_world(touched))))

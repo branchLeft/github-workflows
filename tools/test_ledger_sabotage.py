@@ -363,8 +363,8 @@ SABOTAGES = (
     S(
         READ,
         "a pull request at the files cap is unreadable",
-        "if len(listed) >= MAX_FILES:",
-        "if False:",
+        "\n        if len(listed) >= MAX_FILES:",
+        "\n        if False:",
     ),
     S(
         READ,
