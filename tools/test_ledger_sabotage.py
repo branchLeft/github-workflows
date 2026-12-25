@@ -593,6 +593,43 @@ SABOTAGES = (
         """for query in (f"branch={quote(f.branch, safe='')}",):""",
     ),
     S(READ, "deployments are counted", "f.deployments += len(runs)", "f.deployments += 0"),
+    # --- the unreviewed bot merge exemption ---------------------------------------------------
+    S(
+        RULES,
+        "the exemption is refused in any other repository",
+        "if exemption is None or changes is None or repo != exemption.repo:",
+        "if exemption is None or changes is None:",
+    ),
+    S(
+        RULES,
+        "the exemption is refused for any App but the named one",
+        "if not bot_merge_app(merger, exemption):",
+        "if False:",
+    ),
+    S(
+        RULES,
+        "the exemption is refused for a head branch without the named prefix",
+        'if not (maybe(pull, "head.ref", str) or "").startswith(exemption.head_prefix):',
+        "if False:",
+    ),
+    S(
+        RULES,
+        "the exemption is refused for a file that is not on the listed paths",
+        "and listed_path(c.filename, exemption.paths)",
+        "and True",
+    ),
+    S(
+        RULES,
+        "the exemption is refused for an added or removed file",
+        'c.status == "modified" and c.previous is None and',
+        "c.previous is None and",
+    ),
+    S(
+        RULES,
+        "the exemption is refused for a modified file that carries a previous name",
+        'c.status == "modified" and c.previous is None and',
+        'c.status == "modified" and',
+    ),
     # --- the network -------------------------------------------------------------------------
     S(
         HTTP,

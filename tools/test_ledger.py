@@ -30,8 +30,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import ledger as led
 import ledger_http as net
+import ledger_model as model
 import ledger_owners as own
 import ledger_read as rd
+import ledger_rules as rules
 from ledger_http import Api
 from ledger_model import (
     ApiError,
@@ -2368,6 +2370,55 @@ def digest_world(
     return world
 
 
+class BotMergePassesRule(unittest.TestCase):
+    """The rule itself, judged on its own: each condition is refused alone, with every other
+    condition met, so each check in `bot_merge_passes` is the one that refuses."""
+
+    def passes(
+        self,
+        repo: str = REPO,
+        login: str = "branchleft-digest[bot]",
+        app_id: int = 355134357,
+        head_ref: str = DIGEST_HEAD,
+        changes: list[model.FileChange] | None = None,
+    ) -> bool:
+        exemption = led.bot_merge_from(bot_text(), (REPO,))
+        merger = model.Actor(login, app_id, "Bot")
+        files = (
+            tuple(changes)
+            if changes is not None
+            else (model.FileChange("Dockerfile", "modified", None),)
+        )
+        return rules.bot_merge_passes(repo, {"head": {"ref": head_ref}}, merger, files, exemption)
+
+    def test_every_condition_met_passes(self) -> None:
+        self.assertTrue(self.passes())
+
+    def test_another_repository_is_refused(self) -> None:
+        self.assertFalse(self.passes(repo="example-org/elsewhere"))
+
+    def test_another_app_login_is_refused(self) -> None:
+        self.assertFalse(self.passes(login="other-app[bot]"))
+
+    def test_another_app_id_is_refused(self) -> None:
+        self.assertFalse(self.passes(app_id=999))
+
+    def test_another_head_prefix_is_refused(self) -> None:
+        self.assertFalse(self.passes(head_ref="feature/digest"))
+
+    def test_a_file_off_the_list_is_refused(self) -> None:
+        off = [model.FileChange("src/other.py", "modified", None)]
+        self.assertFalse(self.passes(changes=off))
+
+    def test_an_added_file_is_refused(self) -> None:
+        added = [model.FileChange("widgets/dist/new.js", "added", None)]
+        self.assertFalse(self.passes(changes=added))
+
+    def test_a_modified_file_with_a_previous_name_is_refused(self) -> None:
+        renamed = [model.FileChange("Dockerfile", "modified", "Dockerfile.old")]
+        self.assertFalse(self.passes(changes=renamed))
+
+
 class UnreviewedBotMerge(unittest.TestCase):
     """The one exemption a route report may name: an App's merge in one repository, from one head
     prefix, that changes only modifications of listed paths passes with no approval and no
@@ -2408,6 +2459,10 @@ class UnreviewedBotMerge(unittest.TestCase):
         touched: list[Json] = [
             {"filename": "Dockerfile", "status": "renamed", "previous_filename": "Dockerfile.old"}
         ]
+        self.assertIn(Kind.UNAPPROVED, kinds(self.judge(digest_world(touched))))
+
+    def test_a_modified_file_that_carries_a_previous_name_keeps_it_red(self) -> None:
+        touched = [file_json("Dockerfile", previous="Dockerfile.old")]
         self.assertIn(Kind.UNAPPROVED, kinds(self.judge(digest_world(touched))))
 
     def test_a_directory_name_that_only_starts_like_a_listed_directory_keeps_it_red(self) -> None:
