@@ -139,6 +139,9 @@ jobs:
       - name: Run the tests of the step-test split guard
         run: python3 -m unittest discover -s tools -p 'test_check_step_test_split.py' -v
 
+      - name: Run the tests of the script that derives the look's result words
+        run: python3 -m unittest discover -s tools -p 'test_look_results.py' -v
+
   # The second half of the tests of the workflow's steps, in its own job so the
   # two halves run side by side. The classes of test_ansible_gated_apply.py are
   # listed across unit-tests and this job: a class added to that file must be

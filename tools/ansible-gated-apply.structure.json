@@ -1646,6 +1646,10 @@
           {
             "name": "Run the tests of the step-test split guard",
             "run-sha256": "850a486d2013a53841f5a574079ce840adc14e0a948edd927050d92aa2c03dfa"
+          },
+          {
+            "name": "Run the tests of the script that derives the look's result words",
+            "run-sha256": "5dc8a1fe747079cdd6683e0a94a7f59be749fd58de731254678d297243318075"
           }
         ],
         "timeout-minutes": 10
