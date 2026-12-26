@@ -2509,5 +2509,107 @@ class HttpClient(unittest.TestCase):
             self.api.pages("/loop")
 
 
+DIGEST = {"login": "branchleft-digest[bot]", "id": 355134357, "type": "Bot"}
+# The Dockerfile patch of ghost-platform PR 1775 as GitHub lists it (the real bump, not a sketch).
+REAL_DOCKERFILE_PATCH = '@@ -13,7 +13,7 @@\n # The Ghost base, the one line a version bump changes. Both stages below name it\n # as ${GHOST_BASE}, so a bump is one diff hunk. The release watcher rewrites this\n # ARG and nothing else (services/release-watcher).\n-ARG GHOST_BASE=ghost:6.85.0-alpine@sha256:da2b390ea846189117828a85531ce9720ae25823e179815c1e2dbe6241945ceb\n+ARG GHOST_BASE=ghost:6.85.1-alpine@sha256:835ae2abd78903126254746aa4ec47e9fb2572d347dd92c29958780f252785b8\n \n # The themes stage. Its one RUN runs Node, and under arm64 emulation Node dies\n # at random with "Illegal instruction" (exit 132). Everything it writes is a'
+OLD_PIN = "ARG GHOST_BASE=ghost:6.85.0-alpine@sha256:da2b390ea846189117828a85531ce9720ae25823e179815c1e2dbe6241945ceb"
+NEW_PIN = "ARG GHOST_BASE=ghost:6.85.1-alpine@sha256:835ae2abd78903126254746aa4ec47e9fb2572d347dd92c29958780f252785b8"
+
+
+def pin_file(plus: str = NEW_PIN, hunks: int = 1) -> Json:
+    patch = REAL_DOCKERFILE_PATCH.replace(NEW_PIN, plus)
+    return {
+        "filename": "Dockerfile",
+        "status": "modified",
+        "additions": hunks,
+        "deletions": hunks,
+        "patch": "\n".join([patch] * hunks),
+    }
+
+
+def digest_diff(*extra: Json, dockerfile: Json | None = None) -> list[Json]:
+    pins = {"filename": "widgets/pins.json", "status": "modified", "additions": 1, "deletions": 1}
+    dist = {"filename": "widgets/dist/portal.min.js", "status": "modified", "additions": 9, "deletions": 9}
+    return [dockerfile or pin_file(), pins, dist, *extra]
+
+
+class DigestMerge(unittest.TestCase):
+    """The digest App's merge is expected only when the merged diff is the bump it makes."""
+
+    def audit(
+        self,
+        files: list[Json],
+        *,
+        author: Json = DIGEST,
+        merged_by: Json = DIGEST,
+        checks: Sequence[Json] | None = None,
+        draft: bool = False,
+    ) -> list[str]:
+        world = World()
+        world.add_merged_pull(
+            4,
+            "a" * 40,
+            "b" * 40,
+            merged_by=merged_by,
+            reviews=[],
+            check_runs=checks if checks is not None else [check_run()],
+            touched=files,
+            author=str(author["login"]),
+        )
+        pull = world.api.answers[f"/repos/{REPO}/pulls/4"]
+        if not isinstance(pull, dict):
+            raise TypeError
+        pull["user"] = dict(author)
+        pull["draft"] = draft
+        return kinds(world.audit())
+
+    def test_a_conforming_digest_merge_is_expected(self) -> None:
+        self.assertEqual(self.audit(digest_diff()), [])
+
+    def test_a_conforming_digest_merge_with_no_widget_bundle_change_is_expected(self) -> None:
+        files: list[Json] = [pin_file(), {"filename": "widgets/pins.json", "status": "modified"}]
+        self.assertEqual(self.audit(files), [])
+
+    def test_a_red_required_check_on_a_conforming_digest_merge_is_reported(self) -> None:
+        red = [check_run(conclusion="failure")]
+        seen = self.audit(digest_diff(), checks=red)
+        self.assertIn(Kind.RED, seen)
+        self.assertIn(Kind.UNAPPROVED, seen)
+
+    def test_a_missing_required_check_on_a_conforming_digest_merge_is_reported(self) -> None:
+        self.assertIn(Kind.UNAPPROVED, self.audit(digest_diff(), checks=[]))
+
+    def test_any_other_file_in_the_diff_is_reported(self) -> None:
+        extra = {"filename": "README.md", "status": "modified", "additions": 1, "deletions": 1}
+        kinds_seen = self.audit(digest_diff(extra))
+        self.assertIn(Kind.MERGER, kinds_seen)
+        self.assertIn(Kind.UNAPPROVED, kinds_seen)
+
+    def test_a_new_file_under_widgets_dist_is_reported(self) -> None:
+        added: Json = {"filename": "widgets/dist/new.js", "status": "added"}
+        self.assertIn(Kind.UNAPPROVED, self.audit(digest_diff(added)))
+
+    def test_a_dockerfile_with_two_hunks_is_reported(self) -> None:
+        self.assertIn(Kind.UNAPPROVED, self.audit(digest_diff(dockerfile=pin_file(hunks=2))))
+
+    def test_a_new_major_is_reported(self) -> None:
+        new_major = "FROM ghost:7.0.0-alpine@sha256:" + "2" * 64
+        self.assertIn(Kind.UNAPPROVED, self.audit(digest_diff(dockerfile=pin_file(plus=new_major))))
+
+    def test_a_line_that_is_not_a_digest_pin_is_reported(self) -> None:
+        bad = "RUN apt-get install curl"
+        self.assertIn(Kind.UNAPPROVED, self.audit(digest_diff(dockerfile=pin_file(plus=bad))))
+
+    def test_a_digest_pull_request_that_is_a_draft_is_reported(self) -> None:
+        self.assertIn(Kind.UNAPPROVED, self.audit(digest_diff(), draft=True))
+
+    def test_a_pull_request_by_another_author_is_reported(self) -> None:
+        other = {"login": "agent-app[bot]", "id": 111, "type": "Bot"}
+        self.assertIn(Kind.UNAPPROVED, self.audit(digest_diff(), author=other))
+
+    def test_a_merge_by_another_account_is_not_excused(self) -> None:
+        self.assertIn(Kind.UNAPPROVED, self.audit(digest_diff(), merged_by=AGENT))
+
+
 if __name__ == "__main__":
     unittest.main()

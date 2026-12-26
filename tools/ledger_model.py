@@ -147,6 +147,7 @@ class PullData:
     reviews: list[object]
     checks: list[object]
     statuses: list[object]
+    files: list[object] = field(default_factory=list)  # read only for the digest App's own pulls
 
 
 @dataclass(frozen=True)
@@ -179,6 +180,9 @@ class Config:
     deploy_workflows: dict[str, tuple[str, ...]] = field(default_factory=dict)
     gated_environments: dict[str, tuple[str, ...]] = field(default_factory=dict)
     run_lookback_hours: float = 240.0
+    # The digest App that bumps the Ghost base image (ghost-platform's release watcher).
+    digest_login: str = "branchleft-digest[bot]"
+    digest_id: int = 355134357
 
 
 @dataclass(frozen=True)
