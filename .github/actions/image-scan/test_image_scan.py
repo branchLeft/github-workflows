@@ -366,8 +366,10 @@ class ExemptionTests(GateTestCase):
         self.assertEqual(space.outputs()["exempted"], "0")
 
     def test_a_digest_that_is_not_sha256_is_refused(self):
+        # The scanned digest is the same non-sha256 value as the entry's, so the only thing
+        # that can stop the entry covering the finding is the format check on the entry.
         space = self.workspace([self.blocked_high()], [exemption(digest="latest")])
-        code, _ = space.run()
+        code, _ = space.run("--digest", "latest")
         self.assertNotEqual(code, 0)
         self.assertEqual(space.outputs()["exempted"], "0")
 
@@ -812,6 +814,16 @@ class ConfigTests(unittest.TestCase):
             keys = [line for line in (HERE / name).read_text(encoding="utf-8").splitlines() if line.strip() and not line.startswith("#")]
             self.assertEqual(keys, ["check-for-app-update: false"])
 
+    def test_the_judge_step_passes_the_scanned_digest_from_the_source_input(self):
+        # The input is `source`. `image` is not an input, so reading it left IMAGE_REF empty and
+        # no exemption could ever cover a finding. Sabotage: change the env line back to inputs.image.
+        text = (HERE / "action.yml").read_text(encoding="utf-8")
+        self.assertNotRegex(text, r"inputs\.image\s*\}\}")
+        judge = text.split("    - name: Judge the findings\n")[1].split("\n    - name:")[0]
+        self.assertIn("        IMAGE_REF: ${{ inputs.source }}", judge)
+        self.assertIn('digest="${IMAGE_REF##*@}"', judge)
+        self.assertIn("args+=(--digest \"$digest\")", judge)
+
     def test_the_action_has_no_input_for_the_threshold(self):
         block = (HERE / "action.yml").read_text(encoding="utf-8").split("\ninputs:\n")[1].split("\noutputs:\n")[0]
         names = re.findall(r"^  ([a-z-]+):$", block, re.MULTILINE)
@@ -1016,6 +1028,11 @@ class SabotageTests(unittest.TestCase):
             "    if not NAME_RE.fullmatch(raw[\"image\"].strip()):  # control: an exemption names its image, without a tag or digest\n",
             "    if False:\n",
             {"test_an_exemption_must_name_the_image"},
+        ),
+        "an exemption may name a digest that is not sha256": (
+            '    if not DIGEST_VALUE_RE.fullmatch(raw["digest"].strip()):  # control: an exemption names one exact digest, never a tag or a range\n',
+            "    if False:\n",
+            {"test_a_digest_that_is_not_sha256_is_refused"},
         ),
         "an exemption may cover any digest": (
             ' and exemption.digest == digest  # control: an exemption covers only the digest it names',

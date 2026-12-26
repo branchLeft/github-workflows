@@ -1425,7 +1425,7 @@ that fails the scan is never attested. The scan uploads the SBOM as the artifact
 | Input | Default | Meaning |
 | --- | --- | --- |
 | `image` | required | `registry/name@sha256:<digest>`. A tag is refused. |
-| `exemptions-path` | `.image-scan-exemptions.json` | Exemptions file in the caller's repository. Put `CODEOWNERS` on it. Each entry must name its `image`. |
+| `exemptions-path` | `.image-scan-exemptions.json` | Exemptions file in the caller's repository. Put `CODEOWNERS` on it. Each entry must name its `image` and its `digest` (`sha256:` plus 64 lowercase hex digits; see [`image-scan.md`](.github/actions/image-scan/image-scan.md#exemptions-sec-5)). |
 | `platform` | empty | Platform of a multi-platform image to scan (`linux/arm64`). Empty scans the runner's own. |
 | `allow-empty-sbom` | `false` | Let an image with no packages pass with a warning. Off, an empty SBOM fails. |
 
@@ -1470,7 +1470,7 @@ Pin to the first release tag that contains this file; an earlier tag has no such
 | --- | --- | --- |
 | `image` | required | `registry/name`, lower case, no tag or digest. |
 | `tag` | `latest` | The tag that points at the live image. Resolved to a digest on each run. |
-| `exemptions-path` | `.image-scan-exemptions.json` | As for `image-scan.yml`. Each entry must name its `image`. |
+| `exemptions-path` | `.image-scan-exemptions.json` | As for `image-scan.yml`. Each entry must name its `image` and its `digest`. |
 | `platform` | empty | As for `image-scan.yml`. |
 
 Outputs: `verdict`, `blocking` and `image` (the `name@sha256:<digest>` that was scanned).
