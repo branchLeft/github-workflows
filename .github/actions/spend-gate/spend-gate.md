@@ -3,8 +3,9 @@
 `spend-gate.py` reads a `pulumi preview --json` file and says whether applying
 it could cost money. It writes `verdict=FREE` or `verdict=PAID` and a one-line
 `reason=` to the step output, and the same line to the job summary. It gives a
-verdict and nothing else: it applies nothing, approves nothing and is wired into
-no workflow yet.
+verdict and nothing else: it applies nothing and approves nothing. Its callers in
+shared-infra and ghost-platform use the verdict to choose which environment an
+apply waits in, so a longer free list also means fewer approvals by a person.
 
 ## Calling it
 
@@ -72,6 +73,7 @@ not look through a component it does not know.
 - `hcloud:index/firewallAttachment:FirewallAttachment`
 - `hcloud:index/sshKey:SshKey`
 - `hcloud:index/placementGroup:PlacementGroup`
+- `hcloud:index/rdns:Rdns`
 
 The tokens come from the public hcloud provider schema. `test_spend_gate.py` pins
 the list to exactly these, so widening it is a visible edit to a test.
