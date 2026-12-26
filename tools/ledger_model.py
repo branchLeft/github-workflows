@@ -160,6 +160,28 @@ class OwnerRead:
 
 
 @dataclass(frozen=True)
+class FileChange:
+    """One file a pull request changed, as the files endpoint gives it."""
+
+    filename: str
+    status: str
+    previous: str | None
+
+
+@dataclass(frozen=True)
+class BotMerge:
+    """The one App whose merges a route report may pass unreviewed: one repository, pull requests
+    from one head-branch prefix, and only modifications of the listed paths. A path ending in
+    `/` names a directory; any other names one file."""
+
+    app_login: str
+    app_id: int
+    repo: str
+    head_prefix: str
+    paths: tuple[str, ...]
+
+
+@dataclass(frozen=True)
 class RunData:
     workflow: str
     run: object
@@ -180,6 +202,7 @@ class Config:
     deploy_workflows: dict[str, tuple[str, ...]] = field(default_factory=dict)
     gated_environments: dict[str, tuple[str, ...]] = field(default_factory=dict)
     run_lookback_hours: float = 240.0
+    bot_merge: BotMerge | None = None
     # The digest App that bumps the Ghost base image (ghost-platform's release watcher).
     digest_login: str = "branchleft-digest[bot]"
     digest_id: int = 355134357
@@ -218,6 +241,7 @@ class Fetched:
     merged: dict[str, list[tuple[int, str | None]]] = field(default_factory=dict)
     pulls: dict[int, PullData] = field(default_factory=dict)
     owners: dict[int, OwnerRead] = field(default_factory=dict)
+    changes: dict[int, tuple[FileChange, ...]] = field(default_factory=dict)
     required: Required = Required(None, False)
     environments: dict[str, tuple[object, object]] = field(default_factory=dict)
     on_branch: dict[str, bool] = field(default_factory=dict)

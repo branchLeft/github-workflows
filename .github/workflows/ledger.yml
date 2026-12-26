@@ -102,6 +102,19 @@ on:
         type: string
         required: false
         default: '{}'
+      unreviewed-bot-merges:
+        description: >-
+          Optional. A JSON object naming the one App whose merges may pass with no
+          approval and no allowed-mergers entry, with exactly the keys app (its login,
+          ending in [bot]), app-id (its numeric user id), repo (one of the repositories
+          read), head-prefix (the head branch prefix) and paths (the files a merge may
+          change; a path ending in / names a directory). A merge passes only when it is
+          in that repository, by that App, from that head prefix, and every file it
+          changed is a modification of a listed path. Every other finding stands. Empty
+          by default: no merge is exempt.
+        type: string
+        required: false
+        default: ''
       timeout-minutes:
         description: The job is stopped after this many minutes.
         type: number
@@ -273,6 +286,7 @@ jobs:
           OWNER_IDS: ${{ inputs.owner-ids }}
           DEPLOY_WORKFLOWS: ${{ inputs.deploy-workflows }}
           GATED_ENVIRONMENTS: ${{ inputs.gated-environments }}
+          UNREVIEWED_BOT_MERGES: ${{ inputs.unreviewed-bot-merges }}
         run: |
           set -euo pipefail
           python3 "$GITHUB_WORKSPACE/.gw/tools/ledger.py" audit \
@@ -287,6 +301,7 @@ jobs:
             --owner-ids "$OWNER_IDS" \
             --deploy-workflows "$DEPLOY_WORKFLOWS" \
             --gated-environments "$GATED_ENVIRONMENTS" \
+            --unreviewed-bot-merges "$UNREVIEWED_BOT_MERGES" \
             --json-out "$RUNNER_TEMP/ledger.json" \
             --summary-out "$GITHUB_STEP_SUMMARY"
 

@@ -21,7 +21,17 @@ from dataclasses import asdict, dataclass
 from datetime import UTC, datetime, timedelta
 
 from ledger_http import Api, HttpApi
-from ledger_model import ApiError, Config, ConfigError, Exc, Kind, RepoReport, clean, refuse
+from ledger_model import (
+    ApiError,
+    BotMerge,
+    Config,
+    ConfigError,
+    Exc,
+    Kind,
+    RepoReport,
+    clean,
+    refuse,
+)
 from ledger_read import Reader
 from ledger_rules import judge_repo, short, stamp
 
@@ -117,7 +127,43 @@ def parse_config(raw: Mapping[str, str]) -> Config:
         repo_map(raw["deploy_workflows"], repos, "the deploy workflows", WORKFLOW_RE),
         repo_map(raw["gated_environments"], repos, "the gated environments", ENVIRONMENT_RE),
         lookback,
+        bot_merge=bot_merge_from(raw.get("unreviewed_bot_merges", ""), tuple(repos)),
     )
+
+
+BOT_KEYS = ("app", "app-id", "repo", "head-prefix", "paths")
+BOT_LOGIN_RE = re.compile(r"^[A-Za-z0-9-]+\[bot\]$")
+BOT_PATH_RE = re.compile(r"^[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)*/?$")
+
+
+def bot_merge_from(text: str, repos: tuple[str, ...]) -> BotMerge | None:
+    """The unreviewed-merge exemption, or None for empty input (today's rules). Otherwise a JSON
+    object with exactly the keys in BOT_KEYS; anything else is a refusal, never a default."""
+    if not text.strip():
+        return None
+    try:
+        decoded: object = json.loads(text)
+    except ValueError:
+        refuse("the unreviewed bot merges input is not JSON")
+    if not isinstance(decoded, dict) or sorted(decoded) != sorted(BOT_KEYS):
+        refuse(
+            f"the unreviewed bot merges input must be a JSON object with exactly the keys {', '.join(BOT_KEYS)}"
+        )
+    app, app_id, repo, prefix, paths = (decoded[key] for key in BOT_KEYS)
+    if not isinstance(app, str) or not BOT_LOGIN_RE.match(app):
+        refuse("the unreviewed bot merges app must be an App login ending in [bot]")
+    if not isinstance(app_id, int) or isinstance(app_id, bool) or app_id <= 0:
+        refuse("the unreviewed bot merges app-id must be a positive numeric user id")
+    if repo not in repos:
+        refuse("the unreviewed bot merges repo must be one of the repositories read")
+    if not isinstance(prefix, str) or not BOT_PATH_RE.match(prefix.rstrip("/")) or ".." in prefix:
+        refuse("the unreviewed bot merges head-prefix is not a valid branch name prefix")
+    if not isinstance(paths, list) or not paths:
+        refuse("the unreviewed bot merges paths must be a non-empty list")
+    for path in paths:
+        if not isinstance(path, str) or not BOT_PATH_RE.match(path) or ".." in path:
+            refuse("a path in the unreviewed bot merges paths is not a valid relative path")
+    return BotMerge(app, app_id, repo, prefix, tuple(paths))
 
 
 # --- the audit and its report ------------------------------------------------------------
@@ -224,6 +270,7 @@ def build_parser() -> argparse.ArgumentParser:
         ("--run-lookback-hours", ""),
         ("--deploy-workflows", "{}"),
         ("--gated-environments", "{}"),
+        ("--unreviewed-bot-merges", ""),
     ):
         audit.add_argument(flag, default=default)
     for flag in (

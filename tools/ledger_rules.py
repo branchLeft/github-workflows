@@ -12,10 +12,12 @@ from ledger_checks import gating, judge_checks
 from ledger_model import (
     Actor,
     ApiError,
+    BotMerge,
     Config,
     Entry,
     Exc,
     Fetched,
+    FileChange,
     Kind,
     OwnerRead,
     PullData,
@@ -160,6 +162,41 @@ def agent_merge(who: Actor | None, cfg: Config) -> bool:
     """A merge by an agent App: an account on the allowed-mergers list, by login, type and id.
     The owners are not on that list, so an owner's merge is never one of these."""
     return identity_allowed(who, cfg.allowed_mergers, cfg.merger_ids)
+
+
+def bot_merge_app(who: Actor | None, exemption: BotMerge) -> bool:
+    """The named App: its login, the type that login implies, and its numeric id."""
+    return identity_allowed(
+        who, frozenset({exemption.app_login.casefold()}), frozenset({exemption.app_id})
+    )
+
+
+def listed_path(filename: str, paths: tuple[str, ...]) -> bool:
+    """A path on the list, or under a listed directory (a listed path ending in `/`)."""
+    return any(filename.startswith(p) if p.endswith("/") else filename == p for p in paths)
+
+
+def bot_merge_passes(
+    repo: str,
+    pull: object,
+    merger: Actor | None,
+    changes: tuple[FileChange, ...] | None,
+    exemption: BotMerge | None,
+) -> bool:
+    """A merge may pass unreviewed only when every condition holds: it is in the named repository,
+    merged by the named App, its head branch has the named prefix, and it changed at least one
+    file, every one of them a modification of a listed path. A failed read of the files (None)
+    never passes."""
+    if exemption is None or changes is None or repo != exemption.repo:
+        return False
+    if not bot_merge_app(merger, exemption):
+        return False
+    if not (maybe(pull, "head.ref", str) or "").startswith(exemption.head_prefix):
+        return False
+    return bool(changes) and all(
+        c.status == "modified" and c.previous is None and listed_path(c.filename, exemption.paths)
+        for c in changes
+    )
 
 
 def latest_decisive(reviews: list[object], merged: datetime) -> list[tuple[str, str | None, Actor]]:
@@ -372,16 +409,21 @@ class Judge:
         red, considered, ignored = judge_checks(pd, self.f.required.contexts)
         self.report.checks_not_required += ignored
         at_head = f"PR #{n} head {short(head)}"
+        # The one exemption a caller may name: a merge by its App that passes unreviewed. It
+        # waives the merger and approval findings for that merge only; every other finding stays.
+        unreviewed = bot_merge_passes(
+            self.f.repo, p, merger, self.f.changes.get(n), self.cfg.bot_merge
+        )
         expected = digest_merge_expected(
             p, pd.files, merger, self.cfg, self.f.branch, not red and considered > 0
         )
-        if not merger_allowed(merger, self.cfg) and not expected:
+        if not unreviewed and not expected and not merger_allowed(merger, self.cfg):
             kind = merger.type if merger else "no merger recorded"
             self.record(
                 Kind.MERGER,
                 f"PR #{n} was merged by {name(merger)} ({kind}), who is not on the allowed list.",
             )
-        if not expected and not has_approval(pd.reviews, head, merged, self.cfg):
+        if not unreviewed and not expected and not has_approval(pd.reviews, head, merged, self.cfg):
             text = f"PR #{n} was merged at head {short(head)} with no approval by the reviewer or an owner at that head, given before the merge."
             if is_owner_act(merger, self.cfg):
                 self.owner_note(self.merge_note(p, pd.reviews, merger, n, head, merged))
