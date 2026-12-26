@@ -36,7 +36,16 @@ from ledger_model import (
     unreadable,
 )
 from ledger_owners import CODEOWNERS_PATHS
-from ledger_rules import MERGE_ACTIVITY, agent_merge, bot_merge_app, is_digest_app, lost, name, short, stamp
+from ledger_rules import (
+    MERGE_ACTIVITY,
+    agent_merge,
+    bot_merge_app,
+    is_digest_app,
+    lost,
+    name,
+    short,
+    stamp,
+)
 
 RUN_PATH_RE = re.compile(r"/actions/runs/(\d+)(?:/|$)")
 SHA_RE = re.compile(r"^[0-9a-f]{40}$")
