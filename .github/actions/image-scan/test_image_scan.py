@@ -40,8 +40,8 @@ IMAGE = "ghcr.io/example/app"
 EXEMPTIONS = "exemptions.json"
 
 
-def match(vuln, severity, package="openssl", fix_state="unknown", fix_versions=(), related=(), version="3.0.1", path="/usr/lib/x", exploited=False):
-    """A finding of an unknown fix state by default, which blocks; a test that means a no-fix finding says so."""
+def match(vuln, severity, package="openssl", fix_state="", fix_versions=(), related=(), version="3.0.1", path="/usr/lib/x", exploited=False):
+    """A finding with an empty fix state by default, as NVD and OSV records give, so it keeps the exemption rule."""
     vulnerability = {"id": vuln, "severity": severity, "fix": {"versions": list(fix_versions), "state": fix_state}}
     if exploited:  # Grype lists a finding it knows as exploited; the list is omitted when empty
         vulnerability["knownExploited"] = [{"cve": vuln}]
@@ -274,34 +274,60 @@ class ThresholdTests(GateTestCase):
         space.run()
         messages = [f["message"] for f in space.findings()]
         self.assertTrue(any("fixed in 1.2.3" in m for m in messages))
-        self.assertTrue(any("its fix state is unknown" in m for m in messages))
+        self.assertTrue(any("record an exemption (SEC-5)" in m for m in messages))
 
 
 class NoFixRuleTests(GateTestCase):
-    """Owner ruling of 27 Dec: a finding with no fix passes unless a source
-    lists it as actively exploited; a fixable one fails; an exploited one fails with or without a fix,
-    and no exemption covers it; an unknown fix state fails closed."""
+    """Owner ruling of 27 Dec: a finding Grype states has no fix, and that no source lists as actively
+    exploited, does not block. Every other finding keeps main's exemption rule, including an empty or
+    unknown fix state and a known exploited finding."""
 
     def cases(self):
         return {
-        "a no-fix finding passes": (lambda: match("CVE-1", "Critical", fix_state="not-fixed"), [], 0),
-        "a wont-fix finding passes": (lambda: match("CVE-1", "High", fix_state="wont-fix"), [], 0),
-        "a fixable finding fails": (lambda: match("CVE-1", "High", fix_state="fixed", fix_versions=["1.2"]), [], 1),
-        "a no-fix finding that is known exploited fails": (lambda: match("CVE-1", "Critical", fix_state="not-fixed", exploited=True), [], 1),
-        "a known exploited finding with a fix is not held-by exempted": (
-            lambda: match("CVE-1", "High", fix_state="fixed", fix_versions=["3.0.2"], exploited=True), [exemption(vuln="CVE-1", **{"held-by": held()})], 1),
-        "an unknown fix state fails closed": (lambda: match("CVE-1", "High", fix_state="unknown"), [], 1),
-        "an unknown fix state is not held-by exempted": (lambda: match("CVE-1", "High", fix_state="unknown"), [exemption(vuln="CVE-1", **{"held-by": held()})], 1),
-        "a missing fix state fails closed": (lambda: {"vulnerability": {"id": "CVE-1", "severity": "High"}, "artifact": {"name": "openssl", "version": "3.0.1", "type": "deb"}}, [], 1),
+            "a stated not-fixed finding passes without an exemption": (lambda: match("CVE-1", "Critical", fix_state="not-fixed"), [], 0),
+            "a stated wont-fix finding passes without an exemption": (lambda: match("CVE-1", "High", fix_state="wont-fix"), [], 0),
+            "a fixable finding blocks, and an exemption does not cover it": (
+                lambda: match("CVE-1", "High", fix_state="fixed", fix_versions=["1.2"]), [exemption(vuln="CVE-1")], 1),
+            "a stated no-fix finding known exploited blocks without an exemption": (
+                lambda: match("CVE-1", "Critical", fix_state="not-fixed", exploited=True), [], 1),
+            "a stated no-fix finding known exploited is covered by an exemption, as on main": (
+                lambda: match("CVE-1", "Critical", fix_state="not-fixed", exploited=True), [exemption(vuln="CVE-1", **{"approved-by": "OWNER"})], 0),
+            "an empty fix state blocks without an exemption": (lambda: match("CVE-1", "High", fix_state=""), [], 1),
+            "an empty fix state is covered by an exemption, as on main": (lambda: match("CVE-1", "High", fix_state=""), [exemption(vuln="CVE-1")], 0),
+            "an unknown fix state blocks without an exemption": (lambda: match("CVE-1", "High", fix_state="unknown"), [], 1),
+            "a critical with an empty fix state needs its approval, as on main": (
+                lambda: match("CVE-1", "Critical", fix_state=""), [exemption(vuln="CVE-1")], 1),
         }
 
-    def test_the_gate_blocks_only_a_fix_a_known_exploit_or_an_unknown_fix_state(self):
+    def test_the_gate_passes_only_a_stated_no_fix_that_no_source_lists_as_exploited(self):
         for label, (make, exemptions, want) in self.cases().items():
             with self.subTest(case=label):
                 space = self.workspace([make()], exemptions)
                 with contextlib.redirect_stdout(io.StringIO()):
-                    code = gate.main(space.argv())
-                self.assertEqual(code, want)
+                    self.assertEqual(gate.main(space.argv()), want)
+
+    def test_the_nightly_summary_names_each_no_fix_finding_it_does_not_block(self):
+        space = self.workspace([match("CVE-9", "High", fix_state="not-fixed", package="zlib")])
+        self.assertEqual(space.run()[0], 0)
+        summary = (space.root / "summary.md").read_text(encoding="utf-8")
+        self.assertIn("No-fix findings reported and not blocking", summary)
+        self.assertIn("cve-9 (high) in zlib", summary)
+
+
+class MergeOrderTests(GateTestCase):
+    """A finding reported twice gets the same verdict in either order."""
+
+    def test_a_duplicate_report_cannot_hide_an_unknown_state_in_either_order(self):
+        pairs = (
+            (match("CVE-1", "High", fix_state="not-fixed"), match("CVE-1", "High", fix_state="")),
+            (match("CVE-1", "Critical", fix_state="not-fixed"), match("CVE-1", "High", fix_state="")),
+            (match("CVE-1", "High", fix_state="not-fixed"), match("CVE-1", "High", fix_state="fixed", fix_versions=["1.2"])),
+        )
+        for first, second in pairs:
+            for order in ((first, second), (second, first)):
+                with self.subTest(order=[m["vulnerability"]["fix"]["state"] for m in order]):
+                    space = self.workspace(list(order))
+                    self.assertEqual(space.run()[0], 1)
 
 
 class DuplicateMatchTests(GateTestCase):
@@ -371,27 +397,25 @@ class ExemptionTests(GateTestCase):
     def blocked_high(self, **kwargs):
         return match("CVE-2026-0001", "High", **kwargs)
 
-    def test_a_high_with_no_fix_passes_and_needs_no_exemption(self):
-        space = self.workspace([match("CVE-2026-0001", "High", fix_state="not-fixed")], [exemption()])
+    def test_a_valid_exemption_lets_a_high_with_no_fix_pass(self):
+        space = self.workspace([self.blocked_high()], [exemption()])
         code, _ = space.run()
         self.assertEqual(code, 0)
-        self.assertEqual(space.outputs()["exempted"], "0")
+        self.assertEqual(space.outputs()["exempted"], "1")
         self.assertEqual(space.outputs()["blocking"], "0")
-        self.assertIn(("SEC-4", "info"), self.levels(space))
+        self.assertIn(("SEC-4", "exempt"), self.levels(space))
 
     def test_the_counts_still_show_an_exempt_finding(self):
         space = self.workspace([self.blocked_high()], [exemption()])
         space.run()
         self.assertEqual(space.outputs()["high"], "1")
 
-    def test_a_no_fix_finding_passes_whatever_its_state_and_an_unknown_state_blocks_even_with_an_exemption(self):
-        for state in ("wont-fix", "not-fixed"):
+    def test_wont_fix_and_unknown_fix_states_are_exemptable(self):
+        for state in ("wont-fix", "unknown", "not-fixed"):
             with self.subTest(state=state):
-                space = self.workspace([match("CVE-2026-0001", "High", fix_state=state)], [exemption()])
-                self.assertEqual(space.run()[0], 0)
-        space = self.workspace([self.blocked_high()], [exemption()])
-        self.assertEqual(space.run()[0], 1)
-        self.assertEqual(space.outputs()["exempted"], "0")
+                space = self.workspace([self.blocked_high(fix_state=state)], [exemption()])
+                code, _ = space.run()
+                self.assertEqual(code, 0)
 
     def test_an_exemption_does_not_cover_a_finding_that_has_a_fix(self):
         space = self.workspace([self.blocked_high(fix_state="fixed", fix_versions=["3.0.2"])], [exemption()])
@@ -408,10 +432,9 @@ class ExemptionTests(GateTestCase):
         self.assertIn(("SEC-5", "error"), self.levels(space))
 
     def test_an_exemption_expiring_today_still_holds(self):
-        space = self.workspace([], [exemption(expires="2026-11-09", granted="2026-10-20")])
+        space = self.workspace([self.blocked_high()], [exemption(expires="2026-11-09", granted="2026-10-20")])
         code, _ = space.run()
         self.assertEqual(code, 0)
-        self.assertNotIn(("SEC-5", "error"), self.levels(space))
 
     def test_an_expired_exemption_fails_even_when_it_covers_no_finding(self):
         space = self.workspace([], [exemption(expires="2026-11-08", granted="2026-10-20")])
@@ -430,10 +453,9 @@ class ExemptionTests(GateTestCase):
         self.assertEqual(self.workspace([self.blocked_high()], [entry]).run()[0], 1)
 
     def test_an_exemption_longer_than_thirty_days_is_refused(self):
-        too_long = self.workspace([], [exemption(granted="2026-11-01", expires="2026-12-02")])
+        too_long = self.workspace([self.blocked_high()], [exemption(granted="2026-11-01", expires="2026-12-02")])
         self.assertEqual(too_long.run()[0], 1)
-        self.assertIn(("SEC-5", "error"), self.levels(too_long))
-        exactly = self.workspace([], [exemption(granted="2026-11-01", expires="2026-12-01")])
+        exactly = self.workspace([self.blocked_high()], [exemption(granted="2026-11-01", expires="2026-12-01")])
         self.assertEqual(exactly.run()[0], 0)
 
     def test_a_dateless_or_future_exemption_is_refused(self):
@@ -446,16 +468,20 @@ class ExemptionTests(GateTestCase):
         space = self.workspace([self.blocked_high()], [exemption(severity="low")])
         self.assertEqual(space.run()[0], 1)
 
-    def test_a_critical_exemption_never_waives_a_blocking_finding_approved_or_not(self):
-        for overrides in ({}, {"approved-by": "NAME-OR-ROLE, with where the approval is recorded"}):
-            with self.subTest(overrides=overrides):
-                space = self.workspace([match("CVE-2026-0001", "Critical", fix_state="unknown")], [exemption(**overrides)])
-                self.assertEqual(space.run()[0], 1)
-                self.assertEqual(space.outputs()["exempted"], "0")
+    def test_a_critical_exemption_needs_the_approval_named(self):
+        entry = exemption()
+        bare = self.workspace([match("CVE-2026-0001", "Critical")], [entry])
+        self.assertEqual(bare.run()[0], 1)
+        self.assertIn(("SEC-5", "error"), self.levels(bare))
+        approved = self.workspace([match("CVE-2026-0001", "Critical")], [exemption(**{"approved-by": "NAME-OR-ROLE, with where the approval is recorded"})])
+        self.assertEqual(approved.run()[0], 0)
+
+    def test_a_high_exemption_needs_no_approval(self):
+        space = self.workspace([self.blocked_high()], [exemption()])
+        self.assertEqual(space.run()[0], 0)
 
     def test_an_exemption_matches_an_alias_of_the_finding_case_insensitively(self):
-        held_alias = match("GHSA-xxxx-yyyy-zzzz", "High", fix_state="fixed", fix_versions=["3.0.2"], related=["CVE-2026-0001"])
-        space = self.workspace([held_alias], [exemption(vuln="cve-2026-0001", package="OpenSSL", **{"held-by": held()})])
+        space = self.workspace([match("GHSA-xxxx-yyyy-zzzz", "High", related=["CVE-2026-0001"])], [exemption(vuln="cve-2026-0001", package="OpenSSL")])
         self.assertEqual(space.run()[0], 0)
 
     def test_an_exemption_for_another_package_or_finding_covers_nothing(self):
@@ -500,10 +526,9 @@ class ExemptionTests(GateTestCase):
                 self.assertEqual(space.run()[0], 1)
 
     def test_an_image_scoped_exemption_covers_only_that_image(self):
-        fixed = match("CVE-2026-0001", "High", fix_state="fixed", fix_versions=["3.0.2"])
-        mine = self.workspace([fixed], [exemption(image=IMAGE, **{"held-by": held()})])
+        mine = self.workspace([self.blocked_high()], [exemption(image=IMAGE)])
         self.assertEqual(mine.run()[0], 0)
-        other = self.workspace([fixed], [exemption(image="ghcr.io/example/other", **{"held-by": held()})])
+        other = self.workspace([self.blocked_high()], [exemption(image="ghcr.io/example/other")])
         self.assertEqual(other.run()[0], 1)
 
     def test_an_exemption_that_covers_nothing_is_reported_not_failed(self):
@@ -615,10 +640,12 @@ class HeldByTests(GateTestCase):
         self.assertEqual(space.run()[0], 1)
         self.assertEqual(space.outputs()["blocking"], "1")
 
-    def test_a_held_by_claim_on_an_unfixed_finding_changes_nothing(self):
-        space = self.workspace([match("CVE-2026-0001", "High", fix_state="not-fixed")], [exemption(**{"held-by": held(**{"package-version": "3.0.1"})})])
+    def test_a_held_by_claim_on_an_unfixed_finding_is_an_ordinary_exemption(self):
+        space = self.workspace([match("CVE-2026-0001", "High")], [exemption(**{"held-by": held(**{"package-version": "3.0.1"})})])
         self.assertEqual(space.run()[0], 0)
-        self.assertEqual([f for f in space.findings() if f["level"] == "exempt"], [])
+        exempt = [f["message"] for f in space.findings() if f["level"] == "exempt"]
+        self.assertEqual(len(exempt), 1)
+        self.assertNotIn("held by", exempt[0])
 
     def test_a_held_by_claim_with_a_missing_empty_mistyped_or_extra_key_fails_the_job(self):
         for key in ("product", "version", "package-version", "checked", "evidence"):
@@ -714,8 +741,7 @@ class OutputTests(GateTestCase):
         self.assertIn("::error title=SEC-4::", printed)
 
     def test_the_command_line_runs_end_to_end_in_a_fresh_interpreter(self):
-        fixed = match("CVE-1", "High", fix_state="fixed", fix_versions=["3.0.2"])
-        space = self.workspace([fixed], [exemption(vuln="CVE-1", **{"held-by": held()})])
+        space = self.workspace([match("CVE-1", "High")], [exemption(vuln="CVE-1")])
         done = subprocess.run([sys.executable, "-I", str(gate_path()), *space.argv()], capture_output=True, text=True, check=False)
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
         self.assertEqual(space.outputs()["verdict"], "PASS")
@@ -978,30 +1004,15 @@ class SabotageTests(unittest.TestCase):
             "    if False:\n",
             {"test_an_exemption_longer_than_thirty_days_is_refused"},
         ),
-        "a no-fix finding blocks": (
-            "        if not blocks(match):  # control: a no-fix finding no source lists as exploited does not block\n",
-            "        if False:\n",
-            {"test_the_gate_blocks_only_a_fix_a_known_exploit_or_an_unknown_fix_state"},
-        ),
-        "a known exploited no-fix finding passes": (
-            "    if match.known_exploited or match.has_fix:  # control: a fix or known exploitation blocks, whatever else is true\n",
-            "    if match.has_fix:\n",
-            {"test_the_gate_blocks_only_a_fix_a_known_exploit_or_an_unknown_fix_state"},
-        ),
-        "an unknown fix state passes": (
-            "    return match.fix_state not in NO_FIX_STATES  # control: an unknown fix state fails closed\n",
-            "    return False\n",
-            {"test_the_gate_blocks_only_a_fix_a_known_exploit_or_an_unknown_fix_state"},
-        ),
-        "an exemption covers a known exploited finding": (
-            "    return not match.known_exploited and match.fix_state in KNOWN_FIX_STATES  # control: exploited and unknown are never waived\n",
-            "    return match.fix_state in KNOWN_FIX_STATES\n",
-            {"test_the_gate_blocks_only_a_fix_a_known_exploit_or_an_unknown_fix_state"},
-        ),
-        "an ordinary exemption covers a finding that has a fix": (
-            "            if exemption.held_by is not None and held_covers(exemption.held_by, match):  # control: only a held-by claim covers a finding\n",
-            "            if True:\n",
+        "an exemption covers a finding that has a fix": (
+            "            if match.has_fix:  # control: an exemption is for a finding with no fix\n",
+            "            if False:\n",
             {"test_an_exemption_does_not_cover_a_finding_that_has_a_fix"},
+        ),
+        "a critical exemption needs no approval": (
+            "            if match.severity == \"critical\" and not exemption.approved_by:  # control: a critical exemption needs the approval named\n",
+            "            if False:\n",
+            {"test_a_critical_exemption_needs_the_approval_named"},
         ),
         "checksum not compared": (
             "    if actual != sha256:\n",
@@ -1025,10 +1036,29 @@ class SabotageTests(unittest.TestCase):
             {"test_a_severity_grype_does_not_emit_fails_closed_and_never_passes"},
         ),
         "the verdict depends on report order": (
-            "        fix_versions=tuple(dict.fromkeys(better.fix_versions + other.fix_versions)),\n"
-            '        fix_state="fixed" if "fixed" in (first.fix_state, second.fix_state) else better.fix_state,  # control: any fix makes it fixable\n',
-            "        fix_versions=better.fix_versions,\n        fix_state=better.fix_state,\n",
-            {"test_a_vulnerability_with_any_fix_is_fixable_in_either_report_order"},
+            "        fix_state=blocking_state.fix_state,  # control: the state that blocks most wins, whichever report it came from\n",
+            "        fix_state=better.fix_state,\n",
+            {"test_a_duplicate_report_cannot_hide_an_unknown_state_in_either_order"},
+        ),
+        "a stated no-fix finding blocks": (
+            "    return match.fix_state in NO_FIX_STATES and not match.has_fix and not match.known_exploited  # control: stated no-fix, not exploited\n",
+            "    return False\n",
+            {"test_the_gate_passes_only_a_stated_no_fix_that_no_source_lists_as_exploited"},
+        ),
+        "a known exploited no-fix finding passes": (
+            "    return match.fix_state in NO_FIX_STATES and not match.has_fix and not match.known_exploited  # control: stated no-fix, not exploited\n",
+            "    return match.fix_state in NO_FIX_STATES and not match.has_fix\n",
+            {"test_the_gate_passes_only_a_stated_no_fix_that_no_source_lists_as_exploited"},
+        ),
+        "an empty fix state passes": (
+            "    return match.fix_state in NO_FIX_STATES and not match.has_fix and not match.known_exploited  # control: stated no-fix, not exploited\n",
+            "    return match.fix_state in NO_FIX_STATES + (\"\",) and not match.has_fix and not match.known_exploited\n",
+            {"test_the_gate_passes_only_a_stated_no_fix_that_no_source_lists_as_exploited"},
+        ),
+        "the summary does not name the no-fix findings": (
+            '    unblocked = [f for f in result.findings if f.level == "info" and f.clause == CLAUSE_VULN]\n',
+            "    unblocked = []\n",
+            {"test_the_nightly_summary_names_each_no_fix_finding_it_does_not_block"},
         ),
         "an empty SBOM passes": (
             '        level = "warning" if allow_empty else "error"  # control: an empty catalogue is nothing judged, not a pass\n',

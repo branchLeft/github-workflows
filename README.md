@@ -1400,7 +1400,8 @@ and name them. An edit is written without the indentation of the file it breaks:
 
 ### `image-scan.yml`
 
-Scans a container image, named by digest, with Grype over a Syft SBOM, and fails on a critical or high finding that has a fix, that is actively exploited, or whose fix state is unknown (`SEC-4`, `SEC-7`, `CON-11`). A finding with no fix that no source lists as exploited is reported and does not block.
+Scans a container image, named by digest, with Grype over a Syft SBOM, and fails on any
+critical or high finding that no valid exemption covers (`SEC-4`, `SEC-7`, `CON-11`). A finding Grype states has no fix, and that no source lists as actively exploited, is reported and does not block.
 The threshold is fixed: there is no input for it, for a report-only mode or for the tool
 versions. Syft and Grype are installed from pinned releases and checked against a pinned
 SHA-256, and run with config files from this repository, so a `.grype.yaml` in the
@@ -1424,14 +1425,14 @@ that fails the scan is never attested. The scan uploads the SBOM as the artifact
 | Input | Default | Meaning |
 | --- | --- | --- |
 | `image` | required | `registry/name@sha256:<digest>`. A tag is refused. |
-| `exemptions-path` | `.image-scan-exemptions.json` | Exemptions file in the caller's repository. Put `CODEOWNERS` on it. Each entry must name its `image`. Only a `held-by` entry waives a finding. |
+| `exemptions-path` | `.image-scan-exemptions.json` | Exemptions file in the caller's repository. Put `CODEOWNERS` on it. Each entry must name its `image`. |
 | `platform` | empty | Platform of a multi-platform image to scan (`linux/arm64`). Empty scans the runner's own. |
 | `allow-empty-sbom` | `false` | Let an image with no packages pass with a warning. Off, an empty SBOM fails. |
 
 | Output | Meaning |
 | --- | --- |
 | `verdict` | `PASS` or `BLOCK`. Unset if the job did not finish: read that as `BLOCK`. |
-| `blocking`, `critical`, `high` | Counts. `blocking` is net of held-by claims. |
+| `blocking`, `critical`, `high` | Counts. `blocking` is net of exemptions. |
 | `sbom-artifact` | Name of the uploaded artifact: SBOMs (Syft JSON and SPDX JSON), Grype report, findings. It is `image-scan-<12 hex of the digest>-<platform>`, so a call per platform of one digest does not collide. |
 
 The caller's job must grant `packages: read` for a ghcr.io image, and the caller must keep
@@ -1444,7 +1445,8 @@ counts without failing; it cannot be called from another repository.
 
 The nightly re-scan of a live image (`SEC-6`). It resolves a tag to the digest it points
 at when the job runs, then scans that digest with the same action as `image-scan.yml`,
-so the same rule applies: any critical or high finding that has a fix, is actively exploited, or has an unknown fix state fails the run. Exemptions are read from the caller's `.image-scan-exemptions.json`.
+so the same fixed threshold applies: any critical or high finding no valid exemption
+covers fails the run. Exemptions are read from the caller's `.image-scan-exemptions.json`.
 **The schedule is the caller's.** This file has `workflow_call` and no other trigger; the
 caller owns the cron line and `workflow_dispatch`.
 

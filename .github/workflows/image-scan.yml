@@ -1,7 +1,7 @@
 name: image-scan (reusable)
 
 # Scans a container image, named by digest, with Grype over a Syft SBOM, and fails on any
-# critical or high finding that has a fix, is actively exploited, or has an unknown fix state. Callable from any branchLeft-owned
+# critical or high finding that no valid exemption covers, except a finding Grype states has no fix and no source lists as exploited. Callable from any branchLeft-owned
 # repo via `workflow_call`. Rules, the exemption file and the limits: the README section for
 # this workflow and .github/actions/image-scan/image-scan.md.
 #
@@ -53,7 +53,7 @@ on:
         description: "PASS or BLOCK"
         value: ${{ jobs.image-scan.outputs.verdict }}
       blocking:
-        description: "Critical or high findings that block (a fix, known exploitation, or an unknown fix state)"
+        description: "Critical or high findings no valid exemption covers"
         value: ${{ jobs.image-scan.outputs.blocking }}
       critical:
         description: "Critical findings, exemptions not subtracted"

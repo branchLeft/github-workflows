@@ -20,6 +20,9 @@ import urllib.parse
 import urllib.request
 
 BLOCKING = ("critical", "high")
+# Fix states Grype states for a finding with no fix. Any other state (an empty or unknown one, as NVD
+# and OSV records give) is not a stated no-fix and keeps main's rule: it blocks unless an exemption covers it.
+NO_FIX_STATES = ("not-fixed", "wont-fix")
 SEVERITIES = ("critical", "high", "medium", "low", "negligible", "unknown")
 MAX_EXEMPTION_DAYS = 30
 MAX_REASON = 500
@@ -51,10 +54,6 @@ GRYPE_SEVERITIES = {
     "Unknown": "unknown",
 }
 INSTALL_HOSTS = ("github.com",)
-# Grype's fix states. A finding in NO_FIX_STATES that no source lists as exploited is reported
-# and does not block; any other state, or a state missing from the report, is unknown and blocks.
-NO_FIX_STATES = ("not-fixed", "wont-fix")
-KNOWN_FIX_STATES = ("fixed",) + NO_FIX_STATES
 
 
 class ScanError(Exception):
@@ -282,15 +281,26 @@ def load_exemptions(path: pathlib.Path | None, today: datetime.date) -> tuple[li
     return valid, faults
 
 
+def fix_rank(match: Match) -> tuple[int, str]:
+    """Orders fix states so that the merge takes the one that blocks most: a fix, then any state that
+    is not a stated no-fix (empty or unknown), then a stated no-fix."""
+    if match.has_fix:
+        return (0, match.fix_state)
+    if match.fix_state in NO_FIX_STATES:
+        return (2, match.fix_state)
+    return (1, match.fix_state)
+
+
 def merge(first: Match, second: Match) -> Match:
     """Two reports of one finding become one that does not depend on their order: the higher
-    severity, and fixable if either report has a fix, so an exemption cannot ride on the other."""
+    severity, and the fix state that blocks most, so one report cannot hide another's."""
     better, other = (first, second) if SEVERITIES.index(first.severity) <= SEVERITIES.index(second.severity) else (second, first)
+    blocking_state = min(first, second, key=fix_rank)
     return dataclasses.replace(
         better,
         ids=tuple(dict.fromkeys(better.ids + other.ids)),
         fix_versions=tuple(dict.fromkeys(better.fix_versions + other.fix_versions)),
-        fix_state="fixed" if "fixed" in (first.fix_state, second.fix_state) else better.fix_state,  # control: any fix makes it fixable
+        fix_state=blocking_state.fix_state,  # control: the state that blocks most wins, whichever report it came from
         known_exploited=first.known_exploited or second.known_exploited,  # control: one source listing it as exploited is enough
     )
 
@@ -348,18 +358,10 @@ def count_packages(path: pathlib.Path) -> int:
     return len(artifacts)
 
 
-def blocks(match: Match) -> bool:
-    """Owner ruling of 27 Dec: the gate blocks a finding that has a fix,
-    one that is actively exploited, and one whose fix state Grype does not state. A finding with no
-    fix that no source lists as exploited is reported, never blocking, and needs no exemption."""
-    if match.known_exploited or match.has_fix:  # control: a fix or known exploitation blocks, whatever else is true
-        return True
-    return match.fix_state not in NO_FIX_STATES  # control: an unknown fix state fails closed
-
-
-def exemptable(match: Match) -> bool:
-    """An exemption, or a held-by claim, never covers an actively exploited finding or one of unknown fix state."""
-    return not match.known_exploited and match.fix_state in KNOWN_FIX_STATES  # control: exploited and unknown are never waived
+def passes_without_exemption(match: Match) -> bool:
+    """Owner ruling of 27 Dec: a finding Grype states has no fix, and that no source lists as actively
+    exploited, is reported and does not block. Everything else keeps the exemption rule."""
+    return match.fix_state in NO_FIX_STATES and not match.has_fix and not match.known_exploited  # control: stated no-fix, not exploited
 
 
 def covers(exemption: Exemption, match: Match, image: str) -> bool:
@@ -381,19 +383,30 @@ def evaluate(matches: list[Match], exemptions: list[Exemption], faults: list[Fin
             continue
         subject = f"{clean(match.vulnerability)} ({match.severity}) in {clean(match.package)} {clean(match.version)}"
         where = clean(match.path) or clean(image)
-        if not blocks(match):  # control: a no-fix finding no source lists as exploited does not block
+        if passes_without_exemption(match):  # control: a stated no-fix finding not known exploited does not block
             findings.append(Finding(CLAUSE_VULN, where, 1, "info", f"{subject}: no fix exists and no source lists it as exploited, so it is reported and does not block"))
             continue
         granted_by = None
-        for exemption in (exemptions if exemptable(match) else []):
+        for exemption in exemptions:
             if not covers(exemption, match, image):
                 continue
-            if exemption.held_by is not None and held_covers(exemption.held_by, match):  # control: only a held-by claim covers a finding
+            if exemption.held_by is not None and held_covers(exemption.held_by, match):
                 granted_by = exemption
                 break
-            if exemption.index not in ignored:  # an ordinary exemption never covers a finding that has a fix
-                ignored.add(exemption.index)
-                findings.append(Finding(CLAUSE_EXEMPTION, clean(exemptions_file), exemption.index, "warning", f"exemption {exemption.index} for {clean(match.vulnerability)} is ignored: a fix exists, so update instead"))
+            if match.has_fix:  # control: an exemption is for a finding with no fix
+                if exemption.index not in ignored:
+                    ignored.add(exemption.index)
+                    findings.append(Finding(CLAUSE_EXEMPTION, clean(exemptions_file), exemption.index, "warning", f"exemption {exemption.index} for {clean(match.vulnerability)} is ignored: a fix exists, so update instead"))
+                continue
+            if exemption.held_by is not None:  # a held-by entry covers only its exact version and never a critical
+                continue
+            if match.severity == "critical" and not exemption.approved_by:  # control: a critical exemption needs the approval named
+                if exemption.index not in ignored:
+                    ignored.add(exemption.index)
+                    findings.append(Finding(CLAUSE_EXEMPTION, clean(exemptions_file), exemption.index, "error", f"exemption {exemption.index} for critical {clean(match.vulnerability)} names no approved-by"))
+                continue
+            granted_by = exemption
+            break
         if granted_by is not None:
             used.add(granted_by.index)
             exempted += 1
@@ -406,14 +419,9 @@ def evaluate(matches: list[Match], exemptions: list[Exemption], faults: list[Fin
                 findings.append(Finding(CLAUSE_VULN, where, 1, "exempt", f"{subject} is exempt until {granted_by.expires.isoformat()}"))
             continue
         blocking += 1
-        if match.fix_versions:
-            remedy = f"fixed in {clean(', '.join(match.fix_versions))}"
-        elif match.has_fix:
-            remedy = "a fix exists"
-        else:
-            remedy = "its fix state is unknown, so it blocks until Grype states a fix or none"
-        if match.known_exploited:
-            remedy = f"actively exploited (listed as known exploited), so no exemption covers it; {remedy}"
+        remedy = f"fixed in {clean(', '.join(match.fix_versions))}" if match.fix_versions else (
+            "a fix exists" if match.has_fix else "no fix exists: record an exemption (SEC-5) or remove the package"
+        )
         findings.append(Finding(CLAUSE_VULN, where, 1, "error", f"{subject}: {remedy}"))
     for exemption in exemptions:
         if exemption.index not in used and exemption.index not in ignored:
@@ -434,6 +442,12 @@ def render_summary(result: Result, image: str, report_only: bool) -> str:
         lines.append(f"- {finding.level} {finding.clause}: {finding.message}")
     if len(listed) > MAX_LISTED:
         lines.append(f"- and {len(listed) - MAX_LISTED} more in the findings file")
+    unblocked = [f for f in result.findings if f.level == "info" and f.clause == CLAUSE_VULN]
+    if unblocked:
+        lines += ["", "No-fix findings reported and not blocking:", ""]
+        lines += [f"- info {finding.clause}: {finding.message}" for finding in unblocked[:MAX_LISTED]]
+        if len(unblocked) > MAX_LISTED:
+            lines.append(f"- and {len(unblocked) - MAX_LISTED} more in the findings file")
     return "\n".join(lines) + "\n"
 
 
