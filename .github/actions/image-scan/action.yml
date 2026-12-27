@@ -141,7 +141,7 @@ runs:
       env:
         ACTION_PATH: ${{ github.action_path }}
         IMAGE_NAME: ${{ inputs.image-name }}
-        IMAGE_REF: ${{ inputs.image }}
+        IMAGE_REF: ${{ inputs.source }}  # the input is `source`; `image` does not exist and left this empty
         EXEMPTIONS: ${{ inputs.exemptions-path }}
         REPORT_ONLY: ${{ inputs.report-only }}
         ALLOW_EMPTY: ${{ inputs.allow-empty-sbom }}
