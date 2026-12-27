@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """Exit 0 only if a GitHub environment really gates its deploy job.
 
 Usage: assert-environment-gated.py ENV_JSON RULES_JSON | --self-test
@@ -11,7 +10,7 @@ APP_ID = 5090756
 APP_SLUG = "branchleft-reviewer"
 
 
-def gated(env, rules):
+def gated(env: object, rules: object) -> tuple[bool, str]:
     """Return (ok, reason). Anything malformed is not gated, and both
     documents must be readable: one failed API call fails the guard."""
     if not isinstance(env, dict) or not isinstance(rules, dict):
@@ -32,10 +31,10 @@ def gated(env, rules):
                 and app.get("id") == APP_ID
                 and app.get("slug") == APP_SLUG
             ):
-                return True, "enabled %s deployment protection rule" % APP_SLUG
+                return True, f"enabled {APP_SLUG} deployment protection rule"
     except (KeyError, TypeError, AttributeError):
         pass
-    return False, "no required_reviewers rule and no enabled %s rule" % APP_SLUG
+    return False, f"no required_reviewers rule and no enabled {APP_SLUG} rule"
 
 
 # Shapes recorded from the live API (GET environments/production on
@@ -47,13 +46,13 @@ ENV_REVIEWER = {"name": "production", "protection_rules": [
 ENV_NONE = {"name": "production", "protection_rules": []}
 ENV_BRANCH_ONLY = {"name": "production", "protection_rules": [
     {"id": 1, "type": "branch_policy"}]}
+REVIEWER_APP: dict[str, object] = {
+    "id": APP_ID, "slug": APP_SLUG,
+    "integration_url": "https://api.github.com/apps/branchleft-reviewer"}
 RULES_APP = {"total_count": 1, "custom_deployment_protection_rules": [
-    {"id": 68095322, "enabled": True, "app": {
-        "id": APP_ID, "slug": APP_SLUG,
-        "integration_url": "https://api.github.com/apps/branchleft-reviewer"}}]}
+    {"id": 68095322, "enabled": True, "app": REVIEWER_APP}]}
 RULES_APP_DISABLED = {"total_count": 1, "custom_deployment_protection_rules": [
-    {"id": 68095322, "enabled": False, "app": RULES_APP[
-        "custom_deployment_protection_rules"][0]["app"]}]}
+    {"id": 68095322, "enabled": False, "app": REVIEWER_APP}]}
 RULES_OTHER = {"total_count": 1, "custom_deployment_protection_rules": [
     {"id": 7, "enabled": True, "app": {
         "id": 5, "slug": "example-app",
@@ -64,7 +63,7 @@ RULES_WRONG_SLUG = {"total_count": 1, "custom_deployment_protection_rules": [
     {"id": 9, "enabled": True, "app": {"id": APP_ID, "slug": "example-app"}}]}
 RULES_NONE = {"total_count": 0, "custom_deployment_protection_rules": []}
 
-CASES = [
+CASES: list[tuple[str, object, object, bool]] = [
     ("reviewer-only passes", ENV_REVIEWER, RULES_NONE, True),
     ("app-rule-only passes", ENV_NONE, RULES_APP, True),
     ("both pass", ENV_REVIEWER, RULES_APP, True),
@@ -80,30 +79,30 @@ CASES = [
 ]
 
 
-def self_test():
+def self_test() -> int:
     bad = 0
     for name, env, rules, want in CASES:
         got, _ = gated(env, rules)
-        print("%s: %s" % ("ok  " if got == want else "FAIL", name))
+        print(f"{'ok  ' if got == want else 'FAIL'}: {name}")
         bad += got != want
     return 1 if bad else 0
 
 
-def main(argv):
+def main(argv: list[str]) -> int:
     if argv == ["--self-test"]:
         return self_test()
     if len(argv) != 2:
         print(__doc__, file=sys.stderr)
         return 1
-    docs = []
+    docs: list[object] = []
     for path in argv:
         try:
             with open(path) as f:
                 docs.append(json.load(f))
         except (OSError, ValueError) as exc:
-            print("::error::could not read %s: %s" % (path, exc), file=sys.stderr)
+            print(f"::error::could not read {path}: {exc}", file=sys.stderr)
             return 1
-    ok, reason = gated(*docs)
+    ok, reason = gated(docs[0], docs[1])
     print(("gated: " if ok else "NOT gated: ") + reason)
     return 0 if ok else 1
 
