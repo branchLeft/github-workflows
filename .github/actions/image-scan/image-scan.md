@@ -1,7 +1,7 @@
 # image-scan
 
-Scans a container image with Grype over a Syft SBOM, and blocks on any critical or high
-finding that no valid exemption covers. It is the image half of `SEC-4` and `SEC-7` and the
+Scans a container image with Grype over a Syft SBOM, and blocks on a critical or high finding
+that has a fix, is actively exploited, or has an unknown fix state. It is the image half of `SEC-4` and `SEC-7` and the
 SBOM half of `CON-11`. It scans, and does nothing else: it signs nothing, attests nothing and
 applies nothing.
 
@@ -18,7 +18,7 @@ applies nothing.
 ## The rule
 
 - The image is `name@sha256:<digest>`. A tag is refused, because a tag can move between the scan and the deploy.
-- A finding at `critical` or `high` blocks. The threshold is a constant in `image-scan.py`. The reusable workflow has no input for it, for report-only or for the tool versions, so a caller cannot weaken it.
+- A finding at `critical` or `high` blocks when it has a fix, when a source lists it as actively exploited (Grype's `knownExploited`, from the CISA KEV catalogue), or when Grype does not state its fix state (`unknown`, or no state). A finding Grype states has no fix (`not-fixed` or `wont-fix`) and that no source lists as exploited is reported as `info` and does not block, so it needs no exemption and no PR. The rule is a constant in `image-scan.py`. The reusable workflow has no input for it, for report-only or for the tool versions, so a caller cannot weaken it. Owner ruling of 27 Dec.
 - `medium`, `low`, `negligible` and `unknown` are counted, never blocking.
 - A scan that cannot finish fails: a missing or unreadable SBOM or report, a tool that does not install, a download whose SHA-256 differs from its pin. There is no pass on error.
 - Grype and Syft run with the config files beside the action, so a `.grype.yaml` or `.syft.yaml` in the scanned repository is never read. Grype reads `.grype.yaml` from the working directory by default, and a package ignore rule there silenced every finding in a local test.
@@ -29,7 +29,7 @@ applies nothing.
 ## Exemptions (`SEC-5`)
 
 `SEC-5` defines no file format, only its content: the finding, why it cannot be reached, a
-30-day expiry, and the platform owner's approval for a critical finding. This is the minimal
+30-day expiry. This is the minimal
 consumable format. The default path is `.image-scan-exemptions.json` in the calling repository,
 and `CODEOWNERS` on that file is the control that makes the approval real.
 
@@ -56,11 +56,12 @@ and `CODEOWNERS` on that file is the control that makes the approval real.
 | `image` | yes | The image name without a tag or digest, as the caller passes it to the workflow. `SEC-5` says an exemption names the finding, and a finding is in an image: an exemption without one is refused rather than read as covering every image. |
 | `reason` | yes | Not empty, at most 500 characters. |
 | `granted`, `expires` | yes | `YYYY-MM-DD`. `granted` is not in the future, and `expires` is at most 30 days after it and not before today. |
-| `approved-by` | for a critical finding | Free text, not empty or blank. The script cannot tell who approved or whether it is true: the control is `CODEOWNERS` on this file, so the platform owner reviews every change to it. |
+| `approved-by` | no | Free text, recorded for the reviewer. The gate does not read it: the control is `CODEOWNERS` on this file, so the platform owner reviews every change to it. |
 
-An exemption covers a finding only when the finding has no fix, unless the entry carries a
-`held-by` claim (below). If a fix exists and there is no valid claim, the exemption is
-ignored with a warning and the finding blocks: update instead. Any entry that is malformed,
+An ordinary exemption covers no blocking finding: a finding with no fix is not blocking at all, and
+an actively exploited or unknown-state finding is never waived. Only a `held-by` claim (below)
+covers a finding. An exemption on a fixable finding without a valid claim is ignored with a warning
+and the finding blocks: update instead. Any entry that is malformed,
 expired or missing a reason fails the job, even when no finding matches it. An entry that matches
 no finding is reported as `info` and does not fail, because one file can serve several images.
 A missing file means no exemptions.
@@ -115,7 +116,7 @@ without it.
 ## Findings and counts
 
 Each finding is one JSON line `{clause, file, line, level, message}`, the format the standards
-tools use. `SEC-4` is a vulnerability (`error`, or `exempt` when covered), `SEC-5` an exemption
+tools use. `SEC-4` is a vulnerability (`error`, `exempt` when a held-by claim covers it, or `info` for a no-fix finding that is reported and does not block), `SEC-5` an exemption
 fault, `CON-11` an empty SBOM. `file` is the package path inside the image, and `line` is 1.
 The job summary has the count per severity, and the step prints a `counts` line and a notice
 annotation with the same numbers.
