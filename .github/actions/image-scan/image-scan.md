@@ -1,7 +1,7 @@
 # image-scan
 
 Scans a container image with Grype over a Syft SBOM, and blocks on any critical or high
-finding that no valid exemption covers. It is the image half of `SEC-4` and `SEC-7` and the
+finding that no valid exemption covers, except a finding Grype states has no fix and no source lists as actively exploited. It is the image half of `SEC-4` and `SEC-7` and the
 SBOM half of `CON-11`. It scans, and does nothing else: it signs nothing, attests nothing and
 applies nothing.
 
@@ -18,7 +18,7 @@ applies nothing.
 ## The rule
 
 - The image is `name@sha256:<digest>`. A tag is refused, because a tag can move between the scan and the deploy.
-- A finding at `critical` or `high` blocks. The threshold is a constant in `image-scan.py`. The reusable workflow has no input for it, for report-only or for the tool versions, so a caller cannot weaken it.
+- A finding at `critical` or `high` blocks unless it is a stated no-fix finding: Grype's fix state is `not-fixed` or `wont-fix`, it has no fix version, and no source lists it as actively exploited (Grype's `knownExploited`, from the CISA KEV catalogue). That one is reported as `info` and needs no exemption. An empty or unknown fix state keeps the exemption rule. Owner ruling of 27 Dec. The threshold is a constant in `image-scan.py`. The reusable workflow has no input for it, for report-only or for the tool versions, so a caller cannot weaken it.
 - `medium`, `low`, `negligible` and `unknown` are counted, never blocking.
 - A scan that cannot finish fails: a missing or unreadable SBOM or report, a tool that does not install, a download whose SHA-256 differs from its pin. There is no pass on error.
 - Grype and Syft run with the config files beside the action, so a `.grype.yaml` or `.syft.yaml` in the scanned repository is never read. Grype reads `.grype.yaml` from the working directory by default, and a package ignore rule there silenced every finding in a local test.

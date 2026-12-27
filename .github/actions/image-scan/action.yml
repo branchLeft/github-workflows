@@ -2,7 +2,7 @@ name: Image scan
 description: >-
   Catalogue an image with Syft and scan the catalogue with Grype. Writes the SBOM, the
   findings and a severity count, and fails the step on any critical or high finding that
-  no valid exemption covers. The rules and their reasons are in image-scan.md beside this file.
+  no valid exemption covers. A finding Grype states has no fix, and that no source lists as actively exploited, is reported and does not block. The rules and their reasons are in image-scan.md beside this file.
 
 # The threshold is fixed in image-scan.py and is not an input. Both tools are run with a
 # config file from this directory, so a .grype.yaml or .syft.yaml in the scanned repository

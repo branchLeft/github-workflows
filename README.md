@@ -1401,7 +1401,7 @@ and name them. An edit is written without the indentation of the file it breaks:
 ### `image-scan.yml`
 
 Scans a container image, named by digest, with Grype over a Syft SBOM, and fails on any
-critical or high finding that no valid exemption covers (`SEC-4`, `SEC-7`, `CON-11`).
+critical or high finding that no valid exemption covers (`SEC-4`, `SEC-7`, `CON-11`). A finding Grype states has no fix, and that no source lists as actively exploited, is reported and does not block.
 The threshold is fixed: there is no input for it, for a report-only mode or for the tool
 versions. Syft and Grype are installed from pinned releases and checked against a pinned
 SHA-256, and run with config files from this repository, so a `.grype.yaml` in the

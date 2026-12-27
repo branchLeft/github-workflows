@@ -1,7 +1,7 @@
 name: nightly-image-rescan (reusable)
 
 # Re-scans a live image, named by the tag that points at it, with the same Grype-over-Syft
-# gate as image-scan.yml, and fails on any critical or high finding that no valid exemption
+# gate as image-scan.yml (a stated no-fix finding not known exploited does not block), and fails on any critical or high finding that no valid exemption
 # covers (SEC-6). It resolves the tag to a digest at run time, so each night scans what is
 # live now rather than what was pushed once. The rules, the exemption file and the limits:
 # .github/actions/image-scan/image-scan.md.
