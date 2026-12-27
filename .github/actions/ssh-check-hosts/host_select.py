@@ -30,7 +30,7 @@ class Row:
     name: str | None
 
 
-class AmbiguousNames(ValueError):
+class AmbiguousNamesError(ValueError):
     """Two hosts answered with the same playbook name, so a name cannot say which host is meant."""
 
 
@@ -90,12 +90,15 @@ def select(rows: Sequence[Row], only: tuple[str, ...]) -> Selection:
     not named is held back and listed, never applied. A failed host is never applied. A name that two
     hosts answered with makes a selection by name refuse (it cannot say which host is meant); with no
     `only` it names neither host.
+
+    Raises:
+        AmbiguousNamesError: `only` is given and two hosts answered with the same name.
     """
     wanted = set(only)
     answered = {row.name for row in rows if row.name is not None}
     single = only_once(row.name for row in rows)
     if wanted and single != answered:
-        raise AmbiguousNames
+        raise AmbiguousNamesError
 
     def name_of(row: Row) -> str | None:
         return row.name if row.name in single else None
@@ -139,7 +142,7 @@ def command_select(args: argparse.Namespace) -> int:
         return 2
     try:
         chosen = select(rows, only)
-    except AmbiguousNames:
+    except AmbiguousNamesError:
         print("Two hosts answered with the same playbook name, so only-hosts cannot say which host it means.", file=sys.stderr)
         return 2
     print("apply_hosts=" + " ".join(str(number) for number in chosen.apply))

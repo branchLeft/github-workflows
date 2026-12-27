@@ -51,10 +51,16 @@ class GhError(Exception):
 
 
 def run_gh(args: Sequence[str]) -> bytes:
+    """Run gh with these arguments and return what it printed.
+
+    Raises:
+        GhError: gh could not be run, timed out or exited non-zero.
+    """
     try:
-        done = subprocess.run(["gh", *args], capture_output=True, check=True, timeout=GH_TIMEOUT_SECONDS)
+        # No shell, and gh is the runner's own: the callers build every argument.
+        done = subprocess.run(["gh", *args], capture_output=True, check=True, timeout=GH_TIMEOUT_SECONDS)  # noqa: S603, S607
     except (OSError, subprocess.SubprocessError) as error:
-        raise GhError("gh failed") from error
+        raise GhError("gh failed") from error  # noqa: TRY003
     return done.stdout
 
 

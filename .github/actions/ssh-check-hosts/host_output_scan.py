@@ -260,7 +260,7 @@ def report(text: str, key_lines: list[str], allowances: list[Allowance]) -> list
         return out
     out.append("scan hits by task:")
     rows: list[str] = []
-    seen = {name: [] for name in found}
+    seen: dict[str, list[str]] = {name: [] for name in found}
     for part, name in zip(parts, labels):
         for hit in detect(part.lines, key_lines, allowances, diff):
             if hit in seen and name not in seen[hit]:

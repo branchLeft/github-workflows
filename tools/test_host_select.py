@@ -151,7 +151,7 @@ class SelectTests(unittest.TestCase):
         assert twin is not None
         for only in (("bravo",), ("alpha",), ("zulu",)):
             with self.subTest(only=only):
-                with self.assertRaises(MODULE.AmbiguousNames):
+                with self.assertRaises(MODULE.AmbiguousNamesError):
                     MODULE.select(twin, only)
 
     def test_two_hosts_with_one_name_with_no_names_given_are_applied_and_named_neither(self) -> None:
