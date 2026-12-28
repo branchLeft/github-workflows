@@ -1672,6 +1672,24 @@ caller must also treat a failed `pulumi preview` step as `PAID`. This repo's
 check in a copy and requiring the `PAID` tests to go red, and runs the action over
 a `FREE` and a `PAID` fixture on every pull request that touches it.
 
+### `.github/actions/deploy-order`
+
+The first step of a deploy job, inside the job's concurrency group. It fails the job when a
+newer commit's run of the same deploy has already begun, so a deploy that waited for a runner
+cannot put an older commit back. It reads the runs of each named workflow on the default
+branch, from one hour before this run, and compares commit ancestry for any run whose job
+began. Rules and reasons: [`deploy-order.md`](.github/actions/deploy-order/deploy-order.md).
+
+| Input | Default | Meaning |
+| --- | --- | --- |
+| `job-name` | required | The deploy job's displayed `name:`. |
+| `workflows` | this run's workflow file | Newline-separated workflow file names that deploy the same thing. |
+| `github-token` | `github.token` | Needs `actions: read` and `contents: read`. |
+
+The step fails and changes nothing when a newer begun run is found, and fails closed on any
+read it cannot finish. `deploy-order-self.yml` runs the unit tests, which include breaking the
+ancestry decision in a copy and requiring the newer-run tests to go red.
+
 ### `.github/actions/assert-no-hetzner-deletes`
 
 Fails the step if a `pulumi preview --json` plan would destroy or replace a

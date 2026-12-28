@@ -1,0 +1,50 @@
+name: Deploy order (self-test)
+
+# This repo tests the action with its own working copy, not a tagged one, so a pull
+# request that changes the action is checked by the change itself. It runs when a pull
+# request or a push to main touches a path listed under `on:`, and every Monday on a
+# schedule, which catches a dependency the list missed.
+
+on:
+  pull_request:
+    paths:
+      - .github/actions/deploy-order/**
+      - .github/actions/_testing/**
+      - .github/workflows/deploy-order-self.yml
+  push:
+    branches: [main]
+    paths:
+      - .github/actions/deploy-order/**
+      - .github/actions/_testing/**
+      - .github/workflows/deploy-order-self.yml
+  schedule:
+    - cron: '23 4 * * 1'
+
+# One run per pull request: a newer push cancels the superseded run. A push,
+# schedule or manual run is its own group and is never cancelled.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+env:
+  ACTION_DIR: .github/actions/deploy-order
+
+jobs:
+  unit-tests:
+    name: Deploy order unit tests and sabotage
+    runs-on: ubuntu-latest
+    # No runs observed yet: a generous bound until the first twenty are in.
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # Includes SabotageTests: the ancestry decision is broken in a copy, and the
+      # newer-run tests must go red there; the unmodified copy must be green.
+      - name: Run the deploy-order unit tests
+        run: python3 -I -m unittest discover -s "$ACTION_DIR" -p 'test_*.py' -v

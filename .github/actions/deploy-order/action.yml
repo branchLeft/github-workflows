@@ -1,0 +1,43 @@
+name: Deploy order
+description: >-
+  Fail a deploy job when a newer commit's run of the same deploy has already begun,
+  so an older commit that waited for a runner cannot deploy over a newer one. Fails
+  closed: any read it cannot finish refuses.
+
+# The rules and their reasons are in deploy-order.md beside this file. The script is
+# run from the revision the caller pinned, via github.action_path, so this file never
+# names a tag of this repo. Run it as the first step of the deploy job, inside that
+# job's concurrency group.
+
+inputs:
+  job-name:
+    description: >-
+      The deploy job's displayed `name:`. A job of another run counts if its name
+      equals this, or ends with ` / <this>` (a reusable workflow's caller job).
+    required: true
+  workflows:
+    description: >-
+      Newline-separated workflow file names (for example `deploy.yml`) that deploy the
+      same thing. Default: the workflow file of this run.
+    required: false
+    default: ''
+  github-token:
+    description: >-
+      Token that reads Actions runs and jobs and comparisons. The caller grants
+      `actions: read` and `contents: read`.
+    required: false
+    default: ${{ github.token }}
+
+runs:
+  using: composite
+  steps:
+    - id: check
+      shell: bash
+      env:
+        DEPLOY_ORDER_JOB_NAME: ${{ inputs.job-name }}
+        DEPLOY_ORDER_WORKFLOWS: ${{ inputs.workflows }}
+        DEPLOY_ORDER_TOKEN: ${{ inputs.github-token }}
+        SCRIPT: ${{ github.action_path }}/deploy-order.py
+      run: |
+        set -eu
+        python3 -I "$SCRIPT"
