@@ -884,7 +884,7 @@ class StructureTests(unittest.TestCase):
     def test_the_gate_job_is_named_for_callers_and_needs_every_job(self) -> None:
         job = JOBS["checks"]
         self.assertEqual(job["name"], "Ansible checks passed")
-        self.assertEqual(job["if"], "always()")
+        self.assertEqual(job["if"], GATE_IF)
         self.assertEqual(set(job["needs"]), set(JOBS) - {"checks"})
 
     def test_each_expression_that_feeds_a_gate_or_apply_step_comes_from_its_expected_source(self) -> None:
@@ -1039,6 +1039,8 @@ class StructureTests(unittest.TestCase):
                 "Check out the repository at the planned commit, to name a changed task",
                 "Apply on each host, then run it again to prove nothing is left to change",
                 "Stop the SSH agent",
+                GATE_SETTLE_NAME,
+                GATE_REQUIRE_NAME,
             ],
         )
         # The one conditional step is the checkout for a push, and it is conditional
@@ -1054,7 +1056,8 @@ class StructureTests(unittest.TestCase):
                 self.assertNotIn("continue-on-error", step)
             elif step.get("uses"):
                 self.assertEqual(step["if"], "steps.guard.outputs.push == 'true'")
-            elif step.get("name") == "Stop the SSH agent":
+            elif step.get("name") in ("Stop the SSH agent", GATE_SETTLE_NAME, GATE_REQUIRE_NAME):
+                # The two gate steps conclude the run on every way out, as the stop does.
                 self.assertEqual(step["if"], "always()")
             else:
                 self.assertNotIn("if", step, step.get("name"))
@@ -3375,7 +3378,7 @@ class AppliedHostsOutputTests(unittest.TestCase):
 
     def test_the_apply_step_has_the_id_the_job_output_reads(self) -> None:
         self.assertEqual(find_step_named("apply", "Apply on each host")["id"], "apply")
-        self.assertEqual(JOBS["apply"]["outputs"], {"applied_hosts": "${{ steps.apply.outputs.applied_hosts }}"})
+        self.assertEqual(JOBS["apply"]["outputs"]["applied_hosts"], "${{ steps.apply.outputs.applied_hosts }}")
 
 
 class ApplyTests(unittest.TestCase):
@@ -4424,12 +4427,230 @@ class SettledHostsTests(unittest.TestCase):
         )
         outputs = DOC[True]["workflow_call"]["outputs"]
         self.assertEqual(set(outputs), {"settled_hosts", "unnamed_changing_hosts"})
-        self.assertEqual(outputs["settled_hosts"]["value"], "${{ jobs.checks.outputs.settled_hosts }}")
-        self.assertEqual(outputs["unnamed_changing_hosts"]["value"], "${{ jobs.checks.outputs.unnamed_changing_hosts }}")
+        self.assertEqual(outputs["settled_hosts"]["value"], workflow_output("settled_hosts"))
+        self.assertEqual(outputs["unnamed_changing_hosts"]["value"], workflow_output("unnamed_changing_hosts"))
 
     def test_the_gate_job_keeps_its_name_and_its_first_step(self) -> None:
         self.assertEqual(JOBS["checks"]["name"], "Ansible checks passed")
         self.assertEqual(JOBS["checks"]["steps"][0]["name"], "Require every job to have ended as expected")
+
+
+GATE_SETTLE_NAME = "Name the hosts this run settled"
+GATE_REQUIRE_NAME = "Require every job to have ended as expected"
+# The gate job runs only when the apply job did not conclude the run (see the apply job's last steps).
+GATE_IF = "${{ always() && needs.apply.outputs.concluded != 'true' }}"
+
+
+def workflow_output(name: str) -> str:
+    """The workflow output value: the apply's when it concluded, else the gate job's. An empty value is an answer."""
+    wrap = '{{"v":"{0}"}}'
+    return (
+        "${{ fromJSON(jobs.apply.outputs.concluded == 'true' && format('" + wrap + "', jobs.apply.outputs." + name
+        + ") || format('" + wrap + "', jobs.checks.outputs." + name + ")).v }}"
+    )
+
+
+def require_env(**changes: str) -> dict[str, str]:
+    """The environment of the gate's require step, and of the apply copy of it (which reads its own status as APPLY)."""
+    values = {
+        "DISCOVER": "success",
+        "DELIVERY": "true",
+        "LINT": "success",
+        "SHARD": "success",
+        "PLAN": "success",
+        "APPLY": "success",
+        "HAS_CHANGES": "true",
+        "FAILED_HOSTS": "",
+        "DRY_RUN": "false",
+        "LINT_RUNS": "true",
+        "SHARDS_RUN": "true",
+        "RUN_SHARDS_ON_DELIVERY": "true",
+        "SETTLE": "success",
+        "JOB_STATUS": "success",
+    }
+    values.update(changes)
+    return values
+
+
+def require_body(job: str) -> str:
+    return find_step_named(job, GATE_REQUIRE_NAME)["run"]
+
+
+def concluded_block(body: str) -> str:
+    """The lines the apply copy adds at the top of its require body, which conclude the run."""
+    start = body.index("# The run is concluded here")
+    end = body.index("problems=0\n")
+    return body[start:end]
+
+
+# Scenarios the two copies of the require step must judge alike: the changes to require_env for each.
+REQUIRE_SCENARIOS: dict[str, dict[str, str]] = {
+    "every job as expected": {},
+    "a host skipped by a failed plan": {"FAILED_HOSTS": "1"},
+    "lint skipped as discover said": {"LINT": "skipped", "LINT_RUNS": "false"},
+    "lint skipped but it was to run": {"LINT": "skipped"},
+    "lint ran but discover said it was skipped": {"LINT_RUNS": "false"},
+    "shard skipped as discover said": {"SHARD": "skipped", "SHARDS_RUN": "false"},
+    "shard ran but discover said it was skipped": {"SHARDS_RUN": "false"},
+    "shard skipped but it was to run": {"SHARD": "skipped"},
+    "delivery without shards, none ran": {"SHARDS_RUN": "false", "SHARD": "skipped", "RUN_SHARDS_ON_DELIVERY": "false"},
+    "delivery with shards, lint skipped": {"LINT": "skipped"},
+    "plan failed": {"PLAN": "failure"},
+    "dry run": {"DRY_RUN": "true", "APPLY": "skipped"},
+    "run that reaches no host": {"DELIVERY": "false", "PLAN": "skipped", "APPLY": "skipped"},
+    "apply failed": {"APPLY": "failure", "JOB_STATUS": "failure"},
+    "plan found no changes": {"HAS_CHANGES": "false", "APPLY": "skipped"},
+}
+# Scenarios the two copies of the settled-hosts step must name alike: the changes to settle_env for each.
+SETTLE_SCENARIOS: dict[str, dict[str, str]] = {
+    "clean host that failed its apply": {"CLEAN_HOSTS": "alpha bravo", "APPLY_NAMES": "alpha bravo", "APPLIED_HOSTS": "alpha", "APPLY": "failure"},
+    "applied name the plan did not choose": {"APPLY_NAMES": "bravo", "APPLIED_HOSTS": "alpha bravo", "APPLY": "failure"},
+    "apply never ran": {"CLEAN_HOSTS": "delta alpha", "APPLY_NAMES": "alpha bravo delta", "APPLY": "skipped"},
+    "failed plan": {"PLAN": "failure", "CLEAN_HOSTS": "alpha", "APPLIED_HOSTS": "bravo"},
+    "dry run": {"DRY_RUN": "true", "CLEAN_HOSTS": "alpha"},
+    "held back": {"CLEAN_HOSTS": "alpha", "UNNAMED_CHANGING_HOSTS": "delta charlie", "APPLY": "success", "APPLIED_HOSTS": "alpha"},
+    "name two hosts shared": {"CLEAN_HOSTS": "", "APPLY_NAMES": "", "APPLIED_HOSTS": "alpha", "APPLY": "success"},
+    "run that reaches no host": {"DELIVERY": "false", "CLEAN_HOSTS": "alpha"},
+}
+
+
+class ApplyConcludesRunTests(unittest.TestCase):
+    """The apply job concludes a delivery itself, so the gate job (checks) is skipped, and names the same hosts."""
+
+    def require(self, job: str, **changes: str) -> Result:
+        step = find_step_named("apply", GATE_REQUIRE_NAME) if job == "apply" else find_step_named("checks", GATE_REQUIRE_NAME)
+        # The step's env is exactly its declared keys: the gate job's step does not read the apply's status.
+        env = {key: value for key, value in require_env(**changes).items() if key in step["env"]}
+        return Sandbox(self).run(step, env)
+
+    def apply_settle(self, **changes: str) -> Result:
+        return Sandbox(self).run(find_step("apply", "settle"), settle_env(**changes))
+
+    def test_an_apply_that_ran_clean_concludes_green_names_its_hosts_and_the_gate_job_is_skipped(self) -> None:
+        settled = self.apply_settle(CLEAN_HOSTS="alpha", APPLY_NAMES="alpha bravo", APPLIED_HOSTS="alpha bravo", APPLY="success")
+        self.assertEqual(settled.code, 0, settled.log)
+        self.assertEqual(settled.outputs["settled_hosts"], "alpha bravo")
+        result = self.require("apply", SETTLE="success", JOB_STATUS="success")
+        self.assertEqual(result.code, 0, result.log)
+        self.assertEqual(result.outputs["concluded"], "true")
+
+    def test_a_plan_that_skipped_a_failed_host_leaves_the_apply_red_and_still_names_the_hosts_that_passed(self) -> None:
+        settled = self.apply_settle(CLEAN_HOSTS="alpha", APPLY_NAMES="alpha", APPLIED_HOSTS="alpha", APPLY="success")
+        self.assertEqual(settled.outputs["settled_hosts"], "alpha")
+        result = self.require("apply", FAILED_HOSTS="1", SETTLE="success", JOB_STATUS="success")
+        self.assertNotEqual(result.code, 0, result.log)
+        self.assertEqual(result.outputs["concluded"], "true")
+
+    def test_one_failed_apply_is_red_and_names_only_the_hosts_that_passed(self) -> None:
+        settled = self.apply_settle(CLEAN_HOSTS="alpha bravo", APPLY_NAMES="alpha bravo", APPLIED_HOSTS="alpha", APPLY="failure")
+        self.assertEqual(settled.code, 0, settled.log)
+        self.assertEqual(settled.outputs["settled_hosts"], "alpha")
+        result = self.require("apply", APPLY="failure", JOB_STATUS="failure", SETTLE="success")
+        self.assertNotEqual(result.code, 0, result.log)
+        self.assertEqual(result.outputs["concluded"], "true")
+
+    def test_an_apply_that_dies_before_its_last_steps_concludes_nothing_and_the_gate_job_runs_red(self) -> None:
+        for label, changes in {
+            "settle never ran": {"SETTLE": "skipped"},
+            "the job was cancelled": {"SETTLE": "success", "JOB_STATUS": "cancelled"},
+        }.items():
+            with self.subTest(case=label):
+                result = self.require("apply", APPLY="cancelled", **changes)
+                self.assertEqual(result.outputs.get("concluded", ""), "")
+        # The gate job, which runs in that case, reads the apply's own result and is red when it was not a success.
+        gate = self.require("checks", APPLY="cancelled")
+        self.assertNotEqual(gate.code, 0, gate.log)
+
+    def test_when_the_apply_was_skipped_the_gate_job_judges_the_run_as_it_does_today(self) -> None:
+        result = self.require("checks", APPLY="skipped", HAS_CHANGES="false")
+        self.assertEqual(result.code, 0, result.log)
+        self.assertEqual(result.outputs.get("concluded", ""), "")
+
+    def test_a_dry_run_and_a_pull_request_judge_the_gate_job_unchanged(self) -> None:
+        dry = self.require("checks", DRY_RUN="true", APPLY="skipped")
+        self.assertEqual(dry.code, 0, dry.log)
+        pull_request = self.require("checks", DELIVERY="false", PLAN="skipped", APPLY="skipped", DISCOVER="success")
+        self.assertEqual(pull_request.code, 0, pull_request.log)
+
+    def test_the_apply_copy_of_the_require_step_is_the_gate_job_step_with_its_own_status_and_the_conclusion(self) -> None:
+        # Same body, same names, except the conclusion block the apply copy adds at its top.
+        gate_body = require_body("checks")
+        apply_body = require_body("apply")
+        self.assertEqual(apply_body.replace(concluded_block(apply_body), ""), gate_body)
+        self.assertLess(apply_body.index("concluded=true"), apply_body.index("problems=0"))
+        apply_step = find_step_named("apply", GATE_REQUIRE_NAME)
+        self.assertEqual(apply_step["if"], "always()")
+        self.assertEqual(apply_step["env"]["APPLY"], "${{ job.status }}")
+        self.assertEqual(apply_step["env"]["SETTLE"], "${{ steps.settle.outcome }}")
+        self.assertEqual(apply_step["env"]["JOB_STATUS"], "${{ job.status }}")
+        self.assertEqual(find_step_named("checks", GATE_REQUIRE_NAME)["env"]["APPLY"], "${{ needs.apply.result }}")
+
+    def test_the_settle_copy_in_the_apply_job_is_the_gate_job_copy_reading_the_apply_job(self) -> None:
+        gate = find_step_named("checks", GATE_SETTLE_NAME)
+        apply = find_step_named("apply", GATE_SETTLE_NAME)
+        self.assertEqual(apply["run"], gate["run"])
+        self.assertEqual(apply["if"], "always()")
+        self.assertEqual(apply["env"]["APPLY"], "${{ job.status }}")
+        self.assertEqual(apply["env"]["APPLIED_HOSTS"], "${{ steps.apply.outputs.applied_hosts }}")
+        self.assertEqual({k: v for k, v in apply["env"].items() if k not in ("APPLY", "APPLIED_HOSTS")},
+                         {k: v for k, v in gate["env"].items() if k not in ("APPLY", "APPLIED_HOSTS")})
+
+    def test_the_apply_job_exposes_the_conclusion_and_the_two_host_lists_beside_applied_hosts(self) -> None:
+        self.assertEqual(
+            JOBS["apply"]["outputs"],
+            {
+                "applied_hosts": "${{ steps.apply.outputs.applied_hosts }}",
+                "concluded": "${{ steps.require.outputs.concluded }}",
+                "settled_hosts": "${{ steps.settle.outputs.settled_hosts }}",
+                "unnamed_changing_hosts": "${{ steps.settle.outputs.unnamed_changing_hosts }}",
+            },
+        )
+
+    def test_the_gate_job_is_skipped_only_when_the_apply_concluded_and_the_workflow_outputs_keep_empty_answers(self) -> None:
+        self.assertEqual(JOBS["checks"]["if"], GATE_IF)
+        outputs = DOC[True]["workflow_call"]["outputs"]
+        self.assertEqual(outputs["settled_hosts"]["value"], workflow_output("settled_hosts"))
+        self.assertIn("jobs.apply.outputs.concluded == 'true'", outputs["unnamed_changing_hosts"]["value"])
+
+    def test_the_drift_check_and_the_plan_share_a_group_that_keeps_every_queued_plan(self) -> None:
+        for label, jobs in (("gated", JOBS), ("drift", DRIFT_JOBS)):
+            with self.subTest(workflow=label):
+                plan = jobs["plan" if label == "gated" else "drift"]["concurrency"]
+                self.assertEqual(plan, {"group": "ansible-plan-${{ github.repository }}", "cancel-in-progress": False, "queue": "max"})
+
+    def test_the_two_require_copies_judge_every_scenario_alike(self) -> None:
+        gate = find_step_named("checks", GATE_REQUIRE_NAME)
+        applied = find_step_named("apply", GATE_REQUIRE_NAME)
+        for label, changes in REQUIRE_SCENARIOS.items():
+            with self.subTest(scenario=label):
+                values = require_env(**changes)
+                gate_result = Sandbox(self).run(gate, {k: v for k, v in values.items() if k in gate["env"]})
+                apply_result = Sandbox(self).run(applied, {k: v for k, v in values.items() if k in applied["env"]})
+                self.assertEqual(
+                    apply_result.code == 0, gate_result.code == 0,
+                    f"{label}: the gate job's copy exits {gate_result.code}, the apply job's copy {apply_result.code}",
+                )
+
+    def test_the_two_settle_copies_name_the_same_hosts_in_every_scenario(self) -> None:
+        gate = find_step_named("checks", GATE_SETTLE_NAME)
+        applied = find_step_named("apply", GATE_SETTLE_NAME)
+        for label, changes in SETTLE_SCENARIOS.items():
+            with self.subTest(scenario=label):
+                values = settle_env(**changes)
+                gate_result = Sandbox(self).run(gate, values)
+                apply_result = Sandbox(self).run(applied, values)
+                self.assertEqual(gate_result.code, 0, gate_result.log)
+                self.assertEqual(apply_result.code, 0, apply_result.log)
+                for key in ("settled_hosts", "unnamed_changing_hosts"):
+                    self.assertEqual(apply_result.outputs[key], gate_result.outputs[key], f"{label}: {key}")
+
+    def test_the_apply_copy_of_the_require_step_reads_the_same_env_as_the_gate_copy_but_its_own_status(self) -> None:
+        gate_env = find_step_named("checks", GATE_REQUIRE_NAME)["env"]
+        apply_env_keys = find_step_named("apply", GATE_REQUIRE_NAME)["env"]
+        self.assertEqual(
+            {k: v for k, v in apply_env_keys.items() if k not in ("APPLY", "SETTLE", "JOB_STATUS")},
+            {k: v for k, v in gate_env.items() if k != "APPLY"},
+        )
 
 
 class GateTests(unittest.TestCase):
@@ -10178,6 +10399,7 @@ class PushOffTests(unittest.TestCase):
                     if label == "gated" and name == "apply":
                         # The shared actions, checked out for the script that names a failed task.
                         added |= {"Take the commit of the shared actions the plan resolved", "Check out the shared actions at that commit", "Verify the checkout is that commit", "Stop the SSH agent", "Check out the repository at the planned commit, to name a changed task"}
+                        added |= {GATE_SETTLE_NAME, GATE_REQUIRE_NAME}
                     self.assertEqual([s for s in steps if s not in added], FROZEN_STEP_NAMES[(label, name)])
 
     def test_every_step_the_push_route_adds_is_conditional_on_the_push_decision_or_only_makes_it(self) -> None:
@@ -10293,7 +10515,7 @@ class ConcurrencyTests(unittest.TestCase):
     def test_plan_and_the_drift_check_share_one_group_that_never_cancels(self) -> None:
         for label, job in (("plan", JOBS["plan"]), ("drift", DRIFT_JOBS["drift"])):
             with self.subTest(job=label):
-                self.assertEqual(job["concurrency"], {"group": PLAN_GROUP, "cancel-in-progress": False})
+                self.assertEqual(job["concurrency"], {"group": PLAN_GROUP, "cancel-in-progress": False, "queue": "max"})
         self.assertEqual(JOBS["plan"]["concurrency"]["group"], DRIFT_JOBS["drift"]["concurrency"]["group"])
 
     def test_neither_workflow_has_a_workflow_level_group(self) -> None:
@@ -10304,7 +10526,7 @@ class ConcurrencyTests(unittest.TestCase):
 
     def test_the_checks_job_has_no_group_and_is_not_conditional_on_one(self) -> None:
         self.assertNotIn("concurrency", JOBS["checks"])
-        self.assertEqual(JOBS["checks"]["if"], "always()")
+        self.assertEqual(JOBS["checks"]["if"], GATE_IF)
 
 
 # --- What GitHub does with a job's concurrency group, evaluated rather than read as text -------------------

@@ -27,7 +27,7 @@ from ..suites import (
     SETTLED_HOSTS,
     TRIGGER_EVENTS,
 )
-from ..text import indented
+from ..text import in_copy, indented
 
 NARROWING = "(not wanted or row.name in wanted)"
 CHOSEN = 'row.verdict in ("clean", "changes") and ' + NARROWING
@@ -258,27 +258,27 @@ CASES: list[Case] = [
     # settled_hosts and the hosts the apply names.
     Case(
         "settled hosts: a failed plan still names its hosts",
-        [Edit(GATED_APPLY, '&& [ "$DRY_RUN" != true ] && [ "$PLAN" = success ]; then', '&& [ "$DRY_RUN" != true ]; then')],
+        [in_copy(GATED_APPLY, "checks", '&& [ "$DRY_RUN" != true ] && [ "$PLAN" = success ]; then', '&& [ "$DRY_RUN" != true ]; then')],
         [SETTLED_HOSTS("test_a_run_that_reaches_no_host_or_is_a_dry_run_or_whose_plan_did_not_pass_names_nothing")],
     ),
     Case(
         "settled hosts: a dry run names its hosts",
-        [Edit(GATED_APPLY, 'if [ "$DELIVERY" = true ] && [ "$DRY_RUN" != true ] && [ "$PLAN" = success ]; then', 'if [ "$DELIVERY" = true ] && [ "$PLAN" = success ]; then')],
+        [in_copy(GATED_APPLY, "checks", 'if [ "$DELIVERY" = true ] && [ "$DRY_RUN" != true ] && [ "$PLAN" = success ]; then', 'if [ "$DELIVERY" = true ] && [ "$PLAN" = success ]; then')],
         [SETTLED_HOSTS("test_a_run_that_reaches_no_host_or_is_a_dry_run_or_whose_plan_did_not_pass_names_nothing")],
     ),
     Case(
         "settled hosts: a name that is not a host name is kept",
-        [Edit(GATED_APPLY, '[[ "$name" =~ $name_re ]] || continue', "true", 3)],
+        [in_copy(GATED_APPLY, "checks", '[[ "$name" =~ $name_re ]] || continue', "true", 3)],
         [SETTLED_HOSTS("test_a_name_that_is_not_a_host_name_is_left_out_and_nothing_runs")],
     ),
     Case(
         "settled hosts: the hosts the apply settled are not named",
-        [Edit(GATED_APPLY, "for name in $APPLIED_HOSTS; do", "for name in; do")],
+        [in_copy(GATED_APPLY, "checks", "for name in $APPLIED_HOSTS; do", "for name in; do")],
         [SETTLED_HOSTS("test_a_clean_host_that_the_apply_never_covered_stays_named_beside_the_hosts_it_applied")],
     ),
     Case(
         "settled hosts: a host that plans clean and then fails its apply is named",
-        [Edit(GATED_APPLY, 'if [ "$APPLY" != skipped ] && printf \'%s\\n\' "$apply_set" | grep -qxF -- "$name"; then', "if false; then")],
+        [in_copy(GATED_APPLY, "checks", 'if [ "$APPLY" != skipped ] && printf \'%s\\n\' "$apply_set" | grep -qxF -- "$name"; then', "if false; then")],
         [
             SETTLED_HOSTS("test_a_host_that_planned_clean_and_was_applied_is_named_only_if_its_apply_passed"),
             SETTLED_HOSTS("test_a_red_apply_names_the_hosts_that_passed_and_none_that_failed"),
@@ -286,17 +286,17 @@ CASES: list[Case] = [
     ),
     Case(
         "settled hosts: a clean host is dropped from the names though the apply never ran",
-        [Edit(GATED_APPLY, 'if [ "$APPLY" != skipped ] && printf', "if printf")],
+        [in_copy(GATED_APPLY, "checks", 'if [ "$APPLY" != skipped ] && printf', "if printf")],
         [SETTLED_HOSTS("test_when_the_apply_never_ran_every_clean_host_is_named_once_sorted")],
     ),
     Case(
         "settled hosts: the hosts only-hosts held back are not named",
-        [Edit(GATED_APPLY, "for name in $UNNAMED_CHANGING_HOSTS; do", "for name in; do")],
+        [in_copy(GATED_APPLY, "checks", "for name in $UNNAMED_CHANGING_HOSTS; do", "for name in; do")],
         [SETTLED_HOSTS("test_the_hosts_that_only_hosts_held_back_are_named_sorted_and_are_not_settled")],
     ),
     Case(
         "settled hosts: an applied name the plan did not choose is settled",
-        [Edit(GATED_APPLY, '              printf \'%s\\n\' "$apply_set" | grep -qxF -- "$name" || continue\n', "")],
+        [in_copy(GATED_APPLY, "checks", '              printf \'%s\\n\' "$apply_set" | grep -qxF -- "$name" || continue\n', "")],
         [
             SETTLED_HOSTS("test_a_name_that_two_planned_hosts_shared_is_never_settled_whatever_the_apply_did"),
             SETTLED_HOSTS("test_an_applied_name_is_settled_only_when_the_plan_chose_it"),

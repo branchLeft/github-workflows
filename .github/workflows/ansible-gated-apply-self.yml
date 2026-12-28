@@ -98,7 +98,8 @@ jobs:
         run: >-
           cd tools && python3 -m unittest -v
           test_ansible_gated_apply.AgentKeysTests test_ansible_gated_apply.AgentStandInTests
-          test_ansible_gated_apply.AppliedHostsOutputTests test_ansible_gated_apply.ApplyGuardTests
+          test_ansible_gated_apply.AppliedHostsOutputTests test_ansible_gated_apply.ApplyConcludesRunTests
+          test_ansible_gated_apply.ApplyGuardTests
           test_ansible_gated_apply.ApplyHostKeyTests test_ansible_gated_apply.ApplyJump2Tests
           test_ansible_gated_apply.ApplyJumpTests test_ansible_gated_apply.ApplyTests
           test_ansible_gated_apply.ApplyTriggerEventTests test_ansible_gated_apply.ChangedTaskLogTests

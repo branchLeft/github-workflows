@@ -170,7 +170,7 @@ allowed key.
 | `Molecule: <role>` | every run, one per role | the one step "Test the role": the caller's `role-test-command` if set, otherwise `molecule test` (with the idempotence step) then `molecule check`, on containers on the runner | nothing; fails if `DOCKER_HOST` is set (ANS-15) |
 | `Plan the apply (check mode on each host)` | a push, a schedule or a manual run on the default branch of the repository itself (see "Which runs reach a host") | ask each host for a check-mode run of this commit (through the [`ssh-check-hosts`](#githubactionsssh-check-hosts) action), show the diff, decide `has_changes` | the check key, the host list and the known-hosts lines; `actions: read` |
 | `Apply the planned commit (after approval)` | the same push, schedule or manual run on the default branch, the plan succeeded, `has_changes` is not `false`, not a dry run | ask each host to apply the planned commit, then a second time to prove nothing is left | the apply key, the host list and the known-hosts lines, the environment's approval |
-| `Ansible checks passed` | every run, even after a failure | go red unless every job ended as expected for this kind of run | nothing |
+| `Ansible checks passed` | every run, even after a failure; skipped on a delivery whose apply job ran to its end, because the apply job concludes that run (it is red or green there by the same rules) | go red unless every job ended as expected for this kind of run | nothing |
 
 A pull request runs the first three and the gate only. The plan cannot run on a
 pull request: the host takes only a commit that is on its `main`. With
@@ -897,17 +897,17 @@ behind an older run that is waiting for approval.
   planned or applied. The plan job starts only when `discover` succeeded and
   `lint` and `shard` each succeeded or were skipped.
 - `plan` has one group per repository, `ansible-plan-<repository>`, without
-  cancelling. A plan that has started runs out. A plan waiting behind it is
-  replaced by a newer one, so overlapping plans do not meet the host's lock
-  (busy, exit 21). The nightly drift check is in the same group.
+  cancelling, with `queue: max`: every queued plan waits its turn and none is
+  replaced, so a plan that has started runs out and overlapping plans do not
+  meet the host's lock (busy, exit 21). The nightly drift check is in the same
+  group, and a queued plan is not replaced by it.
 - `apply` keeps its own group, per repository and environment, and is never
   cancelled. An apply that is waiting for approval is not replaced: a newer
   apply queues behind it, and the owner approves or rejects the older one first.
 
 Named limits of this: a plan and an apply are in different groups, so a plan can
 still meet an apply on the host lock. A nightly drift check that arrives while a
-plan runs can replace a plan that is waiting, and a plan can replace a waiting
-drift check, which then ends `cancelled`.
+plan runs waits behind it, and so does a plan behind a drift check.
 
 #### Setup the owner does once per repository
 

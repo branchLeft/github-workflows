@@ -6,6 +6,7 @@ from ..model import Case
 from . import (
     action_report,
     agent_keys,
+    apply_copy,
     apply_gate,
     apply_task,
     changed_tasks,
@@ -35,6 +36,7 @@ from . import (
 CASES: list[Case] = [
     case
     for module in (
+        apply_copy,
         delivery,
         drift_check,
         action_report,

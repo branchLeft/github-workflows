@@ -28,7 +28,8 @@ name: Ansible gated apply
 # after the one in flight. Every other event gets a group unique to the run, so
 # it meets nothing here (a caller cancels an older pull-request run with its own
 # workflow-level group). The plan job has one group per repository and is
-# never cancelled: a queued plan replaces an older queued plan, and a running
+# never cancelled, and with `queue: max` every queued plan waits its turn, so a
+# queued release plan is never replaced by a drift check or another plan; a running
 # plan finishes. A run replaced while pending ends red ("reported cancelled,
 # expected success") and plans nothing. The apply job keeps its own group, is
 # never cancelled, and an approval that is waiting is never replaced: a newer
@@ -310,14 +311,14 @@ on:
           no host, for a dry run and when the plan did not pass. A run that is red because one host
           failed still names the other hosts that passed, so a caller that acts on it checks what
           it needs of the run's result first. No address is ever in it.
-        value: ${{ jobs.checks.outputs.settled_hosts }}
+        value: ${{ fromJSON(jobs.apply.outputs.concluded == 'true' && format('{{"v":"{0}"}}', jobs.apply.outputs.settled_hosts) || format('{{"v":"{0}"}}', jobs.checks.outputs.settled_hosts)).v }}
       unnamed_changing_hosts:
         description: >-
           The names, separated by a space and sorted, of the hosts that would change at this run's
           commit and that only-hosts left out of the apply, so a caller sees the drift it held
           back. Empty without only-hosts, for a run that reaches no host, for a dry run and when the
           plan did not pass. Names only, never an address.
-        value: ${{ jobs.checks.outputs.unnamed_changing_hosts }}
+        value: ${{ fromJSON(jobs.apply.outputs.concluded == 'true' && format('{{"v":"{0}"}}', jobs.apply.outputs.unnamed_changing_hosts) || format('{{"v":"{0}"}}', jobs.checks.outputs.unnamed_changing_hosts)).v }}
     secrets:
       ssh_hosts:
         description: >-
@@ -978,11 +979,13 @@ jobs:
     # any step runs.
     environment: ${{ inputs.plan-environment }}
     # One plan at a time per repository, because the host refuses a second
-    # check while one holds its lock (busy, exit 21). Not cancelled: a queued
-    # plan replaces an older queued one, and a plan that has started runs out.
+    # check while one holds its lock (busy, exit 21). Not cancelled, and `queue: max`
+    # keeps every queued plan (the drift check shares this group): a queued plan is
+    # never replaced, and a plan that has started runs out.
     concurrency:
       group: ansible-plan-${{ github.repository }}
       cancel-in-progress: false
+      queue: max
     permissions:
       actions: read
       contents: read
@@ -1245,6 +1248,9 @@ jobs:
       cancel-in-progress: false
     outputs:
       applied_hosts: ${{ steps.apply.outputs.applied_hosts }}
+      concluded: ${{ steps.require.outputs.concluded }}
+      settled_hosts: ${{ steps.settle.outputs.settled_hosts }}
+      unnamed_changing_hosts: ${{ steps.settle.outputs.unnamed_changing_hosts }}
     steps:
       - name: Refuse unless this is the approved, planned push
         id: guard
@@ -2268,6 +2274,173 @@ jobs:
             ssh-agent -k > /dev/null 2>&1 || true
           fi
 
+      # The gate's two steps, run by this job when it ran to its end: the run is concluded here and the
+      # gate job (checks) is skipped. The bodies are the gate job's own, held equal by a test; the apply's
+      # own result is this job's status. When this job does not conclude, the gate job runs as before.
+      # The names of the hosts this run left settled, and of the hosts only-hosts held back, for a
+      # caller to act on. It runs on every way out and never fails the job: any doubt gives an
+      # empty list. A host is settled only if it individually passed: its apply and its second run
+      # both changed nothing more, or its plan was clean and it was not in the apply set. When the
+      # apply job ran at all (it did not end skipped), a clean host that was in the apply set counts
+      # only if it was applied, so a host that plans clean in check mode and then fails its apply is
+      # never named, red run or not. When the apply never ran, every clean host stays settled. Nothing
+      # is named for a run that reaches no host, for a dry run or when the plan did not pass. The
+      # names are the playbook names the hosts' own answers gave, so no address is ever in them.
+      - name: Name the hosts this run settled
+        id: settle
+        if: always()
+        env:
+          DELIVERY: ${{ needs.discover.outputs.delivery }}
+          DRY_RUN: ${{ inputs.dry-run }}
+          PLAN: ${{ needs.plan.result }}
+          APPLY: ${{ job.status }}
+          CLEAN_HOSTS: ${{ needs.plan.outputs.clean_hosts }}
+          APPLY_NAMES: ${{ needs.plan.outputs.apply_names }}
+          APPLIED_HOSTS: ${{ steps.apply.outputs.applied_hosts }}
+          UNNAMED_CHANGING_HOSTS: ${{ needs.plan.outputs.unnamed_changing_hosts }}
+        run: |
+          set -uo pipefail
+          set -f
+          export LC_ALL=C
+          settled=""
+          held=""
+          name_re='^[a-z0-9][a-z0-9_-]{0,31}$'
+          if [ "$DELIVERY" = true ] && [ "$DRY_RUN" != true ] && [ "$PLAN" = success ]; then
+            apply_set=$(for name in $APPLY_NAMES; do printf '%s\n' "$name"; done)
+            for name in $CLEAN_HOSTS; do
+              [[ "$name" =~ $name_re ]] || continue
+              if [ "$APPLY" != skipped ] && printf '%s\n' "$apply_set" | grep -qxF -- "$name"; then
+                continue
+              fi
+              settled="$settled$name"$'\n'
+            done
+            for name in $APPLIED_HOSTS; do
+              [[ "$name" =~ $name_re ]] || continue
+              # A name the plan did not choose to apply is one that two hosts shared, so it is never settled.
+              printf '%s\n' "$apply_set" | grep -qxF -- "$name" || continue
+              settled="$settled$name"$'\n'
+            done
+            for name in $UNNAMED_CHANGING_HOSTS; do
+              [[ "$name" =~ $name_re ]] || continue
+              held="$held$name"$'\n'
+            done
+            settled=$(printf '%s' "$settled" | sort -u | tr '\n' ' ')
+            settled="${settled% }"
+            held=$(printf '%s' "$held" | sort -u | tr '\n' ' ')
+            held="${held% }"
+          fi
+          echo "settled_hosts=$settled" >> "$GITHUB_OUTPUT"
+          echo "unnamed_changing_hosts=$held" >> "$GITHUB_OUTPUT"
+          echo "This run settled $(printf '%s' "$settled" | wc -w | tr -d ' ') host(s) and held back $(printf '%s' "$held" | wc -w | tr -d ' ') that would change."
+
+      - name: Require every job to have ended as expected
+        id: require
+        if: always()
+        env:
+          DISCOVER: ${{ needs.discover.result }}
+          DELIVERY: ${{ needs.discover.outputs.delivery }}
+          LINT: ${{ needs.lint.result }}
+          SHARD: ${{ needs.shard.result }}
+          PLAN: ${{ needs.plan.result }}
+          APPLY: ${{ job.status }}
+          SETTLE: ${{ steps.settle.outcome }}
+          JOB_STATUS: ${{ job.status }}
+          HAS_CHANGES: ${{ needs.plan.outputs.has_changes }}
+          FAILED_HOSTS: ${{ needs.plan.outputs.failed_hosts }}
+          DRY_RUN: ${{ inputs.dry-run }}
+          LINT_RUNS: ${{ needs.discover.outputs.lint_runs }}
+          SHARDS_RUN: ${{ needs.discover.outputs.shards_run }}
+          RUN_SHARDS_ON_DELIVERY: ${{ inputs.run-shards-on-delivery }}
+        run: |
+          set -euo pipefail
+          # The run is concluded here, before any exit below, once the settle step wrote its outputs.
+          # A cancelled job concludes nothing, so the gate job runs and reads the apply's result.
+          if [ "$SETTLE" = success ] && [ "$JOB_STATUS" != cancelled ]; then
+            echo "concluded=true" >> "$GITHUB_OUTPUT"
+          fi
+          problems=0
+          expect() {
+            if [ "$2" != "$3" ]; then
+              echo "The $1 job reported $2, expected $3."
+              problems=1
+            fi
+          }
+          expect discover "$DISCOVER" success
+          # Each of lint and the shards must have ended as discover said it would: success if it
+          # was to run, skipped if not. A skipped job never reads as a pass for one that was to run.
+          case "$LINT_RUNS" in
+            true) expect lint "$LINT" success ;;
+            false) expect lint "$LINT" skipped ;;
+            *)
+              echo "The discover job did not say whether lint runs: '$LINT_RUNS'."
+              problems=1
+              ;;
+          esac
+          case "$SHARDS_RUN" in
+            true) expect shard "$SHARD" success ;;
+            false) expect shard "$SHARD" skipped ;;
+            *)
+              echo "The discover job did not say whether Molecule runs: '$SHARDS_RUN'."
+              problems=1
+              ;;
+          esac
+          # What discover may skip is bound here too, so a wrong answer there cannot excuse a skip:
+          # only a delivery skips anything; lint is skipped only on the merge queue's proof, and the
+          # shards also when the caller runs none on a delivery.
+          case "$RUN_SHARDS_ON_DELIVERY" in true | false) ;; *)
+            echo "The run-shards-on-delivery input is neither true nor false: '$RUN_SHARDS_ON_DELIVERY'."
+            problems=1
+            ;;
+          esac
+          if [ "$DELIVERY" != true ]; then
+            if [ "$LINT_RUNS" != true ] || [ "$SHARDS_RUN" != true ]; then
+              echo "A run that reaches no host must run lint and Molecule."
+              problems=1
+            fi
+          elif [ "$RUN_SHARDS_ON_DELIVERY" = false ]; then
+            if [ "$LINT_RUNS" != true ] || [ "$SHARDS_RUN" != false ]; then
+              echo "A delivery without shards must run lint and no Molecule shard."
+              problems=1
+            fi
+          elif [ "$LINT_RUNS" != "$SHARDS_RUN" ]; then
+            echo "A delivery with shards must run lint and Molecule together or skip both."
+            problems=1
+          fi
+          case "$DELIVERY" in
+            true)
+              expect plan "$PLAN" success
+              if [ "$DRY_RUN" = true ] || [ "$HAS_CHANGES" = false ]; then
+                expect apply "$APPLY" skipped
+              else
+                expect apply "$APPLY" success
+              fi
+              # A plan can succeed with hosts left out (skip-failed-hosts). The hosts that
+              # passed are delivered, and the run stays red while any host was skipped, so
+              # a host that gets nothing is never silent.
+              case "$FAILED_HOSTS" in
+                "" | 0) ;;
+                *)
+                  echo "$FAILED_HOSTS host(s) failed their plan and were skipped."
+                  problems=1
+                  ;;
+              esac
+              ;;
+            false)
+              expect plan "$PLAN" skipped
+              expect apply "$APPLY" skipped
+              ;;
+            *)
+              echo "The discover job did not say whether this run reaches a host: '$DELIVERY'."
+              problems=1
+              ;;
+          esac
+          if [ "$problems" -ne 0 ]; then
+            echo "Every job must end as expected."
+            exit 1
+          fi
+          echo "Every job ended as expected."
+
+
   # The check a caller requires. It runs even when a needed job failed or was
   # skipped, and it fails unless each needed job ended as expected for this
   # kind of run. In a run that never reaches a host, plan and apply must have
@@ -2275,7 +2448,7 @@ jobs:
   checks:
     name: Ansible checks passed
     needs: [discover, lint, shard, plan, apply]
-    if: always()
+    if: ${{ always() && needs.apply.outputs.concluded != 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     outputs:

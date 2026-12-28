@@ -5,7 +5,7 @@ from __future__ import annotations
 from ..files import ACTION, GATED_APPLY
 from ..model import Case, Edit
 from ..suites import APPLY, APPLY_GUARD, APPLY_HOST_KEY, GATE, PLAN
-from ..text import indented
+from ..text import in_copy, indented
 
 CASES: list[Case] = [
     # One host failing its plan no longer blocks the apply on the others
@@ -164,8 +164,8 @@ CASES: list[Case] = [
     Case(
         "skip-failed-hosts: the checks job ignores the hosts that were skipped",
         [
-            Edit(
-                GATED_APPLY,
+            in_copy(
+                GATED_APPLY, "checks",
                 indented(
                     r"""
                     "" | 0) ;;

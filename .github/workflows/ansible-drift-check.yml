@@ -162,6 +162,7 @@ jobs:
     concurrency:
       group: ansible-plan-${{ github.repository }}
       cancel-in-progress: false
+      queue: max
     permissions:
       actions: read
       contents: read
