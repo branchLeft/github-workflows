@@ -5,7 +5,7 @@ from __future__ import annotations
 from ..files import GATED_APPLY
 from ..model import Case, Edit
 from ..suites import CONFIRM_MERGE_GROUP, GATE, PREPARE, RERUN_DECISION, SKIP_RERUN_DECLARATION
-from ..text import indented
+from ..text import in_copy, indented
 
 CASES: list[Case] = [
     Case(
@@ -149,12 +149,12 @@ CASES: list[Case] = [
     ),
     Case(
         "gate accepts lint that ran when it was to be skipped",
-        [Edit(GATED_APPLY, 'expect lint "$LINT" skipped', 'expect lint "$LINT" "$LINT"')],
+        [in_copy(GATED_APPLY, "checks", 'expect lint "$LINT" skipped', 'expect lint "$LINT" "$LINT"')],
         [GATE("test_a_delivery_run_that_skipped_the_rerun_needs_lint_and_the_shards_skipped")],
     ),
     Case(
         "gate accepts skipped lint when it was to run",
-        [Edit(GATED_APPLY, 'expect lint "$LINT" success', 'expect lint "$LINT" "$LINT"')],
+        [in_copy(GATED_APPLY, "checks", 'expect lint "$LINT" success', 'expect lint "$LINT" "$LINT"')],
         [GATE("test_a_run_that_reruns_still_needs_lint_and_the_shards_to_have_passed")],
     ),
     Case(
@@ -299,8 +299,8 @@ CASES: list[Case] = [
     Case(
         "gate accepts a skipped or cancelled apply when the plan found changes",
         [
-            Edit(
-                GATED_APPLY,
+            in_copy(
+                GATED_APPLY, "checks",
                 indented(
                     r"""
                     else

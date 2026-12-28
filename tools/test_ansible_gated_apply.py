@@ -4483,6 +4483,37 @@ def concluded_block(body: str) -> str:
     return body[start:end]
 
 
+# Scenarios the two copies of the require step must judge alike: the changes to require_env for each.
+REQUIRE_SCENARIOS: dict[str, dict[str, str]] = {
+    "every job as expected": {},
+    "a host skipped by a failed plan": {"FAILED_HOSTS": "1"},
+    "lint skipped as discover said": {"LINT": "skipped", "LINT_RUNS": "false"},
+    "lint skipped but it was to run": {"LINT": "skipped"},
+    "lint ran but discover said it was skipped": {"LINT_RUNS": "false"},
+    "shard skipped as discover said": {"SHARD": "skipped", "SHARDS_RUN": "false"},
+    "shard ran but discover said it was skipped": {"SHARDS_RUN": "false"},
+    "shard skipped but it was to run": {"SHARD": "skipped"},
+    "delivery without shards, none ran": {"SHARDS_RUN": "false", "SHARD": "skipped", "RUN_SHARDS_ON_DELIVERY": "false"},
+    "delivery with shards, lint skipped": {"LINT": "skipped"},
+    "plan failed": {"PLAN": "failure"},
+    "dry run": {"DRY_RUN": "true", "APPLY": "skipped"},
+    "run that reaches no host": {"DELIVERY": "false", "PLAN": "skipped", "APPLY": "skipped"},
+    "apply failed": {"APPLY": "failure", "JOB_STATUS": "failure"},
+    "plan found no changes": {"HAS_CHANGES": "false", "APPLY": "skipped"},
+}
+# Scenarios the two copies of the settled-hosts step must name alike: the changes to settle_env for each.
+SETTLE_SCENARIOS: dict[str, dict[str, str]] = {
+    "clean host that failed its apply": {"CLEAN_HOSTS": "alpha bravo", "APPLY_NAMES": "alpha bravo", "APPLIED_HOSTS": "alpha", "APPLY": "failure"},
+    "applied name the plan did not choose": {"APPLY_NAMES": "bravo", "APPLIED_HOSTS": "alpha bravo", "APPLY": "failure"},
+    "apply never ran": {"CLEAN_HOSTS": "delta alpha", "APPLY_NAMES": "alpha bravo delta", "APPLY": "skipped"},
+    "failed plan": {"PLAN": "failure", "CLEAN_HOSTS": "alpha", "APPLIED_HOSTS": "bravo"},
+    "dry run": {"DRY_RUN": "true", "CLEAN_HOSTS": "alpha"},
+    "held back": {"CLEAN_HOSTS": "alpha", "UNNAMED_CHANGING_HOSTS": "delta charlie", "APPLY": "success", "APPLIED_HOSTS": "alpha"},
+    "name two hosts shared": {"CLEAN_HOSTS": "", "APPLY_NAMES": "", "APPLIED_HOSTS": "alpha", "APPLY": "success"},
+    "run that reaches no host": {"DELIVERY": "false", "CLEAN_HOSTS": "alpha"},
+}
+
+
 class ApplyConcludesRunTests(unittest.TestCase):
     """The apply job concludes a delivery itself, so the gate job (checks) is skipped, and names the same hosts."""
 
@@ -4586,6 +4617,40 @@ class ApplyConcludesRunTests(unittest.TestCase):
             with self.subTest(workflow=label):
                 plan = jobs["plan" if label == "gated" else "drift"]["concurrency"]
                 self.assertEqual(plan, {"group": "ansible-plan-${{ github.repository }}", "cancel-in-progress": False, "queue": "max"})
+
+    def test_the_two_require_copies_judge_every_scenario_alike(self) -> None:
+        gate = find_step_named("checks", GATE_REQUIRE_NAME)
+        applied = find_step_named("apply", GATE_REQUIRE_NAME)
+        for label, changes in REQUIRE_SCENARIOS.items():
+            with self.subTest(scenario=label):
+                values = require_env(**changes)
+                gate_result = Sandbox(self).run(gate, {k: v for k, v in values.items() if k in gate["env"]})
+                apply_result = Sandbox(self).run(applied, {k: v for k, v in values.items() if k in applied["env"]})
+                self.assertEqual(
+                    apply_result.code == 0, gate_result.code == 0,
+                    f"{label}: the gate job's copy exits {gate_result.code}, the apply job's copy {apply_result.code}",
+                )
+
+    def test_the_two_settle_copies_name_the_same_hosts_in_every_scenario(self) -> None:
+        gate = find_step_named("checks", GATE_SETTLE_NAME)
+        applied = find_step_named("apply", GATE_SETTLE_NAME)
+        for label, changes in SETTLE_SCENARIOS.items():
+            with self.subTest(scenario=label):
+                values = settle_env(**changes)
+                gate_result = Sandbox(self).run(gate, values)
+                apply_result = Sandbox(self).run(applied, values)
+                self.assertEqual(gate_result.code, 0, gate_result.log)
+                self.assertEqual(apply_result.code, 0, apply_result.log)
+                for key in ("settled_hosts", "unnamed_changing_hosts"):
+                    self.assertEqual(apply_result.outputs[key], gate_result.outputs[key], f"{label}: {key}")
+
+    def test_the_apply_copy_of_the_require_step_reads_the_same_env_as_the_gate_copy_but_its_own_status(self) -> None:
+        gate_env = find_step_named("checks", GATE_REQUIRE_NAME)["env"]
+        apply_env_keys = find_step_named("apply", GATE_REQUIRE_NAME)["env"]
+        self.assertEqual(
+            {k: v for k, v in apply_env_keys.items() if k not in ("APPLY", "SETTLE", "JOB_STATUS")},
+            {k: v for k, v in gate_env.items() if k != "APPLY"},
+        )
 
 
 class GateTests(unittest.TestCase):

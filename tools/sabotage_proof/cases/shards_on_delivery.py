@@ -5,12 +5,12 @@ from __future__ import annotations
 from ..files import GATED_APPLY
 from ..model import Case, Edit
 from ..suites import GATE, RERUN_DECISION, SKIP_RERUN_DECLARATION
-from ..text import indented
+from ..text import in_copy, indented
 
 CASES: list[Case] = [
     Case(
         "gate ignores lint when the shards were skipped on a delivery",
-        [Edit(GATED_APPLY, 'true) expect lint "$LINT" success ;;', "true) ;;")],
+        [in_copy(GATED_APPLY, "checks", 'true) expect lint "$LINT" success ;;', "true) ;;")],
         [
             GATE("test_a_delivery_without_shards_is_red_when_lint_failed_or_was_skipped_with_the_shards_skipped"),
             GATE("test_a_run_that_reruns_still_needs_lint_and_the_shards_to_have_passed"),
@@ -18,14 +18,14 @@ CASES: list[Case] = [
     ),
     Case(
         "gate accepts a shard that ran on a delivery that runs none",
-        [Edit(GATED_APPLY, 'false) expect shard "$SHARD" skipped ;;', 'false) expect shard "$SHARD" "$SHARD" ;;')],
+        [in_copy(GATED_APPLY, "checks", 'false) expect shard "$SHARD" skipped ;;', 'false) expect shard "$SHARD" "$SHARD" ;;')],
         [GATE("test_a_delivery_without_shards_is_red_if_a_shard_ran_or_discover_gave_another_answer")],
     ),
     Case(
         "gate lets a run that reaches no host skip lint or the shards",
         [
-            Edit(
-                GATED_APPLY,
+            in_copy(
+                GATED_APPLY, "checks",
                 indented(
                     """
                     echo "A run that reaches no host must run lint and Molecule."
@@ -41,8 +41,8 @@ CASES: list[Case] = [
     Case(
         "gate lets a delivery without shards skip lint",
         [
-            Edit(
-                GATED_APPLY,
+            in_copy(
+                GATED_APPLY, "checks",
                 indented(
                     """
                     echo "A delivery without shards must run lint and no Molecule shard."
@@ -58,8 +58,8 @@ CASES: list[Case] = [
     Case(
         "gate lets a delivery with shards skip one of lint and the shards",
         [
-            Edit(
-                GATED_APPLY,
+            in_copy(
+                GATED_APPLY, "checks",
                 indented(
                     """
                     echo "A delivery with shards must run lint and Molecule together or skip both."
