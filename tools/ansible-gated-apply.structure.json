@@ -274,7 +274,7 @@
           },
           "id": "report",
           "name": "Judge the answers, scan the diff and write the result",
-          "run-sha256": "1404d607a8c7a25bbce024a7d97437098261f01435b169949d5f8a2576e72c4b",
+          "run-sha256": "e18e85e13bcc32b3edab21435c737b52c95552e7bfbce47ee306d33a7b6b9b07",
           "shell": "bash"
         },
         {
@@ -1640,6 +1640,10 @@
             "run-sha256": "a4723fcb0ab3ec78a4a6e5fc4b92cd3631a9b563edcd31a31f9d3e5cbee5fa08"
           },
           {
+            "name": "Run the tests of the total cap on the plan's diffs",
+            "run-sha256": "053e6ccfe83eb0faadb0ab047f3b07a38fac608e8fea062523d5e045bdf43872"
+          },
+          {
             "name": "Run the tests of the script that keeps the failed tasks and flags a repeat",
             "run-sha256": "ce3f571e533f0ac6d9af63ada86476005261f39ef0aecda4989947bf811a1a83"
           },
@@ -1689,6 +1693,7 @@
           "tools/test_host_output_scan.py",
           "tools/test_host_select.py",
           "tools/test_host_task_tail.py",
+          "tools/test_ssh_check_total_cap.py",
           "tools/test_ssh_task_record.py",
           "tools/sabotage.py",
           "tools/sabotage_proof/**",
@@ -1721,6 +1726,7 @@
           "tools/test_host_output_scan.py",
           "tools/test_host_select.py",
           "tools/test_host_task_tail.py",
+          "tools/test_ssh_check_total_cap.py",
           "tools/test_ssh_task_record.py",
           "tools/sabotage.py",
           "tools/sabotage_proof/**",
