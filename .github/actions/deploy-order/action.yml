@@ -2,7 +2,8 @@ name: Deploy order
 description: >-
   Fail a deploy job when a newer commit's run of the same deploy has already begun,
   so an older commit that waited for a runner cannot deploy over a newer one. Fails
-  closed: any read it cannot finish refuses.
+  closed: any read it cannot finish refuses. A deliberate rollback to an earlier commit
+  on main is allowed only when the caller names that commit and sets allow-older-commit.
 
 # The rules and their reasons are in deploy-order.md beside this file. The script is
 # run from the revision the caller pinned, via github.action_path, so this file never
@@ -20,13 +21,27 @@ inputs:
       Newline-separated workflow file names (for example `deploy.yml`) that deploy the
       same thing. Default: the workflow file of this run.
     required: false
-    default: ''
+    default: ""
   github-token:
     description: >-
       Token that reads Actions runs and jobs and comparisons. The caller grants
       `actions: read` and `contents: read`.
     required: false
     default: ${{ github.token }}
+  commit:
+    description: >-
+      The full 40-character commit the job will deploy, when it is not the run's own
+      commit (for example a rollback run whose GITHUB_SHA is the head of main). The
+      caller checks out this commit. Empty means GITHUB_SHA, and nothing else changes.
+    required: false
+    default: ""
+  allow-older-commit:
+    description: >-
+      Set to `true` to allow deploying `commit` when it is an earlier commit already on
+      this branch. Any other value, or `false`, refuses an older commit. It never
+      skips the newer-run check, and never allows a commit that is not on the branch.
+    required: false
+    default: "false"
 
 runs:
   using: composite
@@ -37,6 +52,8 @@ runs:
         DEPLOY_ORDER_JOB_NAME: ${{ inputs.job-name }}
         DEPLOY_ORDER_WORKFLOWS: ${{ inputs.workflows }}
         DEPLOY_ORDER_TOKEN: ${{ inputs.github-token }}
+        DEPLOY_ORDER_COMMIT: ${{ inputs.commit }}
+        DEPLOY_ORDER_ALLOW_OLDER_COMMIT: ${{ inputs.allow-older-commit }}
         SCRIPT: ${{ github.action_path }}/deploy-order.py
       run: |
         set -eu

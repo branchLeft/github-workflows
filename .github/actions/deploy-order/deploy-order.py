@@ -46,6 +46,8 @@ class Config:
     sha: str
     job_name: str
     workflows: tuple[str, ...]
+    commit: str | None = None
+    allow_older: bool = False
 
 
 @dataclass(frozen=True)
@@ -84,7 +86,47 @@ def config_from_env(env: Mapping[str, str]) -> Config:
         msg = "the job-name input is empty"
         raise RefusalError(msg)
     workflows = _workflow_names(env)
-    return Config(repo=repo, run_id=run_id, sha=sha, job_name=job_name, workflows=workflows)
+    commit = _commit_input(env)
+    allow_older = _allow_older_input(env)
+    return Config(
+        repo=repo,
+        run_id=run_id,
+        sha=sha,
+        job_name=job_name,
+        workflows=workflows,
+        commit=commit,
+        allow_older=allow_older,
+    )
+
+
+def _commit_input(env: Mapping[str, str]) -> str | None:
+    """The `commit` input: empty means this run's own commit.
+
+    Raises:
+        RefusalError: the commit is not a full 40-character lowercase commit id.
+    """
+    commit = env.get("DEPLOY_ORDER_COMMIT", "")
+    if not commit:
+        return None
+    if SHA_PATTERN.fullmatch(commit) is None:
+        msg = "the commit input is not a full 40-character lowercase commit id"
+        raise RefusalError(msg)
+    return commit
+
+
+def _allow_older_input(env: Mapping[str, str]) -> bool:
+    """The `allow-older-commit` input: only the exact text `true` allows it.
+
+    Raises:
+        RefusalError: the value is neither `true`, `false` nor empty.
+    """
+    value = env.get("DEPLOY_ORDER_ALLOW_OLDER_COMMIT", "false")
+    if value == "true":
+        return True
+    if value in ("false", ""):
+        return False
+    msg = f"allow-older-commit must be 'true' or 'false', not {value!r}"
+    raise RefusalError(msg)
 
 
 def _workflow_names(env: Mapping[str, str]) -> tuple[str, ...]:
@@ -243,6 +285,43 @@ def check(config: Config, api: Api, sleep: Sleep = time.sleep) -> Outcome:
     return Outcome(read=len(runs), newer=tuple(newer))
 
 
+def check_older(config: Config, api: Api, sleep: Sleep = time.sleep) -> str | None:
+    """Rule 3: a named commit other than this run's own must be an earlier commit on this branch.
+
+    It is deployed only when allow-older-commit is true. Runs after the newer-run check
+    (rule 1), which it never replaces.
+
+    Returns:
+        The line that says an older commit is deployed on purpose, or None when the commit
+        input is empty or names this run's own commit.
+
+    Raises:
+        RefusalError: the comparison cannot be read, is not `ahead`, or the flag is not set.
+    """
+    if config.commit is None or config.commit == config.sha:
+        return None
+    compare = _read(
+        api, f"repos/{config.repo}/compare/{config.commit}...{config.sha}", sleep, _object
+    )
+    status = _field(compare, "status", str)
+    if status != "ahead":
+        msg = (
+            f"{config.commit} is not an earlier commit on this branch (the comparison with "
+            f"{config.sha} says {status}); refusing, and allow-older-commit does not change that"
+        )
+        raise RefusalError(msg)
+    if not config.allow_older:
+        msg = (
+            f"{config.commit} is older than {config.sha}; set allow-older-commit to true to "
+            "deploy it on purpose"
+        )
+        raise RefusalError(msg)
+    return (
+        f"deploy-order: deploying older commit {config.commit} on purpose over {config.sha}, "
+        "with allow-older-commit true"
+    )
+
+
 class GitHubApi:
     """GET against the REST API. The token is sent in a header and never printed."""
 
@@ -289,11 +368,13 @@ def _summary_line(config: Config, outcome: Outcome) -> str:
     )
 
 
-def main(env: Mapping[str, str]) -> int:
+def main(env: Mapping[str, str], api: Api | None = None, sleep: Sleep = time.sleep) -> int:
     """Decide, print the result and write the job summary; the return value is the exit code."""
     try:
         config = config_from_env(env)
-        outcome = check(config, _api(env))
+        client = api if api is not None else _api(env)
+        outcome = check(config, client, sleep)
+        note = None if outcome.newer else check_older(config, client, sleep)
     except RefusalError as refusal:
         print(f"::error::deploy-order refuses: {refusal}. Nothing was deployed by this job.")
         return 1
@@ -309,17 +390,18 @@ def main(env: Mapping[str, str]) -> int:
             print(
                 f"::error::{run.url} ran this deploy on commit {run.head_sha[:7]}, which is "
                 f"newer than this commit {config.sha[:7]}, and it has already begun. This job "
-                "stopped before deploying and changed nothing. To go back on purpose, revert "
-                "on main."
+                "stopped before deploying and changed nothing. To go back on purpose, see "
+                "'Going back on purpose' in deploy-order.md."
             )
         return 1
 
-    line = _summary_line(config, outcome)
-    print(line)
+    lines = [*([note] if note else []), _summary_line(config, outcome)]
+    for line in lines:
+        print(line)
     summary_path = env.get("GITHUB_STEP_SUMMARY", "")
     if summary_path:
         with open(summary_path, "a", encoding="utf-8") as summary:
-            summary.write(line + "\n")
+            summary.writelines(line + "\n" for line in lines)
     return 0
 
 

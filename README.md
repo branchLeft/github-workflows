@@ -1685,9 +1685,12 @@ began. Rules and reasons: [`deploy-order.md`](.github/actions/deploy-order/deplo
 | `job-name` | required | The deploy job's displayed `name:`. |
 | `workflows` | this run's workflow file | Newline-separated workflow file names that deploy the same thing. |
 | `github-token` | `github.token` | Needs `actions: read` and `contents: read`. |
+| `commit` | empty (this run's commit) | A full commit sha to deploy when it is not the run's own, for a dispatched rollback. |
+| `allow-older-commit` | `false` | `true` allows `commit` when it is an earlier commit already on the branch. |
 
 The step fails and changes nothing when a newer begun run is found, and fails closed on any
-read it cannot finish. `deploy-order-self.yml` runs the unit tests, which include breaking the
+read it cannot finish. A rollback to an older commit is refused unless `allow-older-commit` is
+`true` and `commit` is on the branch; a newer begun run refuses it even then. `deploy-order-self.yml` runs the unit tests, which include breaking the
 ancestry decision in a copy and requiring the newer-run tests to go red.
 
 ### `.github/actions/assert-no-hetzner-deletes`
