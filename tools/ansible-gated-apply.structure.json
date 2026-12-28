@@ -520,7 +520,8 @@
       "drift": {
         "concurrency": {
           "cancel-in-progress": false,
-          "group": "ansible-plan-${{ github.repository }}"
+          "group": "ansible-plan-${{ github.repository }}",
+          "queue": "max"
         },
         "environment": "${{ inputs.environment }}",
         "name": "Check every host for drift (check mode)",
@@ -726,7 +727,10 @@
           "plan"
         ],
         "outputs": {
-          "applied_hosts": "${{ steps.apply.outputs.applied_hosts }}"
+          "applied_hosts": "${{ steps.apply.outputs.applied_hosts }}",
+          "concluded": "${{ steps.require.outputs.concluded }}",
+          "settled_hosts": "${{ steps.settle.outputs.settled_hosts }}",
+          "unnamed_changing_hosts": "${{ steps.settle.outputs.unnamed_changing_hosts }}"
         },
         "runs-on": "ubuntu-24.04",
         "steps": [
@@ -832,12 +836,50 @@
             "if": "always()",
             "name": "Stop the SSH agent",
             "run-sha256": "6099c2525e5455d0b4f1cf8c137e053726f02bd7069430aa25b454e1fc0a1c67"
+          },
+          {
+            "env": {
+              "APPLIED_HOSTS": "${{ steps.apply.outputs.applied_hosts }}",
+              "APPLY": "${{ job.status }}",
+              "APPLY_NAMES": "${{ needs.plan.outputs.apply_names }}",
+              "CLEAN_HOSTS": "${{ needs.plan.outputs.clean_hosts }}",
+              "DELIVERY": "${{ needs.discover.outputs.delivery }}",
+              "DRY_RUN": "${{ inputs.dry-run }}",
+              "PLAN": "${{ needs.plan.result }}",
+              "UNNAMED_CHANGING_HOSTS": "${{ needs.plan.outputs.unnamed_changing_hosts }}"
+            },
+            "id": "settle",
+            "if": "always()",
+            "name": "Name the hosts this run settled",
+            "run-sha256": "ca73866cb94db41788e3847d418ddc1395abaec9041c2e31fa565dc3947dcc39"
+          },
+          {
+            "env": {
+              "APPLY": "${{ job.status }}",
+              "DELIVERY": "${{ needs.discover.outputs.delivery }}",
+              "DISCOVER": "${{ needs.discover.result }}",
+              "DRY_RUN": "${{ inputs.dry-run }}",
+              "FAILED_HOSTS": "${{ needs.plan.outputs.failed_hosts }}",
+              "HAS_CHANGES": "${{ needs.plan.outputs.has_changes }}",
+              "JOB_STATUS": "${{ job.status }}",
+              "LINT": "${{ needs.lint.result }}",
+              "LINT_RUNS": "${{ needs.discover.outputs.lint_runs }}",
+              "PLAN": "${{ needs.plan.result }}",
+              "RUN_SHARDS_ON_DELIVERY": "${{ inputs.run-shards-on-delivery }}",
+              "SETTLE": "${{ steps.settle.outcome }}",
+              "SHARD": "${{ needs.shard.result }}",
+              "SHARDS_RUN": "${{ needs.discover.outputs.shards_run }}"
+            },
+            "id": "require",
+            "if": "always()",
+            "name": "Require every job to have ended as expected",
+            "run-sha256": "b553df736472b5b5b00ea470581d187c7b71b70e81bd98a965d15b93de2d8a24"
           }
         ],
         "timeout-minutes": "${{ inputs.apply-timeout-minutes }}"
       },
       "checks": {
-        "if": "always()",
+        "if": "${{ always() && needs.apply.outputs.concluded != 'true' }}",
         "name": "Ansible checks passed",
         "needs": [
           "discover",
@@ -1062,7 +1104,8 @@
       "plan": {
         "concurrency": {
           "cancel-in-progress": false,
-          "group": "ansible-plan-${{ github.repository }}"
+          "group": "ansible-plan-${{ github.repository }}",
+          "queue": "max"
         },
         "environment": "${{ inputs.plan-environment }}",
         "if": "${{ !cancelled() && needs.discover.result == 'success' && needs.discover.outputs.delivery == 'true' }}",
@@ -1413,11 +1456,11 @@
         "outputs": {
           "settled_hosts": {
             "description": "The names, separated by a space and sorted, of the hosts this run left at the commit it ran for. A host is named only if it individually passed: its apply and second run both changed nothing more, or its plan was clean and it was not in the apply set (so a host that plans clean and then fails its apply is never named). When the apply never ran, every host whose plan was clean is named. A name is the playbook name the host's own answer gave, and a name two hosts answered with is left out. Empty for a run that reaches no host, for a dry run and when the plan did not pass. A run that is red because one host failed still names the other hosts that passed, so a caller that acts on it checks what it needs of the run's result first. No address is ever in it.",
-            "value": "${{ jobs.checks.outputs.settled_hosts }}"
+            "value": "${{ fromJSON(jobs.apply.outputs.concluded == 'true' && format('{{\"v\":\"{0}\"}}', jobs.apply.outputs.settled_hosts) || format('{{\"v\":\"{0}\"}}', jobs.checks.outputs.settled_hosts)).v }}"
           },
           "unnamed_changing_hosts": {
             "description": "The names, separated by a space and sorted, of the hosts that would change at this run's commit and that only-hosts left out of the apply, so a caller sees the drift it held back. Empty without only-hosts, for a run that reaches no host, for a dry run and when the plan did not pass. Names only, never an address.",
-            "value": "${{ jobs.checks.outputs.unnamed_changing_hosts }}"
+            "value": "${{ fromJSON(jobs.apply.outputs.concluded == 'true' && format('{{\"v\":\"{0}\"}}', jobs.apply.outputs.unnamed_changing_hosts) || format('{{\"v\":\"{0}\"}}', jobs.checks.outputs.unnamed_changing_hosts)).v }}"
           }
         },
         "secrets": {
@@ -1617,7 +1660,7 @@
           },
           {
             "name": "Run the first half of the tests of the workflow's steps",
-            "run-sha256": "57287ada0cf00fb36138a983dcaf7313d03b90a01fc42968f23eb411775a4bbb"
+            "run-sha256": "db89cc372eda135e842b3cfee51b4513b009d65b5a348e80691898693939dfc7"
           },
           {
             "name": "Run the tests of the script that reports what each host's job did",
