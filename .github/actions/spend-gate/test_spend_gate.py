@@ -37,6 +37,7 @@ _ROOT = f"{_STACK}pulumi:pulumi:Stack::example-production"
 _SERVER = "hcloud:index/server:Server"
 _FIREWALL = "hcloud:index/firewall:Firewall"
 _NETWORK = "hcloud:index/network:Network"
+_RDNS = "hcloud:index/rdns:Rdns"
 _STATE_KEYS = {"urn", "custom", "type", "inputs", "parent", "provider", "sourcePosition"}
 
 
@@ -185,6 +186,20 @@ class OpTests(GateCase):
         server["newState"] = state_of(_SERVER, "one")
         self.assertFree(self.judge(preview(server, summary={"same": 2})))
 
+    def test_an_rdns_alone_is_free(self):
+        self.assertFree(self.judge(preview(step("create", _RDNS), summary={"same": 1, "create": 1})))
+
+    def test_an_rdns_beside_a_server_is_paid(self):
+        steps = [step("create", _RDNS), step("create", _SERVER)]
+        self.assertPaid(self.judge(preview(*steps, summary={"same": 1, "create": 2})))
+
+    def test_an_rdns_nested_under_a_component_is_paid(self):
+        nested = "example:index/component:Component$hcloud:index/rdns:Rdns"
+        self.assertPaid(self.judge(preview(step("create", nested), summary={"same": 1, "create": 1})))
+
+    def test_a_type_whose_name_only_starts_like_rdns_is_paid(self):
+        self.assertPaid(self.judge(preview(step("create", "hcloud:index/rdns:RdnsX"), summary={"same": 1, "create": 1})))
+
 
 class FailClosedTests(GateCase):
     def test_an_empty_file_is_paid(self):
@@ -309,6 +324,7 @@ class AllowlistTests(unittest.TestCase):
                 "hcloud:index/firewallAttachment:FirewallAttachment",
                 "hcloud:index/sshKey:SshKey",
                 "hcloud:index/placementGroup:PlacementGroup",
+                "hcloud:index/rdns:Rdns",
             },
         )
 
@@ -323,7 +339,7 @@ class AllowlistTests(unittest.TestCase):
         paid = (
             "server serverNetwork volume volumeAttachment loadBalancer loadBalancerNetwork loadBalancerService"
             " loadBalancerTarget primaryIp floatingIp floatingIpAssignment snapshot storageBox zone zoneRecord"
-            " zoneRrset certificate managedCertificate uploadedCertificate rdns"
+            " zoneRrset certificate managedCertificate uploadedCertificate"
         ).split()
         for name in paid:
             with self.subTest(name=name):
