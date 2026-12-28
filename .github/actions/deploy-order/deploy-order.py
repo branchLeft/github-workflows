@@ -15,7 +15,7 @@ import urllib.request
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
-from typing import TypeVar, cast
+from typing import cast
 
 ATTEMPTS = 3
 RETRY_SECONDS = 5.0
@@ -31,7 +31,6 @@ RUN_ID_PATTERN = re.compile(r"^[0-9]+$")
 WORKFLOW_PATTERN = re.compile(r"^[A-Za-z0-9_.-]+\.ya?ml$")
 WORKFLOW_REF_PATTERN = re.compile(r"^[^/]+/[^/]+/\.github/workflows/([^@]+)@")
 
-T = TypeVar("T")
 Api = Callable[[str], object]
 Sleep = Callable[[float], None]
 
@@ -116,7 +115,7 @@ def _object(value: object) -> dict[str, object]:
     return cast(dict[str, object], value)
 
 
-def _field(obj: Mapping[str, object], key: str, kind: type[T]) -> T:
+def _field[T](obj: Mapping[str, object], key: str, kind: type[T]) -> T:
     value = obj.get(key)
     if not isinstance(value, kind):
         msg = f"field {key} is missing or not {kind.__name__}"
@@ -124,7 +123,7 @@ def _field(obj: Mapping[str, object], key: str, kind: type[T]) -> T:
     return value
 
 
-def _read(api: Api, path: str, sleep: Sleep, parse: Callable[[object], T]) -> T:
+def _read[T](api: Api, path: str, sleep: Sleep, parse: Callable[[object], T]) -> T:
     """One read, retried; a read that never succeeds refuses. The path has no secret in it.
 
     Raises:
