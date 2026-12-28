@@ -12,6 +12,7 @@ NO_SCAN_FILE = "test_no_file_holds_key_text_when_the_scan_runs_on_a_failed_playb
 NO_WRITE = "test_no_step_writes_a_private_key_to_a_file"
 ALWAYS = "test_each_step_starts_the_agent_once_loads_its_keys_into_it_and_is_followed_by_a_stop_that_always_runs"
 SAME_BLOCK = "test_the_agent_block_is_the_same_text_in_the_action_and_in_the_apply_step"
+JUMP_OUTPUT = "test_a_jump_key_body_line_in_the_output_is_flagged_on_both_sides"
 
 LOAD_SHARED = 'load_key id "$SSH_KEY"'
 DEDUPE = 'if [ "${loaded_keys[$index]}" = "$key" ]; then'
@@ -54,6 +55,14 @@ CASES: list[Case] = [
         "agent keys, apply side: the stop of the agent does not always run",
         [Edit(GATED_APPLY, "      - name: Stop the SSH agent\n        if: always()\n", "      - name: Stop the SSH agent\n")],
         [HOST_KEYS_PARITY(ALWAYS), STRUCTURE("test_the_apply_job_steps_are_the_guard_then_the_apply_with_no_if_but_the_push_checkout")],
+    ),
+    Case(
+        "key lines, both sides: the jump key is left out of the scan's key lines",
+        [
+            Edit(ACTION, 'if [ -n "$JUMP_KEY" ]; then', "if false; then"),
+            Edit(GATED_APPLY, 'if [ -n "$JUMP_KEY" ]; then', "if false; then"),
+        ],
+        [AGENT_KEYS(JUMP_OUTPUT)],
     ),
     Case(
         "agent keys: the apply step's copy of the agent block drifts from the action's",

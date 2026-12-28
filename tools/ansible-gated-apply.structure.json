@@ -261,7 +261,9 @@
             "GH_TOKEN": "${{ github.token }}",
             "HOST_KEYS": "${{ inputs.host-check-keys }}",
             "JUMP2_HOST": "${{ inputs.jump2-host }}",
+            "JUMP2_KEY": "${{ inputs.jump2-key }}",
             "JUMP_HOST": "${{ inputs.jump-host }}",
+            "JUMP_KEY": "${{ inputs.jump-key }}",
             "ONLY_HOSTS": "${{ inputs.only-hosts }}",
             "PREVIOUS_TASK_RECORD": "${{ inputs.previous-task-record }}",
             "REPO": "${{ github.repository }}",
@@ -272,7 +274,7 @@
           },
           "id": "report",
           "name": "Judge the answers, scan the diff and write the result",
-          "run-sha256": "bedc3a019803dd8ce2d334dfbc4412dfcbdd183d5021a3f7da338d938da63c0a",
+          "run-sha256": "d3a32f5fac3c9f09e412642a4318fbdfadb94e9dd2eee3ee275ba83437d52a9d",
           "shell": "bash"
         },
         {
@@ -814,7 +816,7 @@
             },
             "id": "apply",
             "name": "Apply on each host, then run it again to prove nothing is left to change",
-            "run-sha256": "f9683b3af4baf0697430d766d4311e95d370ae62df8473abde94ad6ffb89140d"
+            "run-sha256": "b357dd89b9c9f412aef746e3e56d242334cdf94547c4afa5883677d0b1a9b468"
           },
           {
             "if": "always()",
