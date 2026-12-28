@@ -1253,12 +1253,18 @@ runs:
               printf '%s\n' '```'
             } >> "$details"
           fi
-          if [ "$show" = true ] && [ "$verdict" != clean ] && [ -s "$cleaned" ]; then
+          if [ "$show" = true ] && [ -s "$cleaned" ]; then
             fence=$(awk 'BEGIN { m = 2 } { s = $0; while (match(s, /`+/)) { if (RLENGTH > m) m = RLENGTH; s = substr(s, RSTART + RLENGTH) } } END { f = ""; for (k = 0; k <= m; k++) f = f "`"; print f }' "$cleaned")
             {
               printf '\n### %s\n\n' "$label"
               printf '%stext\n' "$fence"
-              cat "$cleaned"
+              # A clean host's output is not written to the summary: only its look lines are (the
+              # look lines are the ones the log shows, bounded by look_re).
+              if [ "$verdict" = clean ]; then
+                tr -d '\r' < "$cleaned" | grep -E "$look_re" | sed "s/^/$label: /" || true
+              else
+                cat "$cleaned"
+              fi
               printf '%s\n' "$fence"
             } >> "$details"
             # A failed host's shown output (the scan found no hit and it is within the caps)

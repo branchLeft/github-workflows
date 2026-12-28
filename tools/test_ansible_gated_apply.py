@@ -8123,8 +8123,12 @@ class ReportLogTests(unittest.TestCase):
         group = result.proc.stdout.split("::group::look\n", 1)[1].split("::endgroup::", 1)[0]
         self.assertEqual(group.splitlines(), [f"host 1: {line}" for line in copied], result.proc.stdout)
         self.assertNotIn("TRAILING_PLANT", result.proc.stdout)
+        # A clean host's output is not written to the job summary, so no line that is not copied
+        # reaches it either: the summary holds only the look lines the log holds.
+        # A whole-line check: a line of 63 characters is a substring of a copied line of 64.
+        summary_lines = result.summary.splitlines()
         for line in not_copied:
-            self.assertIn(line, result.summary)
+            self.assertFalse(any(s_line.endswith(line) for s_line in summary_lines), line)
 
     def test_every_host_line_prints_its_diff_size_and_the_running_total_of_the_diffs_shown(self) -> None:
         small = "+small change\n"

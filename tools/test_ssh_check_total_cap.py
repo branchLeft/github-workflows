@@ -48,8 +48,10 @@ class TotalCapTests(unittest.TestCase):
         )
 
     def test_clean_output_not_in_summary(self) -> None:
-        # Red if a clean host's output is written to the job summary again (Medium 1 of review).
-        self.assertIn('if [ "$show" = true ] && [ "$verdict" != clean ] && [ -s "$cleaned" ]; then', self.run)
+        # Red if a clean host's whole output is written to the job summary again (Medium 1 of review):
+        # a clean host writes only its look lines, through the grep, never the cat of its output.
+        self.assertIn('if [ "$verdict" = clean ]; then\ntr -d \'\\r\' < "$cleaned" | grep -E "$look_re"', self.run)
+        self.assertIn('else\ncat "$cleaned"', self.run)
 
     def test_only_shown_counted_part_is_added(self) -> None:
         self.assertIn('if [ "$show" = true ]; then\ntotal_bytes=$((total_bytes + total_part))', self.run)

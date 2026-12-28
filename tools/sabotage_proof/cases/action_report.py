@@ -34,8 +34,8 @@ CASES: list[Case] = [
         [
             Edit(
                 ACTION,
-                '          if [ "$show" = true ]; then\n            total_bytes=$((total_bytes + size))\n          fi\n',
-                '          total_bytes=$((total_bytes + size))\n',
+                '          if [ "$show" = true ]; then\n            total_bytes=$((total_bytes + total_part))\n          fi\n',
+                '          total_bytes=$((total_bytes + total_part))\n',
             ),
         ],
         [REPORT_LOG("test_a_withheld_diff_does_not_count_toward_the_total_that_caps_the_later_hosts")],

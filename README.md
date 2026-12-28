@@ -1312,7 +1312,7 @@ Each host asked then gets one line, clean or not, in the order of the list:
 - `host N` is the label; the host name and address are never printed.
 - `diff-bytes` is the byte size of this host's own output (the diff), and `running-total` is the
   running total of the diffs of the hosts that would change or failed, shown so far (a clean host's
-  output is not counted, and is not written to the job summary), this host included when its diff is
+  output is not counted, and only its look lines are written to the job summary), this host included when its diff is
   shown. This is not the size of the summary. They are compared with the 350000-byte per-host cap and
   the 900000-byte total cap. `limit` names the cap this host's size trips: `none`, `per-host`, `total`
   or `per-host,total`. A host over a cap is withheld as too large, and the numbers are the only thing
