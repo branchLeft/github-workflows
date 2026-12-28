@@ -1,5 +1,12 @@
 # Changelog
 
+## v2.7.0
+
+### Minor
+
+- New composite action `.github/actions/deploy-order`: a deploy job, as its first step, fails when a newer commit's run of the same deploy has already begun, so an older commit that waited for a runner cannot deploy over it.
+- The spend gate treats a Hetzner reverse DNS record (`hcloud:index/rdns:Rdns`) as a free type, so a preview that changes only reverse DNS reads FREE. A reverse DNS record beside any paid type, or nested under a component, still reads PAID. Hetzner's price list has no entry for reverse DNS.
+
 ## v2.6.0
 
 ### Minor
