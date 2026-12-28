@@ -1556,6 +1556,61 @@ jobs:
           # --- hostkeys-validate end
           work="$RUNNER_TEMP/ansible-apply"
           mkdir "$work"
+          key_dir="$work"
+          # --- agent-keys begin (this text is the same in ssh-check-hosts and in ansible-gated-apply.yml; a test holds the two equal)
+          # The keys go from the environment into an SSH agent on standard input, never to a file or a
+          # command line. Each distinct key is loaded once; a key seen again gets a copy of its public line.
+          loaded_count=0
+          loaded_keys=()
+          loaded_pubs=()
+          mask_key() {
+            local line
+            while IFS= read -r line; do
+              line="${line%$'\r'}"
+              if [ "${#line}" -ge 16 ] && [[ "$line" != -----* ]]; then
+                echo "::add-mask::$line"
+              fi
+            done <<< "$1"
+          }
+          start_agent() {
+            local agent sock pid
+            agent=$(ssh-agent -s) || fail "The SSH agent could not be started."
+            sock=$(printf '%s\n' "$agent" | sed -n 's/^SSH_AUTH_SOCK=\([^;]*\);.*/\1/p')
+            pid=$(printf '%s\n' "$agent" | sed -n 's/^SSH_AGENT_PID=\([0-9]*\);.*/\1/p')
+            [ -n "$sock" ] && [[ "$pid" =~ ^[0-9]+$ ]] || fail "The SSH agent did not report its socket and pid."
+            printf 'SSH_AUTH_SOCK=%s\nSSH_AGENT_PID=%s\n' "$sock" "$pid" >> "$GITHUB_ENV"
+            export SSH_AUTH_SOCK="$sock" SSH_AGENT_PID="$pid"
+          }
+          stop_agent() {
+            if [[ "${SSH_AGENT_PID:-}" =~ ^[0-9]+$ ]]; then
+              ssh-agent -k > /dev/null 2>&1 || true
+            fi
+          }
+          # Arguments: the name of the public file (written as <name>.pub in $key_dir), then the key.
+          load_key() {
+            local name="$1" key="$2" index=0 before after added
+            key=${key//$'\r'/}
+            while [[ "$key" == *[[:space:]] ]]; do key=${key%?}; done
+            while [[ "$key" == [[:space:]]* ]]; do key=${key#?}; done
+            [ -n "$key" ] || return 0
+            while [ "$index" -lt "$loaded_count" ]; do
+              if [ "${loaded_keys[$index]}" = "$key" ]; then
+                (umask 077 && cat "${loaded_pubs[$index]}" > "$key_dir/$name.pub")
+                return 0
+              fi
+              index=$((index + 1))
+            done
+            before=$(ssh-add -L 2> /dev/null || true)
+            printf '%s\n' "$key" | ssh-add - > /dev/null 2>&1 || fail "The key $name could not be loaded into the agent."
+            after=$(ssh-add -L 2> /dev/null || true)
+            added=$(comm -13 <(printf '%s\n' "$before" | grep . | sort) <(printf '%s\n' "$after" | grep . | sort) || true)
+            [ "$(printf '%s\n' "$added" | grep -c .)" -eq 1 ] || fail "The key $name did not add exactly one identity to the agent."
+            (umask 077 && printf '%s\n' "$added" > "$key_dir/$name.pub")
+            loaded_keys+=("$key")
+            loaded_pubs+=("$key_dir/$name.pub")
+            loaded_count=$((loaded_count + 1))
+          }
+          # --- agent-keys end
           # Beside the work directory, not in it: it holds only the lines each host's job printed.
           fanout="$RUNNER_TEMP/ansible-apply-fanout"
           mkdir "$fanout"
@@ -1567,9 +1622,11 @@ jobs:
           # the step: a hop that cannot be compared is never taken for no hop. The names stay in the
           # environment; the log gets counts only.
           python3 "$fanout_script" waves --out "$fanout/waves.txt" || fail "The hosts could not be put in waves."
-          # The key copies go on every way out of the step, a refusal included.
-          trap 'rm -f "$work/id" "$work/known_hosts" "$work"/id.* "$work/host.err" "$work"/host.err.* "$work/keylines"' EXIT
-          (umask 077 && printf '%s\n' "$SSH_KEY" > "$work/id" && printf '%s\n' "$KNOWN_HOSTS" > "$work/known_hosts")
+          # The agent stops and the public lines go on every way out of the step, a refusal included.
+          trap 'stop_agent; rm -f "$work/known_hosts" "$work"/*.pub "$work/jump_config" "$work/host.err" "$work"/host.err.* "$work/keylines"' EXIT
+          start_agent
+          (umask 077 && printf '%s\n' "$KNOWN_HOSTS" > "$work/known_hosts")
+          load_key id "$SSH_KEY"
           # What a host writes to standard error goes to this private file and nowhere else. It is
           # read only by the scan script, and only for a host whose playbook failed; it is never
           # printed, uploaded or kept. The lines of the keys are copied beside it so that output that
@@ -1583,9 +1640,9 @@ jobs:
           if [ -n "$HOST_KEYS" ]; then
             jq -n -r '($ENV.HOST_KEYS | fromjson) | .[] | gsub("\r"; "") | split("\n")[]' | awk 'length($0) >= 16 && $0 !~ /^-----/' >> "$keylines"
           fi
-          # A host with an entry in the host keys reads its key from id.NN, NN being
-          # its place in the hosts list; every other host reads id. The files are
-          # private, the trap above removes them, and each line of a key is masked.
+          # A host with an entry in the host keys reads its key from id.NN.pub, NN being
+          # its place in the hosts list; every other host reads id.pub. The files hold
+          # public lines only, the trap above removes them, and each line of a key is masked.
           # A copy of the block in the ssh-check-hosts action; a test holds the two equal.
           # --- hostkeys-write begin (this text is the same in ssh-check-hosts and in ansible-gated-apply.yml, the directory variable aside; a test holds the two equal)
           host_key_index=0
@@ -1593,19 +1650,14 @@ jobs:
             while IFS= read -r host_key_dest; do
               [ -n "$host_key_dest" ] || continue
               host_key_index=$((host_key_index + 1))
-              host_key_file="$work/id.$(printf '%02d' "$host_key_index")"
               host_key_has=0
               jq -n -e --arg dest "$host_key_dest" '($ENV.HOST_KEYS | fromjson) | has($dest)' > /dev/null 2>&1 || host_key_has=$?
               case "$host_key_has" in
                 0)
-                  (
-                    umask 077
-                    jq -n -j --arg dest "$host_key_dest" '($ENV.HOST_KEYS | fromjson)[$dest] | gsub("\r"; "") | sub("\\A\\s+"; "") | sub("\\s+\\z"; "")' > "$host_key_file"
-                    printf '\n' >> "$host_key_file"
-                  )
-                  while IFS= read -r host_key_line; do
-                    echo "::add-mask::$host_key_line"
-                  done < <(awk 'length($0) >= 16 && $0 !~ /^-----/' "$host_key_file")
+                  host_key_value=$(jq -n -j --arg dest "$host_key_dest" '($ENV.HOST_KEYS | fromjson)[$dest]') \
+                    || fail "The host keys could not be read."
+                  mask_key "$host_key_value"
+                  load_key "id.$(printf '%02d' "$host_key_index")" "$host_key_value"
                   ;;
                 1)
                   : # no entry: this host keeps the shared key, which the validate block has shown is set
@@ -1617,7 +1669,7 @@ jobs:
             done <<< "$HOSTS"
           fi
           # --- hostkeys-write end
-          ssh_args=(-T -i "$work/id" -o IdentitiesOnly=yes -o BatchMode=yes
+          ssh_args=(-T -i "$work/id.pub" -o IdentitiesOnly=yes -o BatchMode=yes
             -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$work/known_hosts"
             -o GlobalKnownHostsFile=/dev/null -o ConnectTimeout=30 -o ServerAliveInterval=30
             -o ForwardAgent=no -o ClearAllForwardings=yes)
@@ -1627,19 +1679,17 @@ jobs:
             # hop is a stanza of its own with its own key and strict options. The
             # alias holds an underscore, which no validated host name can, so no
             # target can select the stanza. User and host were validated as one
-            # line of the hosts form before they are written here. The trap is set
-            # again, with the jump files, before either file exists. This stanza is
+            # line of the hosts form before they are written here. This stanza is
             # a copy of the one in the ssh-check-hosts action; a test holds the two
             # equal.
-            trap 'rm -f "$work/id" "$work/known_hosts" "$work"/id.* "$work/host.err" "$work"/host.err.* "$work/keylines" "$work/jump_id" "$work/jump_config"' EXIT
+            load_key jump_id "$JUMP_KEY"
             (
               umask 077
-              printf '%s\n' "$JUMP_KEY" > "$work/jump_id"
               {
                 printf 'Host jump_hop\n'
                 printf '  HostName %s\n' "${JUMP_HOST#*@}"
                 printf '  User %s\n' "${JUMP_HOST%%@*}"
-                printf '  IdentityFile %s\n' "$work/jump_id"
+                printf '  IdentityFile %s\n' "$work/jump_id.pub"
                 printf '  IdentitiesOnly yes\n'
                 printf '  BatchMode yes\n'
                 printf '  StrictHostKeyChecking yes\n'
@@ -1653,17 +1703,16 @@ jobs:
             )
             ssh_args+=(-F "$work/jump_config" -o ProxyJump=jump_hop)
             # The second hop. A copy of the block in the ssh-check-hosts action
-            # (the key file is jump2_id there too); a test holds the two equal.
+            # (the public key file is jump2_id.pub there too); a test holds the two equal.
             if [ -n "$JUMP2_HOST" ]; then
-              trap 'rm -f "$work/id" "$work/known_hosts" "$work"/id.* "$work/host.err" "$work"/host.err.* "$work/keylines" "$work/jump_id" "$work/jump_config" "$work/jump2_id"' EXIT
+              load_key jump2_id "$JUMP2_KEY"
               (
                 umask 077
-                printf '%s\n' "$JUMP2_KEY" > "$work/jump2_id"
                 {
                   printf 'Host jump_hop2\n'
                   printf '  HostName %s\n' "${JUMP2_HOST#*@}"
                   printf '  User %s\n' "${JUMP2_HOST%%@*}"
-                  printf '  IdentityFile %s\n' "$work/jump2_id"
+                  printf '  IdentityFile %s\n' "$work/jump2_id.pub"
                   printf '  IdentitiesOnly yes\n'
                   printf '  BatchMode yes\n'
                   printf '  StrictHostKeyChecking yes\n'
@@ -1796,9 +1845,9 @@ jobs:
             fi
             # The key this host is called with: its own file when the host keys have an
             # entry for it, else the shared one. Both runs of a host use the same key.
-            local identity="$work/id"
-            if [ -e "$work/id.$(printf '%02d' "$num")" ]; then
-              identity="$work/id.$(printf '%02d' "$num")"
+            local identity="$work/id.pub"
+            if [ -e "$work/id.$(printf '%02d' "$num").pub" ]; then
+              identity="$work/id.$(printf '%02d' "$num").pub"
             fi
             if [ "$route" = push ]; then
               out=$(ssh_via "$chain" "${HOST_TIMEOUT_MINUTES}m" "$identity" -- "$dest" "apply $SHA $PUSH_PLAYBOOK" < <(push_input) 2> "$errfile") || rc=$?
@@ -2098,6 +2147,16 @@ jobs:
             fi
             printf 'Failed: host(s) %s. Each host after a failed one was still asked.\n' "$failed_hosts" >> "$GITHUB_STEP_SUMMARY"
             fail "$failed host(s) failed their apply: $failed_hosts. The other planned hosts were still applied; the run is red."
+          fi
+
+      - name: Stop the SSH agent
+        if: always()
+        run: |
+          set -euo pipefail
+          # The pid comes from GITHUB_ENV, written by the apply step. Only digits are acted on; an
+          # agent that never started leaves none.
+          if [[ "${SSH_AGENT_PID:-}" =~ ^[0-9]+$ ]]; then
+            ssh-agent -k > /dev/null 2>&1 || true
           fi
 
   # The check a caller requires. It runs even when a needed job failed or was

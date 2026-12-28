@@ -225,7 +225,7 @@ CASES: list[Case] = [
                 ACTION,
                 indented(
                     r"""
-                    trap 'rm -f "$plan_dir/id" "$plan_dir/known_hosts" "$plan_dir"/id.*' EXIT
+                    trap 'stop_agent; rm -f "$plan_dir/known_hosts" "$plan_dir"/*.pub "$plan_dir/jump_config"' EXIT
                     """,
                     8,
                 ),
@@ -241,7 +241,7 @@ CASES: list[Case] = [
                 ACTION,
                 indented(
                     r"""
-                    trap 'rm -f "$plan_dir/id" "$plan_dir/known_hosts" "$plan_dir"/id.*' EXIT
+                    trap 'stop_agent; rm -f "$plan_dir/known_hosts" "$plan_dir"/*.pub "$plan_dir/jump_config"' EXIT
                     """,
                     8,
                 ),
@@ -257,7 +257,7 @@ CASES: list[Case] = [
                 ),
                 indented(
                     r"""
-                    rm -f "$plan_dir/id" "$plan_dir/known_hosts"
+                    rm -f "$plan_dir/id.pub" "$plan_dir/known_hosts"
                     echo "Asked $i host(s); the answers are judged in the next step."
                     """,
                     8,
@@ -273,7 +273,7 @@ CASES: list[Case] = [
                 GATED_APPLY,
                 indented(
                     r"""
-                    trap 'rm -f "$work/id" "$work/known_hosts" "$work"/id.* "$work/host.err" "$work"/host.err.* "$work/keylines"' EXIT
+                    trap 'stop_agent; rm -f "$work/known_hosts" "$work"/*.pub "$work/jump_config" "$work/host.err" "$work"/host.err.* "$work/keylines"' EXIT
                     """,
                     10,
                 ),
@@ -289,7 +289,7 @@ CASES: list[Case] = [
                 GATED_APPLY,
                 indented(
                     r"""
-                    trap 'rm -f "$work/id" "$work/known_hosts" "$work"/id.* "$work/host.err" "$work"/host.err.* "$work/keylines"' EXIT
+                    trap 'stop_agent; rm -f "$work/known_hosts" "$work"/*.pub "$work/jump_config" "$work/host.err" "$work"/host.err.* "$work/keylines"' EXIT
                     """,
                     10,
                 ),
@@ -305,7 +305,7 @@ CASES: list[Case] = [
                 ),
                 indented(
                     r"""
-                    rm -f "$work/id" "$work/known_hosts"
+                    rm -f "$work/id.pub" "$work/known_hosts"
                     echo "Applied commit $SHA on $applied host(s)."
                     """,
                     10,

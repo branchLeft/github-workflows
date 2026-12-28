@@ -344,7 +344,7 @@ With `skip-failed-hosts: true`:
   unchanged, so a number means the same host as at plan time. When
   `skip-failed-hosts` is `false`, the list must be every host, so a plan that was not
   opted in can never produce a partial apply.
-- The apply step still counts every host of the list, so a host's key file (`id.NN`),
+- The apply step still counts every host of the list, so a host's public key file (`id.NN.pub`),
   its route and its number in the summary keep their meaning. A host that is not in
   the list is not asked at all (no SSH call), and the summary says `Host N: skipped,
   its plan failed.` The hosts that are listed get the unchanged apply and the second
@@ -700,15 +700,18 @@ text:
   shared key), a key shared by two hosts, a key equal to the shared key, and a key
   equal to a jump key. No message holds a key.
 - A host with no entry and no shared key fails with `A host has no key`, in the
-  validate block, so before any key file is written and before any host is asked or
+  validate block, so before any key is loaded and before any host is asked or
   applied: every host's key is judged up front, and the serial loop never reaches a
   host that cannot be called. With an entry for every host the shared key may be
   empty. With no map and no shared key the message is the one it always was. A key
   is compared with its CR characters and the whitespace at both ends removed, so
   CRLF line ends or a leading blank cannot hide a duplicate, the shared key or a
   jump key; the key is written in that form too.
-- A key is written to a private file `id.NN` (`NN` being the host's place in
-  `ssh_hosts`) and removed on every way out of the step, as the shared key is. Each
+- A key is loaded into the step's SSH agent, never written to disk, and its public
+  line is written to `id.NN.pub` (`NN` being the host's place in `ssh_hosts`), which
+  the call names with `-i` and `IdentitiesOnly`. The agent is stopped and the public
+  files removed on every way out of the step, as for the shared key. A key that is the
+  same as another (the shared key and a jump key may be the same) is loaded once. Each
   line of a key is masked in the log, and the report step withholds a diff that
   quotes one, as it does for the shared key. A key is read from the environment
   inside `jq`, so it is never on a command line.
@@ -1992,8 +1995,9 @@ jump host (OpenSSH `ProxyJump`). With both empty, the default, nothing changes: 
   yes` included, and adds `-F` and `-o ProxyJump=jump_hop`. The check key is never
   offered to the jump host and the jump key is never offered to a target. The
   jump host's host-key line goes in `known-hosts`, which already holds one line per
-  host, and both hops check it strictly. The key file and the config file are
-  created private (`umask 077`) and removed on every way out of the step. The jump
+  host, and both hops check it strictly. The keys are loaded into the step's SSH agent and never
+  written to disk; the public key files and the config file are created private
+  (`umask 077`), and the agent is stopped and the files removed on every way out of the step. The jump
   host name stays out of the job log, and a failed jump is the same `unreachable`
   outcome as any dropped connection, with no name in the summary.
 - **What the host operator provides on the jump host.** This action does not
@@ -2037,7 +2041,7 @@ own address, and a list with no host in it. A step that reached a listed host wi
 no second hop configured would fall back to one hop, so the check also refuses that
 case before the first connection.
 
-The second stanza is added to the same private config file with its own key file
+The second stanza is added to the same private config file with its own public key file
 and the same strict options as the first, so the options of the outer call reach
 neither hop and the check key is offered to neither gateway. Each key is offered to
 its own hop only, and the second hop's name is replaced in any host text that

@@ -200,35 +200,13 @@ CASES: list[Case] = [
         [SSH_JUMP_2("test_each_refusal_of_the_second_hop_names_what_is_wrong_and_echoes_no_value")],
     ),
     Case(
-        "second hop: the second key and the config are written with the runner umask",
-        [
-            Edit(
-                ACTION,
-                indented(
-                    r'''
-                    umask 077
-                    printf '%s\n' "$JUMP2_KEY"''',
-                    16,
-                ),
-                indented("printf '%s\\n' \"$JUMP2_KEY\"", 16),
-            ),
-        ],
+        "second hop: the second key is never loaded into the agent",
+        [Edit(ACTION, 'load_key jump2_id "$JUMP2_KEY"', ":")],
         [SSH_JUMP_2("test_the_second_key_and_the_config_are_private_while_ssh_runs_and_removed_after_every_way_out")],
     ),
     Case(
-        "second hop: the trap leaves the second key behind",
-        [
-            Edit(
-                ACTION,
-                indented(
-                    r"""
-                    trap 'rm -f "$plan_dir/id" "$plan_dir/known_hosts" "$plan_dir"/id.* "$plan_dir/jump_id" "$plan_dir/jump_config" "$plan_dir/jump2_id"' EXIT
-                    """,
-                    14,
-                ),
-                "",
-            ),
-        ],
+        "second hop: the trap does not stop the agent",
+        [Edit(ACTION, "trap 'stop_agent; rm -f", "trap 'rm -f")],
         [SSH_JUMP_2("test_the_second_key_and_the_config_are_private_while_ssh_runs_and_removed_after_every_way_out")],
     ),
     Case(
@@ -252,14 +230,14 @@ CASES: list[Case] = [
         [
             Edit(
                 ACTION,
-                '"$plan_dir/jump2_id"\n'
+                '"$plan_dir/jump2_id.pub"\n'
                 + indented(
                     r"""
                     printf '  IdentitiesOnly yes\n'
                     """,
                     18,
                 ),
-                '"$plan_dir/jump2_id"\n',
+                '"$plan_dir/jump2_id.pub"\n',
             ),
         ],
         [SSH_JUMP_2("test_the_second_hop_has_its_own_strict_options_and_its_own_key_file")],
@@ -269,8 +247,8 @@ CASES: list[Case] = [
         [
             Edit(
                 ACTION,
-                "printf '  IdentityFile %s\\n' \"$plan_dir/jump2_id\"",
-                "printf '  IdentityFile %s\\n' \"$plan_dir/jump_id\"",
+                "printf '  IdentityFile %s\\n' \"$plan_dir/jump2_id.pub\"",
+                "printf '  IdentityFile %s\\n' \"$plan_dir/jump_id.pub\"",
             ),
         ],
         [SSH_JUMP_2("test_the_second_hop_has_its_own_strict_options_and_its_own_key_file")],
@@ -458,35 +436,13 @@ CASES: list[Case] = [
         [APPLY_JUMP_2("test_each_refusal_of_the_second_hop_comes_before_any_file_or_host_and_echoes_no_value")],
     ),
     Case(
-        "second hop: the apply writes the second key with the runner umask",
-        [
-            Edit(
-                GATED_APPLY,
-                indented(
-                    r'''
-                    umask 077
-                    printf '%s\n' "$JUMP2_KEY"''',
-                    16,
-                ),
-                indented("printf '%s\\n' \"$JUMP2_KEY\"", 16),
-            ),
-        ],
+        "second hop: the apply never loads the second key into the agent",
+        [Edit(GATED_APPLY, 'load_key jump2_id "$JUMP2_KEY"', ":")],
         [APPLY_JUMP_2("test_the_keys_and_the_config_are_private_while_ssh_runs_and_removed_on_every_way_out")],
     ),
     Case(
-        "second hop: the apply trap leaves the second key behind",
-        [
-            Edit(
-                GATED_APPLY,
-                indented(
-                    r"""
-                    trap 'rm -f "$work/id" "$work/known_hosts" "$work"/id.* "$work/host.err" "$work"/host.err.* "$work/keylines" "$work/jump_id" "$work/jump_config" "$work/jump2_id"' EXIT
-                    """,
-                    14,
-                ),
-                "",
-            ),
-        ],
+        "second hop: the apply trap does not stop the agent",
+        [Edit(GATED_APPLY, "trap 'stop_agent; rm -f", "trap 'rm -f")],
         [APPLY_JUMP_2("test_the_keys_and_the_config_are_private_while_ssh_runs_and_removed_on_every_way_out")],
     ),
     Case(
@@ -494,14 +450,14 @@ CASES: list[Case] = [
         [
             Edit(
                 GATED_APPLY,
-                '"$work/jump2_id"\n'
+                '"$work/jump2_id.pub"\n'
                 + indented(
                     r"""
                     printf '  IdentitiesOnly yes\n'
                     """,
                     18,
                 ),
-                '"$work/jump2_id"\n',
+                '"$work/jump2_id.pub"\n',
             ),
         ],
         [APPLY_JUMP_2("test_the_config_file_is_the_first_stanza_then_one_stanza_for_the_second_hop")],
@@ -511,8 +467,8 @@ CASES: list[Case] = [
         [
             Edit(
                 GATED_APPLY,
-                "printf '  IdentityFile %s\\n' \"$work/jump2_id\"",
-                "printf '  IdentityFile %s\\n' \"$work/jump_id\"",
+                "printf '  IdentityFile %s\\n' \"$work/jump2_id.pub\"",
+                "printf '  IdentityFile %s\\n' \"$work/jump_id.pub\"",
             ),
         ],
         [APPLY_JUMP_2("test_each_key_is_offered_to_its_own_hop_only_and_none_reaches_an_argv")],

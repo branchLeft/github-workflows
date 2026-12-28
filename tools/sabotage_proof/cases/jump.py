@@ -41,8 +41,8 @@ CASES: list[Case] = [
         [
             Edit(
                 ACTION,
-                "printf '  IdentityFile %s\\n' \"$plan_dir/jump_id\"",
-                "printf '  IdentityFile %s\\n' \"$plan_dir/id\"",
+                "printf '  IdentityFile %s\\n' \"$plan_dir/jump_id.pub\"",
+                "printf '  IdentityFile %s\\n' \"$plan_dir/id.pub\"",
             ),
         ],
         [SSH_JUMP("test_the_check_key_is_never_offered_to_the_gateway_and_the_jump_key_never_to_a_target")],
@@ -118,33 +118,17 @@ CASES: list[Case] = [
         [SSH_JUMP("test_the_alias_of_the_hop_is_not_a_name_the_hosts_input_can_hold")],
     ),
     Case(
-        "trap leaves the jump key and config behind",
-        [
-            Edit(
-                ACTION,
-                indented(
-                    r"""
-                    trap 'rm -f "$plan_dir/id" "$plan_dir/known_hosts" "$plan_dir"/id.* "$plan_dir/jump_id" "$plan_dir/jump_config"' EXIT
-                    """,
-                    12,
-                ),
-                "",
-            ),
-        ],
+        "trap leaves the jump config behind",
+        [Edit(ACTION, ' "$plan_dir/jump_config"\' EXIT', "' EXIT")],
         [SSH_JUMP("test_the_key_and_the_config_are_private_while_ssh_runs_and_removed_after_every_way_out")],
     ),
     Case(
-        "jump key and config written with the runner umask",
+        "jump config written with the runner umask",
         [
             Edit(
                 ACTION,
-                indented(
-                    r'''
-                    umask 077
-                    printf '%s\n' "$JUMP_KEY"''',
-                    14,
-                ),
-                indented("printf '%s\\n' \"$JUMP_KEY\"", 14),
+                "umask 077\n" + indented("{\n  printf 'Host jump_hop\\n'", 14),
+                indented("{\n  printf 'Host jump_hop\\n'", 14),
             ),
         ],
         [SSH_JUMP("test_the_key_and_the_config_are_private_while_ssh_runs_and_removed_after_every_way_out")],
@@ -223,8 +207,8 @@ CASES: list[Case] = [
         [
             Edit(
                 GATED_APPLY,
-                "printf '  IdentityFile %s\\n' \"$work/jump_id\"",
-                "printf '  IdentityFile %s\\n' \"$work/id\"",
+                "printf '  IdentityFile %s\\n' \"$work/jump_id.pub\"",
+                "printf '  IdentityFile %s\\n' \"$work/id.pub\"",
             ),
         ],
         [
@@ -233,33 +217,17 @@ CASES: list[Case] = [
         ],
     ),
     Case(
-        "apply trap leaves the jump key and config behind",
-        [
-            Edit(
-                GATED_APPLY,
-                indented(
-                    r"""
-                    trap 'rm -f "$work/id" "$work/known_hosts" "$work"/id.* "$work/host.err" "$work"/host.err.* "$work/keylines" "$work/jump_id" "$work/jump_config"' EXIT
-                    """,
-                    12,
-                ),
-                "",
-            ),
-        ],
+        "apply trap leaves the jump config behind",
+        [Edit(GATED_APPLY, ' "$work"/*.pub "$work/jump_config"', ' "$work"/*.pub')],
         [APPLY_JUMP("test_the_keys_and_the_config_are_private_while_ssh_runs_and_removed_on_every_way_out")],
     ),
     Case(
-        "apply jump key and config written with the runner umask",
+        "apply jump config written with the runner umask",
         [
             Edit(
                 GATED_APPLY,
-                indented(
-                    r'''
-                    umask 077
-                    printf '%s\n' "$JUMP_KEY"''',
-                    14,
-                ),
-                indented("printf '%s\\n' \"$JUMP_KEY\"", 14),
+                "umask 077\n" + indented("{\n  printf 'Host jump_hop\\n'", 14),
+                indented("{\n  printf 'Host jump_hop\\n'", 14),
             ),
         ],
         [APPLY_JUMP("test_the_keys_and_the_config_are_private_while_ssh_runs_and_removed_on_every_way_out")],
