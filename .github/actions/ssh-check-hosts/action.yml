@@ -1253,7 +1253,7 @@ runs:
               printf '%s\n' '```'
             } >> "$details"
           fi
-          if [ "$show" = true ] && [ -s "$cleaned" ]; then
+          if [ "$show" = true ] && [ "$verdict" != clean ] && [ -s "$cleaned" ]; then
             fence=$(awk 'BEGIN { m = 2 } { s = $0; while (match(s, /`+/)) { if (RLENGTH > m) m = RLENGTH; s = substr(s, RSTART + RLENGTH) } } END { f = ""; for (k = 0; k <= m; k++) f = f "`"; print f }' "$cleaned")
             {
               printf '\n### %s\n\n' "$label"

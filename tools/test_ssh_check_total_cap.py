@@ -47,6 +47,10 @@ class TotalCapTests(unittest.TestCase):
             self.run,
         )
 
+    def test_clean_output_not_in_summary(self) -> None:
+        # Red if a clean host's output is written to the job summary again (Medium 1 of review).
+        self.assertIn('if [ "$show" = true ] && [ "$verdict" != clean ] && [ -s "$cleaned" ]; then', self.run)
+
     def test_only_shown_counted_part_is_added(self) -> None:
         self.assertIn('if [ "$show" = true ]; then\ntotal_bytes=$((total_bytes + total_part))', self.run)
 
