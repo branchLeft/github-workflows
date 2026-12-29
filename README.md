@@ -1314,7 +1314,7 @@ Each host asked then gets one line, clean or not, in the order of the list:
   running total of the diffs of the hosts that would change or failed, shown so far (a clean host's
   output is not counted, and only its look lines are written to the job summary), this host included when its diff is
   shown. This is not the size of the summary. They are compared with the 350000-byte per-host cap and
-  the 900000-byte total cap. `limit` names the cap this host's size trips: `none`, `per-host`, `total`
+  the 1000000-byte total cap. `limit` names the cap this host's size trips: `none`, `per-host`, `total`
   or `per-host,total`. A host over a cap is withheld as too large, and the numbers are the only thing
   printed about it.
 - `kind` is one of `ok` (the host is clean), `unreachable`, `no-answer`, `failed`,
