@@ -18,6 +18,18 @@ STATUS_CALL = re.compile(r"\b(?:always|failure|cancelled|success)\s*\(", re.IGNO
 # The only status functions an apply may carry, each as its own `&&` operand and only as a
 # pair beside its own plan's result (see status_findings).
 ALLOWED_STATUS_OPERANDS = ("!failure()", "!cancelled()")
+# The event operand a status-function apply may carry instead of `github.event_name == 'push'`,
+# and only when the caller lists this exact text in `required-operands`: a rollback started by
+# workflow_dispatch goes through the same plan and approval as a push. Nothing else is read.
+DISPATCH_OPERAND = "contains(fromJSON('[\"push\",\"workflow_dispatch\"]'), github.event_name)"
+
+
+def _without_whitespace(text: str) -> str:
+    """The text with every whitespace character removed. The one operand that may stand in for
+    the push operand is compared this way, so the JSON list may be spaced either way."""
+    return "".join(text.split())
+
+
 # A string literal the strict reading accepts: no quote, backslash, `&`, `|`, bracket or brace.
 LITERAL = r"'[A-Za-z0-9_./:@ -]*'"
 DEFAULT_SAVE_STEP = "Save the update plan for the no-change check"
@@ -248,7 +260,13 @@ def allowed_operand_shapes(plan: str) -> list[re.Pattern[str]]:
     return [re.compile(form) for form in forms]
 
 
-def status_findings(plan: str, apply: str, condition: str, plan_is_needed: bool) -> list[Finding]:
+def _is_asked_dispatch(operand: str, asked: tuple[str, ...]) -> bool:
+    """Whether the operand is the push-or-dispatch operand and the caller listed it."""
+    wanted = _without_whitespace(DISPATCH_OPERAND)
+    return _without_whitespace(operand) == wanted and any(_without_whitespace(a) == wanted for a in asked)
+
+
+def status_findings(plan: str, apply: str, condition: str, plan_is_needed: bool, asked: tuple[str, ...] = ()) -> list[Finding]:
     """A condition that names a status function is read strictly: split on `&&` and nothing
     else, and every operand must be one of allowed_operand_shapes. A status function lets a
     failed or skipped plan start the apply; the one safe use is `!failure() && !cancelled()`
@@ -261,7 +279,7 @@ def status_findings(plan: str, apply: str, condition: str, plan_is_needed: bool)
     findings = [
         Finding("GATE-IF-STATUS", apply, f"with a status function every operand must be an allowed shape; `{o[:70]}` is not")
         for o in operands
-        if not any(shape.fullmatch(o) for shape in shapes)
+        if not any(shape.fullmatch(o) for shape in shapes) and not _is_asked_dispatch(o, asked)
     ]
     for wanted in ALLOWED_STATUS_OPERANDS:
         if wanted not in operands:
@@ -274,7 +292,7 @@ def status_findings(plan: str, apply: str, condition: str, plan_is_needed: bool)
     return findings
 
 
-def check_if(plan: str, apply: str, job: list[str]) -> list[Finding]:
+def check_if(plan: str, apply: str, job: list[str], asked: tuple[str, ...] = ()) -> list[Finding]:
     raw = field(job, "if")
     if raw is None:
         return [Finding("GATE-IF-MISSING", apply, "the apply job has no `if:`, so it never skips on the verdict")]
@@ -283,7 +301,7 @@ def check_if(plan: str, apply: str, job: list[str]) -> list[Finding]:
     bare = _outside_quotes(condition)
     if "||" in bare:
         findings.append(Finding("GATE-IF-OR", apply, "an `||` lets one operand alone start the job"))
-    findings += status_findings(plan, apply, condition, plan in needs_of(job))
+    findings += status_findings(plan, apply, condition, plan in needs_of(job), asked)
     wanted = f"needs.{plan}.outputs.has_changes != 'false'"
     mentions = [o for o in and_operands(condition) if "has_changes" in o]
     if [" ".join(o.split()) for o in mentions] != [wanted]:
@@ -404,14 +422,16 @@ def _check_plan_job(name: str, steps: list[Step], plan_file: str, save_name: str
     return findings
 
 
-def check_pair(jobs: dict[str, list[str]], plan: str, apply: str, verdict: str, summary: str | None) -> list[Finding]:
+def check_pair(
+    jobs: dict[str, list[str]], plan: str, apply: str, verdict: str, summary: str | None, asked: tuple[str, ...] = ()
+) -> list[Finding]:
     missing = [Finding("GATE-NO-JOB", name, "no such job in the workflow") for name in (plan, apply) if name not in jobs]
     if missing:
         return missing
     findings = []
     if plan not in needs_of(jobs[apply]):
         findings.append(Finding("GATE-NEEDS", apply, f"the apply job does not need `{plan}`"))
-    findings += check_if(plan, apply, jobs[apply])
+    findings += check_if(plan, apply, jobs[apply], asked)
 
     published = f"${{{{ steps.{verdict}.outputs.has_changes }}}}"
     if outputs_of(jobs[plan]).get("has_changes") != published:
@@ -520,7 +540,7 @@ def main(argv: list[str]) -> int:
         pairs = parse_pairs(args.pairs)
         operands = parse_required_operands(args.required_operands)
         for plan, apply in pairs:
-            found += check_pair(jobs, plan, apply, args.verdict_step, args.summary_step or None)
+            found += check_pair(jobs, plan, apply, args.verdict_step, args.summary_step or None, tuple(operands))
         if operands:
             found += check_required_operands(jobs, [plan for plan, _ in pairs], [apply for _, apply in pairs], operands)
         plan_jobs = sorted({plan for plan, _ in pairs if plan in jobs})

@@ -8,7 +8,11 @@ from __future__ import annotations
 
 import contextlib
 import io
+import os
 import pathlib
+import re
+import shutil
+import subprocess
 import sys
 import tempfile
 import time
@@ -877,6 +881,124 @@ class StatusShapes(unittest.TestCase):
         wrapped = text.replace("    if: >-\n      ", "    if: ${{ ", 1).replace("!cancelled()\n    steps:", "!cancelled() }}\n    steps:", 1)
         self.assertIn("${{ ", wrapped)
         self.assertEqual(findings(wrapped), [])
+
+
+DISPATCH = "contains(fromJSON('[\"push\",\"workflow_dispatch\"]'), github.event_name)"
+
+
+def dispatch_status_codes(*operands: str, asked=(DISPATCH, MAIN), needs: str = "needs: [plan]") -> set[str]:
+    """The status-function apply with these operands, checked with the given required operands."""
+    text = apply_with(*operands, needs=needs)
+    return codes(gate.check_pair(gate.job_blocks(text), "plan", "apply", "noop", None, tuple(asked)))
+
+
+class DispatchOperand(unittest.TestCase):
+    """A status-function apply may name the push-or-dispatch operand in place of the push
+    operand, and only when the caller lists that exact text in required-operands. The
+    required ref and plan-result operands stay as they are."""
+
+    RESULT_AND_NEGATIONS = (PLAN_OK, HAS, NOT_FAILED, NOT_CANCELLED)
+    run_main = Command.run_main
+
+    def test_the_exact_operand_is_accepted_when_asked_for(self):
+        self.assertEqual(dispatch_status_codes(DISPATCH, MAIN, *self.RESULT_AND_NEGATIONS), set())
+
+    def test_the_exact_operand_is_refused_when_not_asked_for(self):
+        self.assertIn("GATE-IF-STATUS", dispatch_status_codes(DISPATCH, MAIN, *self.RESULT_AND_NEGATIONS, asked=()))
+
+    def test_the_list_may_be_spaced_after_each_comma_when_asked_for(self):
+        spaced = "contains(fromJSON('[\"push\", \"workflow_dispatch\"]'), github.event_name)"
+        self.assertEqual(dispatch_status_codes(spaced, MAIN, *self.RESULT_AND_NEGATIONS, asked=(spaced, MAIN)), set())
+        self.assertIn("GATE-IF-STATUS", dispatch_status_codes(spaced, MAIN, *self.RESULT_AND_NEGATIONS, asked=(MAIN,)))
+
+    def test_the_push_operand_is_still_accepted_whether_or_not_dispatch_is_asked_for(self):
+        self.assertEqual(dispatch_status_codes(PUSH, MAIN, *self.RESULT_AND_NEGATIONS, asked=()), set())
+        self.assertEqual(dispatch_status_codes(PUSH, MAIN, *self.RESULT_AND_NEGATIONS), set())
+
+    VARIANTS = (
+        ("pull_request added", "contains(fromJSON('[\"push\",\"workflow_dispatch\",\"pull_request\"]'), github.event_name)"),
+        ("schedule added", "contains(fromJSON('[\"push\",\"workflow_dispatch\",\"schedule\"]'), github.event_name)"),
+        ("merge_group added", "contains(fromJSON('[\"push\",\"workflow_dispatch\",\"merge_group\"]'), github.event_name)"),
+        ("only workflow_dispatch", "contains(fromJSON('[\"workflow_dispatch\"]'), github.event_name)"),
+        ("order reversed", "contains(fromJSON('[\"workflow_dispatch\",\"push\"]'), github.event_name)"),
+        ("double quotes around the list", 'contains(fromJSON("[\\"push\\",\\"workflow_dispatch\\"]"), github.event_name)'),
+        ("another context than github.event_name", "contains(fromJSON('[\"push\",\"workflow_dispatch\"]'), github.ref)"),
+        ("another function", "startsWith(fromJSON('[\"push\",\"workflow_dispatch\"]'), github.event_name)"),
+        ("negated", "!contains(fromJSON('[\"push\",\"workflow_dispatch\"]'), github.event_name)"),
+        ("with an or", DISPATCH + " || true"),
+        ("with an or in front", "true || " + DISPATCH),
+    )
+
+    def test_each_refused_variant_is_named_when_dispatch_is_asked_for(self):
+        for what, operand in self.VARIANTS:
+            with self.subTest(what=what):
+                found = dispatch_status_codes(operand, MAIN, *self.RESULT_AND_NEGATIONS)
+                self.assertIn("GATE-IF-STATUS", found, found)
+
+    def test_a_variant_with_an_or_is_also_named_as_an_or(self):
+        self.assertIn("GATE-IF-OR", dispatch_status_codes(DISPATCH + " || true", MAIN, *self.RESULT_AND_NEGATIONS))
+        self.assertIn("GATE-IF-OR", dispatch_status_codes("true || " + DISPATCH, MAIN, *self.RESULT_AND_NEGATIONS))
+
+    def test_a_missing_ref_is_still_named_with_the_new_form(self):
+        text = apply_with(DISPATCH, *self.RESULT_AND_NEGATIONS)
+        required = required_findings(text, operands=(DISPATCH, MAIN), plan_jobs=(), apply_jobs=("apply",))
+        self.assertEqual([(item.code, item.job) for item in required], [("GATE-REQUIRED-OPERAND", "apply")], required)
+        self.assertIn(f"`{MAIN}`", required[0].message)
+
+    def test_a_missing_plan_result_is_still_named_with_the_new_form(self):
+        self.assertIn("GATE-IF-STATUS", dispatch_status_codes(DISPATCH, MAIN, HAS, NOT_FAILED, NOT_CANCELLED))
+
+    def test_the_command_passes_a_caller_that_names_the_new_operand_on_both_jobs(self):
+        text = read("gate-pass-operands.yml").replace(PUSH, DISPATCH)
+        status, out = self.run_main(
+            text, "--pairs", "plan:apply", "--summary-step", SUMMARY, "--required-operands", DISPATCH + "\n" + MAIN
+        )
+        self.assertEqual(status, 0, out)
+
+    def test_the_command_refuses_the_new_operand_when_the_input_does_not_name_it(self):
+        text = read("gate-pass-operands.yml").replace(PUSH, DISPATCH)
+        status, out = self.run_main(text, "--pairs", "plan:apply", "--required-operands", MAIN)
+        self.assertEqual(status, 0, out)
+        status, out = self.run_main(text, "--pairs", "plan:apply", "--required-operands", PUSH + "\n" + MAIN)
+        self.assertEqual(status, 1, out)
+        self.assertIn("GATE-REQUIRED-OPERAND", out)
+
+
+SABOTAGED = "CHECK_APPLY_GATE_SABOTAGED"
+
+
+@unittest.skipIf(os.environ.get(SABOTAGED), "running inside a sabotaged copy")
+class DispatchSabotage(unittest.TestCase):
+    """Each half of the push-or-dispatch rule is broken in a copy of this action; the
+    DispatchOperand tests must go red by assertion, naming the half that was broken."""
+
+    def red_when(self, control: str, broken: str) -> set[str]:
+        with tempfile.TemporaryDirectory(prefix="check-apply-gate-sabotage-") as tmp:
+            actions = pathlib.Path(tmp, ".github", "actions")
+            for each in (HERE.name, "_testing"):
+                shutil.copytree(HERE.parent / each, actions / each, ignore=shutil.ignore_patterns("__pycache__"))
+            script = actions / HERE.name / "check-apply-gate.py"
+            text = script.read_text(encoding="utf-8")
+            self.assertEqual(text.count(control), 1, "the control moved: update the sabotage")
+            script.write_text(text.replace(control, broken), encoding="utf-8")
+            red = subprocess.run(
+                [sys.executable, str(actions / HERE.name / pathlib.Path(__file__).name), "-v", "DispatchOperand"],
+                capture_output=True,
+                text=True,
+                env={**os.environ, SABOTAGED: "1"},
+                check=False,
+            )
+        self.assertNotEqual(red.returncode, 0, red.stderr)
+        self.assertNotIn("ERROR:", red.stderr)
+        return set(re.findall(r"^FAIL: (\w+) ", red.stderr, re.MULTILINE))
+
+    def test_dropping_the_asked_for_half_goes_red(self):
+        failed = self.red_when(" and any(_without_whitespace(a) == wanted for a in asked)", "")
+        self.assertIn("test_the_exact_operand_is_refused_when_not_asked_for", failed)
+
+    def test_dropping_the_exact_text_half_goes_red(self):
+        failed = self.red_when("_without_whitespace(operand) == wanted and any(", "any(")
+        self.assertIn("test_each_refused_variant_is_named_when_dispatch_is_asked_for", failed)
 
 
 if __name__ == "__main__":
