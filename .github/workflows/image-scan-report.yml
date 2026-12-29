@@ -7,7 +7,9 @@ name: Image scan report (manual)
 # list changes and on demand. Counts are in each job's log as a `counts` line and a notice
 # annotation, and in its job summary.
 #
-# Pulls are anonymous and the job holds no package permission: the images listed are public.
+# The report job logs in with the run's own token, which expires with the run, so the
+# private images in the list (portal-apps) can be counted. Only that job holds
+# packages: read; the workflow-level block stays contents: read.
 
 on:
   workflow_dispatch:
@@ -56,6 +58,9 @@ jobs:
     runs-on: ubuntu-latest
     # No runs observed yet: a generous bound until the first twenty are in.
     timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: read
     strategy:
       fail-fast: false
       matrix:
@@ -65,6 +70,15 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+
+      # The run's own token, expiring with the run. A private image's pull is refused
+      # without this login; the public images pull the same either way.
+      - name: Log in to GHCR
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Count the findings of the image, report only
         uses: ./.github/actions/image-scan
