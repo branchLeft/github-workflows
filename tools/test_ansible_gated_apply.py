@@ -8229,7 +8229,7 @@ class ReportLogTests(unittest.TestCase):
         self.assertLess(len(result.summary.encode("latin-1")), 1000)
 
     def test_a_cumulative_plan_of_914000_bytes_under_the_1000000_total_cap_is_shown_whole(self) -> None:
-        # The release plan of workspace#4823 was 914011 bytes in all, over the old 900000 total cap. Every diff is
+        # A release plan of 914011 bytes in all, over the old 900000 total cap. Every diff is
         # under the 350000 per-host cap and the running total stays under 1000000, so all four are shown and none is withheld.
         first = (11, summary_line("would-change", 11, "check", "@SHA@", 1), ("+" + "a" * 98 + "\n") * 3000)
         second = (11, summary_line("would-change", 11, "check", "@SHA@", 1), ("+" + "a" * 98 + "\n") * 3000)

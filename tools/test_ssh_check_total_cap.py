@@ -1,4 +1,4 @@
-"""Tests of the total cap in .github/actions/ssh-check-hosts/action.yml (workspace#5151 option a).
+"""Tests of the total cap in .github/actions/ssh-check-hosts/action.yml.
 
 The accounting is inline bash in the action's plan step, so these tests read that step's run block
 and pin the lines that decide what counts toward total_cap. Each rule has a sabotage in the PR:
