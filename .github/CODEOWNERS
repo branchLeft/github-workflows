@@ -8,8 +8,9 @@
 #     checks, files that switch a check off or lower it, trust roots, and the
 #     instructions agents are given.
 #   - The owner's own prose: the README and the licence.
-#   - Not the owner's: the tests and fixtures of a gate, engineering docs, release
-#     fragments, lockfiles, version pins, and lint, format and type settings.
+#   - Not the owner's: the tests and fixtures of a gate, the self-test workflows
+#     that only run them, engineering docs, release fragments, the changelog,
+#     lockfiles, version pins, and lint, format and type settings.
 # There is deliberately no catch-all line.
 #
 # GitHub applies the LAST matching line, and a line with no owner removes the
@@ -45,13 +46,29 @@
 # workflows other repos call to judge a merge, an image, an apply or a publish
 # (docs lint, opv lint, image scan, the nightly live-image rescan, the gated apply
 # and step, the drift check), this repo's release workflows,
-# and the self-tests. Only the prose files beside them are released.
+# and the self-tests that run a gate or hold a secret.
 /.github/workflows/                            @branchLeft/branchleft-admin
 /.github/workflows/*.md
-
-# Only a release pull request changes the changelog (a change pull request adds a
-# release fragment instead), so owning it makes a release an owner merge.
-/CHANGELOG.md                                  @branchLeft/branchleft-admin
+# Released, one line per file: ordinary workflows that only test the gates (owner
+# ruling, 27 Dec 2026). None names a secret or an environment or writes. Not
+# released, because each runs a gate over this repo or proves who must review:
+# codeowners-self, docs-lint-self, kics-self, ledger-self, lint-self, opv-lint-self
+# release-gate-self, and the two self-tests whose steps name an `environment:`
+# input (assert-environment-gated-self and ssh-check-hosts-self). A workflow not
+# listed here stays owned from the day it is added.
+/.github/workflows/ansible-gated-step-self.yml
+/.github/workflows/assert-no-hetzner-deletes-self.yml
+/.github/workflows/attest-and-verify-image-ci.yml
+/.github/workflows/check-apply-gate-self.yml
+/.github/workflows/check-verify-job-hardened-self.yml
+/.github/workflows/deploy-order-self.yml
+/.github/workflows/image-scan-report.yml
+/.github/workflows/image-scan-self.yml
+/.github/workflows/package-attestations-self.yml
+/.github/workflows/plan-has-changes-self.yml
+/.github/workflows/spend-gate-self.yml
+/.github/workflows/ssh-jump-self.yml
+/.github/workflows/verify-tag-signer-self.yml
 
 # Composite actions: every one judges something a caller's merge, apply or publish
 # depends on (spend gate, delete guard, gated-apply checks, image scan, attestation
