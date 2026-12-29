@@ -1,5 +1,17 @@
 # Changelog
 
+## v2.9.0
+
+### Minor
+
+- check-apply-gate: an apply with a status function may name `contains(fromJSON('["push","workflow_dispatch"]'), github.event_name)` in place of the push operand, when `required-operands` lists that exact text.
+- deploy-order takes two optional inputs, `commit` and `allow-older-commit` (default `false`), so a deliberate rollback to an earlier commit on the branch can be deployed; a newer begun deploy still refuses it.
+
+### Patch
+
+- ssh-check-hosts: the cumulative diff cap is raised from 900000 to 1000000 bytes, so a release plan of up to that total is shown for approval. The job summary limit of 1000000 bytes still applies to the whole summary.
+- The plan's 900000-byte total cap counts only hosts that would change or failed. A clean host's output no longer uses up the total, so a changing host is not withheld for other hosts' unchanged output. Of a clean host's output only its look lines are written to the job summary.
+
 ## v2.8.0
 
 ### Minor
