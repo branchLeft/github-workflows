@@ -136,6 +136,7 @@ class FakeGitHub:
 def main_env(**extra: str) -> dict[str, str]:
     base = {
         "GITHUB_REPOSITORY": REPO,
+        "GITHUB_REF": "refs/heads/main",
         "GITHUB_RUN_ID": str(RUN_ID),
         "GITHUB_SHA": OURS,
         "GITHUB_WORKFLOW_REF": f"{REPO}/.github/workflows/{WORKFLOW}@refs/heads/main",
@@ -430,6 +431,25 @@ class RollbackTests(_Base):
                 self.assertEqual(code, 1)
                 self.assertIn("allow-older-commit does not change that", out)
 
+    def test_a_named_commit_from_another_branch_refuses_even_with_the_flag(self) -> None:
+        for ref in ("refs/heads/feature", "refs/tags/main", "refs/heads/main2", ""):
+            for commit in (OLD, OURS):
+                with self.subTest(ref=ref, commit=commit):
+                    fake = self.with_no_newer_runs()
+                    fake.older[OLD] = "ahead"
+                    code, out = run_main(
+                        fake,
+                        GITHUB_REF=ref,
+                        DEPLOY_ORDER_COMMIT=commit,
+                        DEPLOY_ORDER_ALLOW_OLDER_COMMIT="true",
+                    )
+                    self.assertEqual(code, 1)
+                    self.assertIn("only from a run on main", out)
+
+    def test_another_branch_with_no_commit_named_behaves_as_today(self) -> None:
+        code, out = run_main(self.with_no_newer_runs(), GITHUB_REF="refs/heads/feature")
+        self.assertEqual(code, 0, out)
+
     def test_an_unreadable_comparison_refuses_even_with_the_flag(self) -> None:
         fake = self.with_no_newer_runs()
         fake.older[OLD] = "ahead"
@@ -538,6 +558,14 @@ class SabotageTests(unittest.TestCase):
         red, failed = self._red_when('    if status != "ahead":\n', "    if False:\n")
         self.assertNotEqual(red.returncode, 0, red.stderr)
         self.assertIn("test_a_commit_not_on_the_branch_refuses_even_with_the_flag", failed)
+
+    @unittest.skipIf(os.environ.get(SCRIPT_ENV), "running inside a sabotaged copy")
+    def test_the_branch_rule_broken_lets_another_branch_through_and_goes_red(self) -> None:
+        red, failed = self._red_when(
+            '    if config.ref != f"refs/heads/{branch}":\n', "    if False:\n"
+        )
+        self.assertNotEqual(red.returncode, 0, red.stderr)
+        self.assertIn("test_a_named_commit_from_another_branch_refuses_even_with_the_flag", failed)
 
 
 if __name__ == "__main__":

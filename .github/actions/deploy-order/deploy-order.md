@@ -70,6 +70,8 @@ There are two ways to deploy an earlier commit on purpose. Neither skips the rul
    - `commit` empty means `GITHUB_SHA`, and the action behaves exactly as above.
    - When `commit` is given it must be a full 40-character lowercase sha, checked before
      it is used in any request; anything else refuses.
+   - When `commit` is given the run must be on the default branch. A dispatch from any
+     other branch or tag refuses, even with the flag.
    - When it differs from `GITHUB_SHA`, the action compares `<commit>...<GITHUB_SHA>`. Only
      `ahead` goes on: the commit is an earlier commit already on this branch. Any other
      answer, or an unreadable one, refuses, even with the flag. A commit that is not on
@@ -82,6 +84,11 @@ There are two ways to deploy an earlier commit on purpose. Neither skips the rul
 Rule 1 still applies to both ways. The newer-run check runs first, on `GITHUB_SHA`, and
 the flag never skips it. So a rollback that waited for a runner, or is re-run later, is
 refused once a newer commit's deploy has begun.
+
+A rollback does not last by itself. The rule orders runs by their own commit, so a deploy
+of main's head that is still waiting, or is re-run later, puts the rolled-back change
+back. Before a rollback, reject or cancel any waiting deploy; after it, do not re-run one,
+and revert the change on main before the next merge deploys it again.
 
 ## Failure and retries
 

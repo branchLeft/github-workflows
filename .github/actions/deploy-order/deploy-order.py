@@ -48,6 +48,7 @@ class Config:
     workflows: tuple[str, ...]
     commit: str | None = None
     allow_older: bool = False
+    ref: str = ""
 
 
 @dataclass(frozen=True)
@@ -61,6 +62,7 @@ class Run:
 class Outcome:
     read: int
     newer: tuple[Run, ...]
+    branch: str
 
 
 def config_from_env(env: Mapping[str, str]) -> Config:
@@ -96,6 +98,7 @@ def config_from_env(env: Mapping[str, str]) -> Config:
         workflows=workflows,
         commit=commit,
         allow_older=allow_older,
+        ref=env.get("GITHUB_REF", ""),
     )
 
 
@@ -282,13 +285,15 @@ def check(config: Config, api: Api, sleep: Sleep = time.sleep) -> Outcome:
         ahead = status == "ahead"
         if ahead:
             newer.append(run)
-    return Outcome(read=len(runs), newer=tuple(newer))
+    return Outcome(read=len(runs), newer=tuple(newer), branch=branch)
 
 
-def check_older(config: Config, api: Api, sleep: Sleep = time.sleep) -> str | None:
+def check_older(config: Config, branch: str, api: Api, sleep: Sleep = time.sleep) -> str | None:
     """Rule 3: a named commit other than this run's own must be an earlier commit on this branch.
 
-    It is deployed only when allow-older-commit is true. Runs after the newer-run check
+    A named commit is accepted only from a run on the default branch, so "on this branch"
+    always means the branch that is deployed. An older one is deployed only when
+    allow-older-commit is true. Runs after the newer-run check
     (rule 1), which it never replaces.
 
     Returns:
@@ -296,9 +301,18 @@ def check_older(config: Config, api: Api, sleep: Sleep = time.sleep) -> str | No
         input is empty or names this run's own commit.
 
     Raises:
-        RefusalError: the comparison cannot be read, is not `ahead`, or the flag is not set.
+        RefusalError: the run is on another branch, the comparison cannot be read or is not
+            `ahead`, or the flag is not set.
     """
-    if config.commit is None or config.commit == config.sha:
+    if config.commit is None:
+        return None
+    if config.ref != f"refs/heads/{branch}":
+        msg = (
+            f"the commit input is accepted only from a run on {branch}, and this run is on "
+            f"{config.ref or 'an unknown ref'}; allow-older-commit does not change that"
+        )
+        raise RefusalError(msg)
+    if config.commit == config.sha:
         return None
     compare = _read(
         api, f"repos/{config.repo}/compare/{config.commit}...{config.sha}", sleep, _object
@@ -374,7 +388,7 @@ def main(env: Mapping[str, str], api: Api | None = None, sleep: Sleep = time.sle
         config = config_from_env(env)
         client = api if api is not None else _api(env)
         outcome = check(config, client, sleep)
-        note = None if outcome.newer else check_older(config, client, sleep)
+        note = None if outcome.newer else check_older(config, outcome.branch, client, sleep)
     except RefusalError as refusal:
         print(f"::error::deploy-order refuses: {refusal}. Nothing was deployed by this job.")
         return 1
