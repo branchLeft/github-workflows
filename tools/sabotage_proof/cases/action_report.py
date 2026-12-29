@@ -34,8 +34,8 @@ CASES: list[Case] = [
         [
             Edit(
                 ACTION,
-                '          if [ "$show" = true ]; then\n            total_bytes=$((total_bytes + size))\n          fi\n',
-                '          total_bytes=$((total_bytes + size))\n',
+                '          if [ "$show" = true ]; then\n            total_bytes=$((total_bytes + total_part))\n          fi\n',
+                '          total_bytes=$((total_bytes + total_part))\n',
             ),
         ],
         [REPORT_LOG("test_a_withheld_diff_does_not_count_toward_the_total_that_caps_the_later_hosts")],
@@ -320,7 +320,7 @@ CASES: list[Case] = [
     ),
     Case(
         "every line of a shown diff reaches the log, not only the look lines",
-        [Edit(ACTION, 'grep -E "$look_re" | sed "s/^/$label: /"', 'cat | sed "s/^/$label: /"')],
+        [Edit(ACTION, 'grep -E "$look_re" | sed "s/^/$label: /" >> "$looklog"', 'cat | sed "s/^/$label: /" >> "$looklog"')],
         [REPORT_LOG("test_the_look_lines_of_a_shown_diff_reach_the_log_in_a_group_and_a_withheld_diff_adds_none")],
     ),
     Case(

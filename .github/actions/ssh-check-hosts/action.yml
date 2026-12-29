@@ -1118,13 +1118,20 @@ runs:
                   }' > "$cleaned"
           fi
           size=$(wc -c < "$cleaned" | tr -d ' ')
+          # Only a host with changes or a failure counts toward the total cap (#5151 option a). A
+          # clean host's output does not take up the total; the per-host cap still applies to every
+          # host, and the total still applies to what is shown.
+          total_part=0
+          if [ "$verdict" != clean ]; then
+            total_part=$size
+          fi
           # Which cap this host's size trips, for the log line only. The withholding below
           # reads the same two caps and is unchanged.
           tripped=none
           if [ "$size" -gt "$per_host_cap" ]; then
             tripped=per-host
           fi
-          if [ $((total_bytes + size)) -gt "$total_cap" ]; then
+          if [ $((total_bytes + total_part)) -gt "$total_cap" ]; then
             if [ "$tripped" = none ]; then
               tripped=total
             else
@@ -1153,7 +1160,7 @@ runs:
             verdict="failed"
             kind="withheld"
             note="the diff matched a secret pattern ($hits) and is withheld"
-          elif [ "$size" -gt "$per_host_cap" ] || [ $((total_bytes + size)) -gt "$total_cap" ]; then
+          elif [ "$size" -gt "$per_host_cap" ] || [ $((total_bytes + total_part)) -gt "$total_cap" ]; then
             show=false
             verdict="failed"
             kind="withheld"
@@ -1161,7 +1168,7 @@ runs:
           fi
           # Only a diff that is shown counts toward the total: a withheld diff is not in the summary.
           if [ "$show" = true ]; then
-            total_bytes=$((total_bytes + size))
+            total_bytes=$((total_bytes + total_part))
           fi
 
           case "$verdict" in
@@ -1251,7 +1258,13 @@ runs:
             {
               printf '\n### %s\n\n' "$label"
               printf '%stext\n' "$fence"
-              cat "$cleaned"
+              # A clean host's output is not written to the summary: only its look lines are (the
+              # look lines are the ones the log shows, bounded by look_re).
+              if [ "$verdict" = clean ]; then
+                tr -d '\r' < "$cleaned" | grep -E "$look_re" | sed "s/^/$label: /" || true
+              else
+                cat "$cleaned"
+              fi
               printf '%s\n' "$fence"
             } >> "$details"
             # A failed host's shown output (the scan found no hit and it is within the caps)
