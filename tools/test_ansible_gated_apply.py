@@ -8228,11 +8228,30 @@ class ReportLogTests(unittest.TestCase):
         self.assertNotIn("`" * 1000, result.summary)
         self.assertLess(len(result.summary.encode("latin-1")), 1000)
 
-    def test_a_diff_under_the_per_host_cap_that_takes_the_total_past_900000_is_withheld_with_limit_total(self) -> None:
-        # Each diff is 250000 bytes, under the 350000 per-host cap. Three are shown (750000 in all); the fourth would
-        # take the running total to 1000000, so it is withheld and its line names the total cap alone.
-        body =("+" + "a" * 98 + "\n") * 2500
-        self.assertEqual(len(body), 250000)
+    def test_a_cumulative_plan_of_914000_bytes_under_the_1000000_total_cap_is_shown_whole(self) -> None:
+        # A release plan of 914011 bytes in all, over the old 900000 total cap. Every diff is
+        # under the 350000 per-host cap and the running total stays under 1000000, so all four are shown and none is withheld.
+        first = (11, summary_line("would-change", 11, "check", "@SHA@", 1), ("+" + "a" * 98 + "\n") * 3000)
+        second = (11, summary_line("would-change", 11, "check", "@SHA@", 1), ("+" + "a" * 98 + "\n") * 3000)
+        third = (11, summary_line("would-change", 11, "check", "@SHA@", 1), ("+" + "a" * 98 + "\n") * 2000)
+        fourth = (11, summary_line("would-change", 11, "check", "@SHA@", 1), ("+" + "a" * 98 + "\n") * 1140)
+        _, result = self.report(drift_answers(alpha=DRIFT_CLEAN, bravo=first, charlie=second, delta=third, echo=fourth))
+        self.assertNotIn("too large", result.log)
+        self.assertEqual(
+            self.every_host_line(result)[1:],
+            [
+                f"::notice::host 2: kind=drift; note=-; scan-hits=none; diff-bytes=300000; running-total=300000; limit=none; playbook={self.PLAYBOOK}",
+                f"::notice::host 3: kind=drift; note=-; scan-hits=none; diff-bytes=300000; running-total=600000; limit=none; playbook={self.PLAYBOOK}",
+                f"::notice::host 4: kind=drift; note=-; scan-hits=none; diff-bytes=200000; running-total=800000; limit=none; playbook={self.PLAYBOOK}",
+                f"::notice::host 5: kind=drift; note=-; scan-hits=none; diff-bytes=114000; running-total=914000; limit=none; playbook={self.PLAYBOOK}",
+            ],
+        )
+
+    def test_a_diff_under_the_per_host_cap_that_takes_the_total_past_1000000_is_withheld_with_limit_total(self) -> None:
+        # Each diff is 260000 bytes, under the 350000 per-host cap. Three are shown (780000 in all); the fourth would
+        # take the running total to 1040000, so it is withheld and its line names the total cap alone.
+        body =("+" + "a" * 98 + "\n") * 2600
+        self.assertEqual(len(body), 260000)
         answers = drift_answers(
             alpha=DRIFT_CLEAN,
             bravo=(11, summary_line("would-change", 11, "check", "@SHA@", 1), body),
@@ -8245,19 +8264,19 @@ class ReportLogTests(unittest.TestCase):
         self.assertEqual(
             self.every_host_line(result)[1:],
             [
-                f"::notice::host 2: kind=drift; note=-; scan-hits=none; diff-bytes=250000; running-total=250000; limit=none; playbook={self.PLAYBOOK}",
-                f"::notice::host 3: kind=drift; note=-; scan-hits=none; diff-bytes=250000; running-total=500000; limit=none; playbook={self.PLAYBOOK}",
-                f"::notice::host 4: kind=drift; note=-; scan-hits=none; diff-bytes=250000; running-total=750000; limit=none; playbook={self.PLAYBOOK}",
+                f"::notice::host 2: kind=drift; note=-; scan-hits=none; diff-bytes=260000; running-total=260000; limit=none; playbook={self.PLAYBOOK}",
+                f"::notice::host 3: kind=drift; note=-; scan-hits=none; diff-bytes=260000; running-total=520000; limit=none; playbook={self.PLAYBOOK}",
+                f"::notice::host 4: kind=drift; note=-; scan-hits=none; diff-bytes=260000; running-total=780000; limit=none; playbook={self.PLAYBOOK}",
                 "::error::host 5: kind=withheld; note=the diff is too large to show whole, so it cannot be approved from here; "
-                f"scan-hits=none; diff-bytes=250000; running-total=750000; limit=total; playbook={self.PLAYBOOK}",
+                f"scan-hits=none; diff-bytes=260000; running-total=780000; limit=total; playbook={self.PLAYBOOK}",
             ],
         )
 
-    def test_a_diff_over_the_per_host_cap_that_also_takes_the_total_past_900000_is_withheld_with_limit_per_host_total(self) -> None:
-        # The first diff is 250000 bytes and is shown. The second is 700000 bytes: over the 350000 per-host cap, and
-        # over the total cap with the first (950000). Both caps are named, and its bytes do not count toward the total.
+    def test_a_diff_over_the_per_host_cap_that_also_takes_the_total_past_1000000_is_withheld_with_limit_per_host_total(self) -> None:
+        # The first diff is 250000 bytes and is shown. The second is 800000 bytes: over the 350000 per-host cap, and
+        # over the total cap with the first (1050000). Both caps are named, and its bytes do not count toward the total.
         small = (11, summary_line("would-change", 11, "check", "@SHA@", 1), ("+" + "a" * 98 + "\n") * 2500)
-        big = (11, summary_line("would-change", 11, "check", "@SHA@", 1), ("+" + "a" * 98 + "\n") * 7000)
+        big = (11, summary_line("would-change", 11, "check", "@SHA@", 1), ("+" + "a" * 98 + "\n") * 8000)
         _, result = self.report(drift_answers(alpha=DRIFT_CLEAN, bravo=small, charlie=big))
         self.assertNotEqual(result.code, 0, result.log)
         self.assertEqual(
@@ -8265,14 +8284,14 @@ class ReportLogTests(unittest.TestCase):
             [
                 f"::notice::host 2: kind=drift; note=-; scan-hits=none; diff-bytes=250000; running-total=250000; limit=none; playbook={self.PLAYBOOK}",
                 "::error::host 3: kind=withheld; note=the diff is too large to show whole, so it cannot be approved from here; "
-                f"scan-hits=none; diff-bytes=700000; running-total=250000; limit=per-host,total; playbook={self.PLAYBOOK}",
+                f"scan-hits=none; diff-bytes=800000; running-total=250000; limit=per-host,total; playbook={self.PLAYBOOK}",
             ],
         )
 
     def test_a_withheld_diff_does_not_count_toward_the_total_that_caps_the_later_hosts(self) -> None:
         # The first host's diff matches a secret pattern and is withheld, so none of it is shown. Its bytes must not
-        # count toward the 900000-byte total, or the small diff of the second host is withheld as too large.
-        withheld = "+api_token = 01234567" "89abcdef\n" + "+line of changed text\n" * 43000
+        # count toward the 1000000-byte total, or the small diff of the second host is withheld as too large.
+        withheld = "+api_token = 01234567" "89abcdef\n" + "+line of changed text\n" * 48000
         small = "+small change\n"
         answers = drift_answers(
             alpha=(11, summary_line("would-change", 11, "check", "@SHA@", 1), withheld),

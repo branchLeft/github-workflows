@@ -274,7 +274,7 @@
           },
           "id": "report",
           "name": "Judge the answers, scan the diff and write the result",
-          "run-sha256": "e18e85e13bcc32b3edab21435c737b52c95552e7bfbce47ee306d33a7b6b9b07",
+          "run-sha256": "c00139cd2108bf9819618daa52e098db7e51bffe3d5798160b11b1e2aa661ee1",
           "shell": "bash"
         },
         {
