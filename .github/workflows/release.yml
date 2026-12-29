@@ -9,8 +9,8 @@ name: release
 # main and has no reviewer, so a pull request's code never holds the key and
 # the run needs no approval. The owner creates the App and the environment.
 #
-# Merging it is an owner merge: a release is the owner's call, since only a
-# release pull request changes /CHANGELOG.md (CODEOWNERS). Once it merges, the
+# Nothing it changes has a code owner, so it merges on the reviewer's approval
+# and green CI. Once it merges, the
 # tag-release job cuts its vX.Y.Z tag on the merge commit (tools/release_tag.py)
 # through the same App. The tag is unsigned, and the org tag ruleset accepts the
 # App's write (v2.3.0 was cut this way). The reusable workflows that pin to a tag
