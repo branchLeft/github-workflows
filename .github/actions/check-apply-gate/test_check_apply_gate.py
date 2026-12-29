@@ -8,7 +8,11 @@ from __future__ import annotations
 
 import contextlib
 import io
+import os
 import pathlib
+import re
+import shutil
+import subprocess
 import sys
 import tempfile
 import time
@@ -958,6 +962,43 @@ class DispatchOperand(unittest.TestCase):
         status, out = self.run_main(text, "--pairs", "plan:apply", "--required-operands", PUSH + "\n" + MAIN)
         self.assertEqual(status, 1, out)
         self.assertIn("GATE-REQUIRED-OPERAND", out)
+
+
+SABOTAGED = "CHECK_APPLY_GATE_SABOTAGED"
+
+
+@unittest.skipIf(os.environ.get(SABOTAGED), "running inside a sabotaged copy")
+class DispatchSabotage(unittest.TestCase):
+    """Each half of the push-or-dispatch rule is broken in a copy of this action; the
+    DispatchOperand tests must go red by assertion, naming the half that was broken."""
+
+    def red_when(self, control: str, broken: str) -> set[str]:
+        with tempfile.TemporaryDirectory(prefix="check-apply-gate-sabotage-") as tmp:
+            actions = pathlib.Path(tmp, ".github", "actions")
+            for each in (HERE.name, "_testing"):
+                shutil.copytree(HERE.parent / each, actions / each, ignore=shutil.ignore_patterns("__pycache__"))
+            script = actions / HERE.name / "check-apply-gate.py"
+            text = script.read_text(encoding="utf-8")
+            self.assertEqual(text.count(control), 1, "the control moved: update the sabotage")
+            script.write_text(text.replace(control, broken), encoding="utf-8")
+            red = subprocess.run(
+                [sys.executable, str(actions / HERE.name / pathlib.Path(__file__).name), "-v", "DispatchOperand"],
+                capture_output=True,
+                text=True,
+                env={**os.environ, SABOTAGED: "1"},
+                check=False,
+            )
+        self.assertNotEqual(red.returncode, 0, red.stderr)
+        self.assertNotIn("ERROR:", red.stderr)
+        return set(re.findall(r"^FAIL: (\w+) ", red.stderr, re.MULTILINE))
+
+    def test_dropping_the_asked_for_half_goes_red(self):
+        failed = self.red_when(" and any(_without_whitespace(a) == wanted for a in asked)", "")
+        self.assertIn("test_the_exact_operand_is_refused_when_not_asked_for", failed)
+
+    def test_dropping_the_exact_text_half_goes_red(self):
+        failed = self.red_when("_without_whitespace(operand) == wanted and any(", "any(")
+        self.assertIn("test_each_refused_variant_is_named_when_dispatch_is_asked_for", failed)
 
 
 if __name__ == "__main__":
