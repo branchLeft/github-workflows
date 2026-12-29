@@ -39,6 +39,13 @@ For each `PLAN_JOB:APPLY_JOB` pair, the apply job:
   misses a form: an index such as `!github.event[0 && ... && 0]` is one true operand
   to GitHub and five to a splitter. A condition with no status function is read as it
   always was;
+  One more operand is allowed, in place of `github.event_name == 'push'`: the exact text
+  `contains(fromJSON('["push","workflow_dispatch"]'), github.event_name)`, with its
+  whitespace ignored (the JSON list may be spaced after each comma). It is read only when the caller lists
+  that same text in `required-operands`, so a caller that does not ask gets the strict
+  reading as before. Every other event list, order or quoting, another context, another
+  function and any `||` stay refused. A rollback started by `workflow_dispatch` then goes
+  through the same plan and approval as a push;
 - has exactly one operand that mentions `has_changes`, and it is exactly
   `needs.<plan>.outputs.has_changes != 'false'` as its own top-level `&&`
   operand (`GATE-IF-OPERAND`). It skips only on an explicit `'false'`: an unset

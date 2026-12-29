@@ -46,7 +46,9 @@ inputs:
       one per line. Each is matched exactly, after folding whitespace, as one
       top-level `&&` operand of the `if:`; a plan job's `if:` must also hold no
       `||` outside quotes. A line holding a top-level `&&` fails the check.
-      Empty switches the check off.
+      Empty switches the check off. On an apply with a status function, the line
+      `contains(fromJSON('["push","workflow_dispatch"]'), github.event_name)` may
+      stand in for `github.event_name == 'push'`, and only when it is listed here.
     required: false
     default: ''
 
