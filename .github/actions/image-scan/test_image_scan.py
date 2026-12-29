@@ -974,10 +974,12 @@ class WorkflowTests(unittest.TestCase):
         self.assertIn("          source: registry:${{ steps.live.outputs.image }}\n", text)
         self.assertIn("        if: always()\n        uses: actions/upload-artifact@", text)
 
-    def test_the_report_workflow_cannot_be_called_and_holds_no_package_permission(self):
+    def test_the_report_workflow_cannot_be_called_and_only_the_report_job_reads_packages(self):
         text = self.text("image-scan-report.yml")
         self.assertNotRegex(text, r"(?m)^  workflow_call:")
-        self.assertNotIn("packages:", text)
+        self.assertEqual(text.count("permissions:\n  contents: read\n"), 1)
+        self.assertEqual(text.count("    permissions:\n      contents: read\n      packages: read\n"), 1)
+        self.assertNotRegex(text, r"(?m)^\s+packages: write")
         self.assertNotIn("registry-password", text)
 
 
