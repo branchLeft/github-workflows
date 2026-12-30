@@ -21,7 +21,7 @@ import urllib.request
 
 BLOCKING = ("critical", "high")
 # Fix states Grype states for a finding with no fix. Any other state (an empty or unknown one, as NVD
-# and OSV records give) is not a stated no-fix and keeps main's rule: it blocks unless an exemption covers it.
+# and OSV records give) keeps main's rule, except for apk packages: see passes_without_exemption.
 NO_FIX_STATES = ("not-fixed", "wont-fix")
 SEVERITIES = ("critical", "high", "medium", "low", "negligible", "unknown")
 MAX_EXEMPTION_DAYS = 30
@@ -359,9 +359,14 @@ def count_packages(path: pathlib.Path) -> int:
 
 
 def passes_without_exemption(match: Match) -> bool:
-    """Owner ruling of 27 Dec: a finding Grype states has no fix, and that no source lists as actively
-    exploited, is reported and does not block. Everything else keeps the exemption rule."""
-    return match.fix_state in NO_FIX_STATES and not match.has_fix and not match.known_exploited  # control: stated no-fix, not exploited
+    """Owner ruling of 27 Dec: a finding with no fix, and that no source lists as actively exploited,
+    is reported and does not block. Everything else keeps the exemption rule.
+
+    No fix is what Grype states, or an Alpine package with no fix version and an empty or unknown
+    state: Grype never states no-fix for apk. A CVE the Alpine secdb fixes arrives as `fixed`; any
+    other is an NVD match whose state and versions Grype strips (matcher/apk, v0.121.1)."""
+    no_fix = match.fix_state in NO_FIX_STATES or (match.kind == "apk" and match.fix_state in ("", "unknown"))  # control: only apk may leave it unstated
+    return no_fix and not match.has_fix and not match.known_exploited  # control: no fix, not exploited
 
 
 def covers(exemption: Exemption, match: Match, image: str) -> bool:
