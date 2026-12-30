@@ -40,7 +40,7 @@ IMAGE = "ghcr.io/example/app"
 EXEMPTIONS = "exemptions.json"
 
 
-def match(vuln, severity, package="openssl", fix_state="", fix_versions=(), related=(), version="3.0.1", path="/usr/lib/x", exploited=False):
+def match(vuln, severity, package="openssl", fix_state="", fix_versions=(), related=(), version="3.0.1", path="/usr/lib/x", exploited=False, kind="deb"):
     """A finding with an empty fix state by default, as NVD and OSV records give, so it keeps the exemption rule."""
     vulnerability = {"id": vuln, "severity": severity, "fix": {"versions": list(fix_versions), "state": fix_state}}
     if exploited:  # Grype lists a finding it knows as exploited; the list is omitted when empty
@@ -48,7 +48,7 @@ def match(vuln, severity, package="openssl", fix_state="", fix_versions=(), rela
     return {
         "vulnerability": vulnerability,
         "relatedVulnerabilities": [{"id": item} for item in related],
-        "artifact": {"name": package, "version": version, "type": "deb", "locations": [{"path": path}]},
+        "artifact": {"name": package, "version": version, "type": kind, "locations": [{"path": path}]},
     }
 
 
@@ -278,9 +278,9 @@ class ThresholdTests(GateTestCase):
 
 
 class NoFixRuleTests(GateTestCase):
-    """Owner ruling of 27 Dec: a finding Grype states has no fix, and that no source lists as actively
-    exploited, does not block. Every other finding keeps main's exemption rule, including an empty or
-    unknown fix state and a known exploited finding."""
+    """Owner ruling of 27 Dec: a finding with no fix, and that no source lists as actively exploited,
+    does not block. Every other finding keeps main's exemption rule, including a known exploited one
+    and, outside apk packages, an empty or unknown fix state."""
 
     def cases(self):
         return {
@@ -297,6 +297,15 @@ class NoFixRuleTests(GateTestCase):
             "an unknown fix state blocks without an exemption": (lambda: match("CVE-1", "High", fix_state="unknown"), [], 1),
             "a critical with an empty fix state needs its approval, as on main": (
                 lambda: match("CVE-1", "Critical", fix_state=""), [exemption(vuln="CVE-1")], 1),
+            # Grype's apk matcher strips NVD's fix data, so an Alpine finding secdb does not fix looks like these.
+            "an apk finding with an unknown fix state passes": (lambda: match("CVE-1", "High", fix_state="unknown", kind="apk"), [], 0),
+            "an apk finding with an empty fix state passes": (lambda: match("CVE-1", "High", fix_state="", kind="apk"), [], 0),
+            "an apk finding the distro fixes blocks": (
+                lambda: match("CVE-1", "High", fix_state="fixed", fix_versions=["3.0.1-r1"], kind="apk"), [], 1),
+            "an apk finding with a fix version blocks whatever its state": (
+                lambda: match("CVE-1", "High", fix_state="unknown", fix_versions=["3.0.1-r1"], kind="apk"), [], 1),
+            "an apk finding known exploited blocks": (
+                lambda: match("CVE-1", "High", fix_state="unknown", kind="apk", exploited=True), [], 1),
         }
 
     def test_the_gate_passes_only_a_stated_no_fix_that_no_source_lists_as_exploited(self):
@@ -1043,18 +1052,23 @@ class SabotageTests(unittest.TestCase):
             {"test_a_duplicate_report_cannot_hide_an_unknown_state_in_either_order"},
         ),
         "a stated no-fix finding blocks": (
-            "    return match.fix_state in NO_FIX_STATES and not match.has_fix and not match.known_exploited  # control: stated no-fix, not exploited\n",
+            "    return no_fix and not match.has_fix and not match.known_exploited  # control: no fix, not exploited\n",
             "    return False\n",
             {"test_the_gate_passes_only_a_stated_no_fix_that_no_source_lists_as_exploited"},
         ),
         "a known exploited no-fix finding passes": (
-            "    return match.fix_state in NO_FIX_STATES and not match.has_fix and not match.known_exploited  # control: stated no-fix, not exploited\n",
-            "    return match.fix_state in NO_FIX_STATES and not match.has_fix\n",
+            "    return no_fix and not match.has_fix and not match.known_exploited  # control: no fix, not exploited\n",
+            "    return no_fix and not match.has_fix\n",
             {"test_the_gate_passes_only_a_stated_no_fix_that_no_source_lists_as_exploited"},
         ),
-        "an empty fix state passes": (
-            "    return match.fix_state in NO_FIX_STATES and not match.has_fix and not match.known_exploited  # control: stated no-fix, not exploited\n",
-            "    return match.fix_state in NO_FIX_STATES + (\"\",) and not match.has_fix and not match.known_exploited\n",
+        "an apk finding with a fix version passes": (
+            "    return no_fix and not match.has_fix and not match.known_exploited  # control: no fix, not exploited\n",
+            "    return no_fix and not match.known_exploited\n",
+            {"test_the_gate_passes_only_a_stated_no_fix_that_no_source_lists_as_exploited"},
+        ),
+        "an empty fix state passes for any package": (
+            "    no_fix = match.fix_state in NO_FIX_STATES or (match.kind == \"apk\" and match.fix_state in (\"\", \"unknown\"))  # control: only apk may leave it unstated\n",
+            "    no_fix = match.fix_state in NO_FIX_STATES + (\"\", \"unknown\")\n",
             {"test_the_gate_passes_only_a_stated_no_fix_that_no_source_lists_as_exploited"},
         ),
         "the summary does not name the no-fix findings": (
