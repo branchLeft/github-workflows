@@ -111,7 +111,7 @@ case_sh "OPV001: a private-range host address is flagged" \
   OPV001 yes 1
 
 case_sh "OPV001: a public host address is flagged" \
-  "the edge host resolves at 46.225.95.167 today" \
+  "the edge host resolves at 233.252.0.10 today" \
   OPV001 yes 1
 
 case_file "OPV001: an address in a markdown table is still flagged (Reading B: everywhere, not only fences)" \
