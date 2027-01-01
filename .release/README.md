@@ -26,7 +26,7 @@ A pull request that changes any of these, or deletes one, adds a fragment:
 - a tool under `tools/` that those workflows load, except test, proof and sabotage tooling and prose docs (the `*-rules.md` files count);
 - `.pre-commit-hooks.yaml`.
 
-`bump: none` is the opt-out for a change to one of these that a caller cannot see, such as a comment or a refactor. Self-test workflows, `README.md`, `RUNBOOK.md` and CODEOWNERS need no fragment. The gate also refuses a malformed fragment in any pull request.
+`bump: none` is the opt-out for a change to one of these that a caller cannot see, such as a comment or a refactor. Self-test workflows, `README.md`, `docs/RUNBOOK.md` and CODEOWNERS need no fragment. The gate also refuses a malformed fragment in any pull request.
 
 The gate counts only a fragment the pull request adds. Editing one that is already on `main` does not satisfy it.
 
