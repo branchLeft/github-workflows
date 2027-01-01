@@ -1342,7 +1342,7 @@ are in the job summary only.
 | `diff withheld` | a diff that matched a secret pattern, or was too large to show | The host would change but the diff cannot be shown. The check still counts it as not clean. | Fix the task with `no_log: true` and `diff: false` (ANS-16), or split the change. |
 | `Not clean` with several kinds | more than one of the above | Each kind is counted in the first line. | Clear each. |
 
-An outcome that reads `unknown` means the run stopped before it could judge:
+An empty `outcome` means the run stopped before it could judge:
 the pin failed, the caller did not grant `actions: read`, or the key or the known
 hosts were empty. Read the run.
 
