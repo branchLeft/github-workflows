@@ -40,6 +40,7 @@ and `CODEOWNERS` on that file is the control that makes the approval real.
       "vulnerability": "CVE-2026-12345",
       "package": "libexample",
       "image": "ghcr.io/branchleft/example",
+      "digest": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
       "reason": "Why the vulnerable code cannot be reached in this image.",
       "granted": "2026-11-09",
       "expires": "2026-12-09",
@@ -54,6 +55,7 @@ and `CODEOWNERS` on that file is the control that makes the approval real.
 | `vulnerability` | yes | A CVE or advisory id. It matches the finding's id or any alias Grype lists, ignoring case. |
 | `package` | yes | The package name. |
 | `image` | yes | The image name without a tag or digest, as the caller passes it to the workflow. `SEC-5` says an exemption names the finding, and a finding is in an image: an exemption without one is refused rather than read as covering every image. |
+| `digest` | yes | `sha256:` followed by 64 lowercase hex digits: the one exact image digest the exemption covers. A tag, a range or any other text is refused, and an entry without it is refused, so it covers nothing. The scan covers a finding only in the image with this digest; a rebuilt image has a new digest and needs its own entry. An image built and scanned in one run gets its digest at push: the check step of that run prints `image=<name>@sha256:<digest>`, and the entry is written with that digest after the run that blocked. |
 | `reason` | yes | Not empty, at most 500 characters. |
 | `granted`, `expires` | yes | `YYYY-MM-DD`. `granted` is not in the future, and `expires` is at most 30 days after it and not before today. |
 | `approved-by` | for a critical finding | Free text, not empty or blank. The script cannot tell who approved or whether it is true: the control is `CODEOWNERS` on this file, so the platform owner reviews every change to it. |
