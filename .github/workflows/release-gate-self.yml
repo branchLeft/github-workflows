@@ -44,13 +44,15 @@ jobs:
             tools/release_fragments.py tools/release_gate.py tools/release_next.py \
             tools/test_release_gate.py tools/test_release_gate_sabotage.py \
             tools/test_release_workflow.py tools/release_tag.py \
-            tools/test_release_tag.py tools/test_release_tag_sabotage.py
+            tools/test_release_tag.py tools/test_release_tag_sabotage.py \
+            tools/release_commit.py tools/test_release_commit.py
 
       - name: Run the release tools' unit tests
         run: |
           set -euo pipefail
           python3 tools/test_release_gate.py
           python3 tools/test_release_tag.py
+          python3 tools/test_release_commit.py
 
       - name: Prove each guard goes red when broken, and the intact tools are green
         run: |
