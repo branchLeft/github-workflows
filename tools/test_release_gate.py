@@ -93,7 +93,7 @@ class ReleasedPathTest(unittest.TestCase):
 
     def test_other_paths_are_not_released(self) -> None:
         self.assertTrue(self.released(".pre-commit-hooks.yaml"))
-        for path in ("README.md", "RUNBOOK.md", ".github/CODEOWNERS", ".release/a.md"):
+        for path in ("README.md", "docs/RUNBOOK.md", ".github/CODEOWNERS", ".release/a.md"):
             self.assertFalse(self.released(path), path)
 
 

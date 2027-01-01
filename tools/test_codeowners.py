@@ -214,7 +214,7 @@ SAMPLES: tuple[Sample, ...] = (
     _released("tools/docs-lint-rules.md", "released gate prose"),
     _released("tools/opv-lint-rules.md", "released gate prose"),
     _released("tools/resolve-pinned-ref.md", "released gate prose"),
-    _released("RUNBOOK.md", "unowned prose"),
+    _released("docs/RUNBOOK.md", "unowned prose"),
     _released(".editorconfig", "unowned file"),
     _released(".gitignore", "unowned file"),
     _released("scripts/run.sh", "dropped name-only line"),
