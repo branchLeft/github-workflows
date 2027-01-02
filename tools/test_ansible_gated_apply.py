@@ -2204,7 +2204,7 @@ class PlanTests(unittest.TestCase):
         self.assertIn("refused: rollback (1)", result.summary.splitlines()[0])
 
     def test_the_apply_hosts_stay_ascending_past_99_hosts(self) -> None:
-        # The control case for workspace#3111: the plan's per-host files must sort in
+        # The control case for the past-99-hosts refusal: the plan's per-host files must sort in
         # the hosts list's own order with 100 or more hosts, or the apply guard's
         # strictly-ascending check refuses every apply past 99 hosts.
         hosts = [f"deploy@host-{i:03d}" for i in range(1, 102)]

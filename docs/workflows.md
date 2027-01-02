@@ -5,7 +5,7 @@
 Keeping the actual logic in one place means a fix or improvement lands once
 and every caller repo picks it up by bumping a tag, instead of copy-pasted
 YAML drifting out of sync across `shared-infra`, `ghost-platform`,
-`ghost-platform-docs`, `website`, `components`, and whatever comes next.
+`website`, `components`, and whatever comes next.
 
 ## Versioning
 
@@ -907,7 +907,7 @@ plan runs waits behind it, and so does a plan behind a drift check.
 #### Setup the owner does once per repository
 
 These are settings and keys, not a script, and the commands belong in the
-runbook in `ghost-platform-docs`, not here.
+private operations runbook, not here.
 
 1. A deployment environment with the name the caller passes: required reviewers
    set to the owner, self-review not allowed, and deployment branches limited to
